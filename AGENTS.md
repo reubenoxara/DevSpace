@@ -69,8 +69,8 @@ src-tauri/
   src/manifest/           devspace.json types, validation, folder scanning, the in-memory registry and the file watcher
   src/workspaces.rs       workspace folders (SQLite)
   src/events.rs           typed events sent to the frontend
-  src/runner/             starting, stopping and tracking detached runs
-  src/bin/devspace-run.rs the detached runner binary (also what launchd calls)
+  src/runs/               run records and filtered listing (mod.rs), the runner (runner.rs), starting/stopping/streaming from the app (launch.rs), the input pipe (pipe.rs), secret masking (redact.rs) and deleting/retention (history.rs)
+  src/settings.rs         app settings as JSON values in the `settings` table
   src/schedule/           launchd plist generation and launchctl calls
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/shell_env.rs        resolving the user's login-shell PATH and env
@@ -104,19 +104,21 @@ Manifests are committed here in `manifests/`, so the tool repos stay untouched. 
 
 ### Runs
 
-Every run, whether started from the UI, the tray or a schedule, goes through `devspace-run`:
+Every run, whether started from the UI, the tray or a schedule, is executed by a **runner**: the DevSpace binary itself started as `DevSpace __run <run-id> --db <path>` (`runs::runner`, entered from `main.rs`). There is no separate sidecar binary, so launchd plists can point at the app's own executable.
 
-1. The app (or launchd) calls `devspace-run --tool <id> --run <run-id> …` as a detached process in its own session and process group (`setsid`), so quitting DevSpace never kills a job.
-2. `devspace-run` builds the environment (login-shell env, then the manifest's env inputs), starts the command in a PTY, and writes output to `runs/<run-id>/output.log`, with known secret values replaced by `••••`.
-3. It records start time, inputs, pid/pgid, exit code and end time in SQLite, and posts a macOS notification when the run ends.
-4. The app tails `output.log` and streams it to xterm.js over a Tauri channel. Reopening the app reattaches to any run that is still going.
-5. Stop sends `SIGTERM` to the process group, then `SIGKILL` after 10 seconds.
+1. `start_run` checks the inputs with `manifest::command::build` (the same function the Run form's live preview uses), records the run in SQLite and starts the runner detached in its own session (`setsid`), so quitting DevSpace never kills a job. The user's login-shell environment is handed to the runner as its process environment, never written to disk.
+2. The runner starts the command in a PTY (`portable-pty`; the tool leads its own session, so its pid is its process group), adds the env inputs and `setEnv`, and writes output to `runs/<run-id>/output.log` with secret values masked as `••••`: values of secret-looking keys (`*TOKEN*`, `*KEY*`, `*SECRET*`, `*PASSWORD*`) from its environment and from the tool's dotenv `configFiles`. The masking holds back only the tail of a chunk that could be the start of a secret, so prompts appear at once.
+3. Keystrokes and terminal resizes reach the runner through `runs/<run-id>/input.fifo` as small frames (`runs::pipe`). A named pipe, not a socket, because socket paths are capped at 104 bytes.
+4. The runner records the pid, start, exit code and end in SQLite. A run the user stopped is `cancelled` whatever its exit code; a run whose runner disappeared is marked `lost` (`runs::reconcile`, on start-up and whenever runs are listed).
+5. The run view streams `output.log` and status changes over a Tauri channel (`stream_run`, base64 chunks) into xterm.js, and cancels the stream when it closes. Reopening the app reattaches to any run that is still going.
+6. Stop sends `SIGTERM` to the process group (the runner forwards one it receives too), then `SIGKILL` after 10 seconds. Tools with `confirm` can't start unless `start_run` gets `confirmed: true`.
+7. History: the Runs page and each tool's Runs tab share `RunHistory`, whose filters live in the URL. `list_runs` takes a `RunFilter` and pages with a `(created_at, id)` cursor. `runs::history` deletes finished runs with their `runs/<id>/` folders, on request or by the retention setting (default 90 days, 500 runs per tool) at start-up; it never deletes a queued or running run, and only removes folders named like run ids.
 
 Commands are always run as an argv array, never through `sh -c` with interpolated user input.
 
 ### Login-shell environment
 
-GUI apps and launchd jobs on macOS do not get the user's shell `PATH`, so `gh`, `jq`, `claude`, `node` (nvm/Homebrew) would not be found. `shell_env.rs` runs `$SHELL -l -i -c env` once at start-up (with a timeout), caches the result, and every run uses it. Launchd plists get the same `PATH` written into `EnvironmentVariables`.
+GUI apps and launchd jobs on macOS do not get the user's shell `PATH`, so `gh`, `jq`, `claude`, `node` (nvm/Homebrew) would not be found. `shell_env.rs` runs `$SHELL -l -i -c 'env -0'` once at start-up (5 s timeout), keeps the result in memory, and every run uses it. If it fails, runs fall back to DevSpace's own environment and Settings shows why. Launchd plists get the same `PATH` written into `EnvironmentVariables`.
 
 ### Schedules
 
@@ -177,7 +179,8 @@ When in doubt, match what vercel.com's dashboard does and the components on verc
 ## Testing
 
 - **Rust:** unit tests for manifest parsing and validation, placeholder expansion into argv, env-file round-trips (comments and order kept, `600` mode), secret redaction, and plist generation for each schedule shape. Put fixtures in `src-tauri/tests/fixtures/`.
-- **Runner:** an integration test that runs `devspace-run` against a fixture script that prints, sleeps and exits non-zero, and checks the log, the exit code, and that stop kills the whole process group.
+- **Runner:** `runs::runner` tests run fixture scripts in a real PTY: output and exit code, masked secrets, a program that can't start, input through the pipe, and a stop that kills a background child too. `runs::launch::e2e` (ignored by default) runs a real tool through the built binary's runner mode: `cargo build && DEVSPACE_E2E_WORKSPACE=~/Workspace/oxara cargo test --manifest-path src-tauri/Cargo.toml e2e -- --ignored --nocapture`.
+- **Frontend run screens:** mock the terminal with `vi.mock("@/features/runs/Terminal", () => import("@/test/terminal-mock"))` (jsdom can't render xterm) and push output or status with `emitRunEvent` from `ipc-mock`.
 - **Frontend:** Vitest + Testing Library for the run form (params from a manifest), the secret field (never shows the value), and status badges. Mock IPC with `vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"))` and `beforeEach(resetIpc)`, and build data with `src/test/fixtures.ts`.
 - To try changes against the real tools without touching Jira, GitHub or client repos, use the tools' own `DRY_RUN=1`, or the fixture manifests in `src-tauri/tests/fixtures/`.
 

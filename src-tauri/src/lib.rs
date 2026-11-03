@@ -4,6 +4,9 @@ mod error;
 mod events;
 mod manifest;
 mod paths;
+mod runs;
+mod settings;
+mod shell_env;
 mod workspaces;
 
 use tauri::Manager;
@@ -18,6 +21,23 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::remove_workspace,
             commands::list_projects,
             commands::rescan_projects,
+            commands::runs::shell_env_status,
+            commands::runs::preview_command,
+            commands::runs::last_inputs,
+            commands::runs::list_param_files,
+            commands::runs::start_run,
+            commands::runs::stop_run,
+            commands::runs::get_run,
+            commands::runs::list_runs,
+            commands::runs::run_facets,
+            commands::runs::delete_run,
+            commands::runs::history_settings,
+            commands::runs::set_retention,
+            commands::runs::stream_run,
+            commands::runs::cancel_stream,
+            commands::runs::send_run_input,
+            commands::runs::resize_run,
+            commands::runs::reveal_run_log,
         ])
         .events(tauri_specta::collect_events![events::ProjectsChanged])
 }
@@ -47,6 +67,13 @@ pub fn export_schema() {
     .expect("failed to write the manifest schema");
 }
 
+/// `DevSpace __run <id> --db <path>`: run one tool without the UI. See `runs::runner`.
+pub fn run_runner(args: &[String]) -> i32 {
+    runs::runner::main(args)
+}
+
+pub use runs::runner::RUNNER_ARG;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(debug_assertions)]
@@ -67,11 +94,35 @@ pub fn run() {
             app.manage(paths);
             app.manage(manifest::Registry::default());
             app.manage(manifest::watch::Watcher::default());
+            app.manage(shell_env::ShellEnv::default());
+            app.manage(runs::launch::InputPipes::default());
+            app.manage(runs::launch::Streams::default());
             commands::watch_workspaces(app.handle())?;
+
+            // Runs whose runner died while the app was closed show as lost.
+            runs::reconcile(&*app.state::<db::Db>().lock()?)?;
+            // Read the login shell now, so the first run doesn't wait for it,
+            // and trim run history to the retention setting.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                handle.state::<shell_env::ShellEnv>().get();
+                if let Err(e) = clean_up_history(&handle) {
+                    eprintln!("DevSpace: run history cleanup failed: {e}");
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running DevSpace");
+}
+
+fn clean_up_history(app: &tauri::AppHandle) -> Result<(), error::AppError> {
+    let runs_dir = app.state::<paths::AppPaths>().runs_dir();
+    let db = app.state::<db::Db>();
+    let conn = db.lock()?;
+    let retention = runs::history::retention(&conn)?;
+    runs::history::cleanup(&conn, &runs_dir, &retention, runs::history::ORPHAN_AGE)?;
+    Ok(())
 }
 
 #[cfg(test)]

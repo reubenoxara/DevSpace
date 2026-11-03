@@ -1,0 +1,428 @@
+//! The runner: `DevSpace __run <id> --db <path>`, started detached by the app
+//! (or, later, by launchd). It owns one run from start to finish, so the run
+//! survives DevSpace quitting:
+//!
+//! - starts the command in a PTY, in its own session and process group;
+//! - writes its output, with secrets masked, to `output.log`;
+//! - feeds keystrokes and resizes from `input.fifo` into the PTY;
+//! - on SIGTERM/SIGINT/SIGHUP, stops the run's process group;
+//! - records the exit code and how the run ended.
+
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+use super::RunStatus;
+use super::pipe::{self, Frame};
+use super::redact::{self, Redactor};
+use crate::db;
+
+/// The first argument that switches the DevSpace binary into runner mode.
+pub const RUNNER_ARG: &str = "__run";
+
+/// How long to wait for the last output after the process exits. Longer only
+/// if a background process it started keeps the terminal open.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Entry point for `DevSpace __run <id> --db <path>`. Returns the exit code.
+pub fn main(args: &[String]) -> i32 {
+    let (id, db_path) = match args {
+        [id, flag, db] if flag == "--db" => (id, db),
+        _ => {
+            eprintln!("usage: DevSpace {RUNNER_ARG} <run id> --db <path>");
+            return 2;
+        }
+    };
+    match execute(Path::new(db_path), id) {
+        Ok(_) => 0,
+        Err(err) => {
+            eprintln!("run {id}: {err}");
+            1
+        }
+    }
+}
+
+pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
+    // Registered first so a stop that arrives while starting isn't lost.
+    let stop = Arc::new(AtomicBool::new(false));
+    for signal in [
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGHUP,
+    ] {
+        signal_hook::flag::register(signal, stop.clone()).map_err(|e| e.to_string())?;
+    }
+
+    let conn = db::open(db_path).map_err(|e| format!("couldn't open the database: {e}"))?;
+    let spec = super::spec(&conn, id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no run with id {id}"))?;
+    super::set_runner_pid(&conn, id, std::process::id()).map_err(|e| e.to_string())?;
+
+    let run_dir = spec
+        .log_path
+        .parent()
+        .ok_or("the log path has no folder")?
+        .to_path_buf();
+    let mut log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&spec.log_path)
+        .map_err(|e| format!("couldn't open the log: {e}"))?;
+
+    let fail = |log: &mut fs::File, message: String| -> Result<RunStatus, String> {
+        let _ = write!(log, "\x1b[31m{message}\x1b[0m\r\n");
+        super::mark_ended(&conn, id, None, Some(&message)).map_err(|e| e.to_string())
+    };
+
+    if stop.load(Ordering::SeqCst) {
+        let _ = super::request_stop(&conn, id);
+        return super::mark_ended(&conn, id, None, None).map_err(|e| e.to_string());
+    }
+
+    let mut secrets = redact::secrets_from_env(std::env::vars());
+    secrets.extend(redact::secrets_from_files(&spec.redact_files));
+    let redactor = Redactor::new(secrets);
+
+    let fifo_path = run_dir.join("input.fifo");
+    let _ = fs::remove_file(&fifo_path);
+    if let Err(e) = pipe::create(&fifo_path) {
+        return fail(
+            &mut log,
+            format!("DevSpace couldn't create the input pipe: {e}"),
+        );
+    }
+
+    let size = PtySize {
+        rows: 32,
+        cols: 120,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let pty = match native_pty_system().openpty(size) {
+        Ok(pty) => pty,
+        Err(e) => return fail(&mut log, format!("DevSpace couldn't open a terminal: {e}")),
+    };
+
+    let mut cmd = CommandBuilder::from_argv(spec.argv.iter().map(OsString::from).collect());
+    cmd.cwd(&spec.cwd);
+    cmd.env_clear();
+    for (k, v) in std::env::vars().filter(|(k, _)| !k.starts_with("DEVSPACE_")) {
+        cmd.env(k, v);
+    }
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    for (k, v) in &spec.env {
+        cmd.env(k, v);
+    }
+
+    let program = spec.argv.first().cloned().unwrap_or_default();
+    let mut child = match pty.slave.spawn_command(cmd) {
+        Ok(child) => child,
+        Err(e) => {
+            let _ = fs::remove_file(&fifo_path);
+            return fail(
+                &mut log,
+                format!("DevSpace couldn't start `{program}`: {e}"),
+            );
+        }
+    };
+    // Close our copy of the terminal's other end, so reading sees end-of-file
+    // once the process (and anything it started) has closed theirs.
+    drop(pty.slave);
+
+    // The child leads its own session, so its pid is its process group.
+    let pgid = child.process_id().unwrap_or(0) as i32;
+    super::mark_running(&conn, id, pgid as u32).map_err(|e| e.to_string())?;
+
+    let (drained_tx, drained_rx) = mpsc::channel();
+    let mut reader = pty.master.try_clone_reader().map_err(|e| e.to_string())?;
+    thread::spawn(move || {
+        let mut redactor = redactor;
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let out = redactor.feed(&buf[..n]);
+                    if !out.is_empty() {
+                        let _ = log.write_all(&out);
+                    }
+                }
+            }
+        }
+        let _ = log.write_all(&redactor.finish());
+        let _ = log.flush();
+        let _ = drained_tx.send(());
+    });
+
+    let mut writer = pty.master.take_writer().map_err(|e| e.to_string())?;
+    let master = pty.master;
+    let input_path = fifo_path.clone();
+    thread::spawn(move || {
+        let Ok(mut fifo) = pipe::open_reader(&input_path) else {
+            return;
+        };
+        while let Ok(Some(frame)) = Frame::read(&mut fifo) {
+            match frame {
+                Frame::Input(data) => {
+                    let _ = writer.write_all(&data);
+                    let _ = writer.flush();
+                }
+                Frame::Resize { cols, rows } => {
+                    let _ = master.resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    });
+                }
+            }
+        }
+    });
+
+    let finished = Arc::new(AtomicBool::new(false));
+    let stop_db = db_path.to_path_buf();
+    let stop_id = id.to_string();
+    let stop_flag = stop.clone();
+    let stop_done = finished.clone();
+    thread::spawn(move || {
+        while !stop_flag.load(Ordering::SeqCst) {
+            if stop_done.load(Ordering::SeqCst) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if let Ok(conn) = db::open(&stop_db) {
+            let _ = super::request_stop(&conn, &stop_id);
+        }
+        if pgid > 0 {
+            signal_group(pgid, libc::SIGTERM);
+        }
+    });
+
+    let status = child.wait().map_err(|e| e.to_string())?;
+    finished.store(true, Ordering::SeqCst);
+    let _ = drained_rx.recv_timeout(DRAIN_TIMEOUT);
+    let _ = fs::remove_file(&fifo_path);
+
+    let (code, error) = match status.signal() {
+        Some(signal) => (None, Some(format!("Ended by {signal}"))),
+        None => (Some(status.exit_code() as i32), None),
+    };
+    super::mark_ended(&conn, id, code, error.as_deref()).map_err(|e| e.to_string())
+}
+
+/// Sends `signal` to every process in the group.
+pub fn signal_group(pgid: i32, signal: i32) -> bool {
+    // SAFETY: kill with a negative pid signals the process group; no memory is touched.
+    unsafe { libc::kill(-pgid, signal) == 0 }
+}
+
+pub fn group_alive(pgid: i32) -> bool {
+    // SAFETY: signal 0 only checks the group exists.
+    unsafe { libc::kill(-pgid, 0) == 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::manifest::command::RunInputs;
+    use crate::runs::{self, NewRun, Trigger};
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        db_path: PathBuf,
+        root: PathBuf,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let db_path = root.join("t.db");
+        db::open(&db_path).unwrap();
+        Fixture {
+            _dir: dir,
+            db_path,
+            root,
+        }
+    }
+
+    fn script(f: &Fixture, name: &str, body: &str) {
+        let path = f.root.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    fn create(
+        f: &Fixture,
+        id: &str,
+        argv: &[&str],
+        env: &[(&str, &str)],
+        redact: &[PathBuf],
+    ) -> PathBuf {
+        let conn = db::open(&f.db_path).unwrap();
+        let run_dir = f.root.join("runs").join(id);
+        fs::create_dir_all(&run_dir).unwrap();
+        let log = run_dir.join("output.log");
+        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        let env: BTreeMap<String, String> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let inputs = RunInputs::default();
+        runs::insert(
+            &conn,
+            id,
+            &log,
+            &NewRun {
+                project_id: "p",
+                tool_id: "t",
+                tool_name: "T",
+                trigger: Trigger::Manual,
+                inputs: &inputs,
+                client: None,
+                argv: &argv,
+                env: &env,
+                cwd: &f.root,
+                redact_files: redact,
+                interactive: false,
+            },
+        )
+        .unwrap();
+        log
+    }
+
+    fn run(f: &Fixture, id: &str) -> runs::Run {
+        db::open(&f.db_path)
+            .map(|c| runs::get(&c, id).unwrap().unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn runs_a_command_and_records_how_it_ended() {
+        let f = fixture();
+        script(
+            &f,
+            "fail.sh",
+            "echo \"hello from $(pwd)\"\necho \"max=$MAX\"\nexit 3",
+        );
+        let log = create(&f, "r1", &["./fail.sh"], &[("MAX", "2")], &[]);
+
+        assert_eq!(execute(&f.db_path, "r1").unwrap(), RunStatus::Failed);
+
+        let output = fs::read_to_string(log).unwrap();
+        assert!(
+            output.contains(&format!("hello from {}", f.root.display())),
+            "{output}"
+        );
+        assert!(output.contains("max=2"), "{output}");
+        let r = run(&f, "r1");
+        assert_eq!(r.status, RunStatus::Failed);
+        assert_eq!(r.exit_code, Some(3));
+        assert!(r.started_at.is_some() && r.ended_at.is_some());
+    }
+
+    #[test]
+    fn masks_secrets_from_dotenv_files() {
+        let f = fixture();
+        fs::write(f.root.join(".env"), "JIRA_API_TOKEN='tok-abcdef123'\n").unwrap();
+        script(&f, "leak.sh", "echo token is tok-abcdef123");
+        let log = create(&f, "r1", &["./leak.sh"], &[], &[f.root.join(".env")]);
+
+        assert_eq!(execute(&f.db_path, "r1").unwrap(), RunStatus::Succeeded);
+        let output = fs::read_to_string(log).unwrap();
+        assert!(output.contains("token is ••••"), "{output}");
+        assert!(!output.contains("tok-abcdef123"));
+    }
+
+    #[test]
+    fn reports_a_program_that_cannot_start() {
+        let f = fixture();
+        let log = create(&f, "r1", &["./missing.sh"], &[], &[]);
+
+        assert_eq!(execute(&f.db_path, "r1").unwrap(), RunStatus::Failed);
+        let r = run(&f, "r1");
+        assert!(
+            r.error
+                .as_deref()
+                .unwrap()
+                .contains("couldn't start `./missing.sh`"),
+            "{:?}",
+            r.error
+        );
+        assert!(fs::read_to_string(log).unwrap().contains("couldn't start"));
+    }
+
+    #[test]
+    fn takes_input_through_the_pipe() {
+        let f = fixture();
+        script(
+            &f,
+            "ask.sh",
+            "printf 'Create it? '\nread answer\necho \"you said $answer\"",
+        );
+        let log = create(&f, "r1", &["./ask.sh"], &[], &[]);
+
+        let db_path = f.db_path.clone();
+        let handle = thread::spawn(move || execute(&db_path, "r1"));
+        let fifo = log.parent().unwrap().join("input.fifo");
+        let mut writer = wait_for(|| pipe::open_writer(&fifo).ok());
+        wait_for(|| {
+            fs::read_to_string(&log)
+                .ok()
+                .filter(|o| o.contains("Create it?"))
+        });
+        pipe::send(&mut writer, &Frame::Input(b"c\r".to_vec())).unwrap();
+
+        assert_eq!(handle.join().unwrap().unwrap(), RunStatus::Succeeded);
+        assert!(fs::read_to_string(&log).unwrap().contains("you said c"));
+    }
+
+    #[test]
+    fn stopping_kills_the_whole_process_group() {
+        let f = fixture();
+        // A background child, as tools that start servers or watchers do.
+        script(&f, "slow.sh", "sleep 30 &\necho started\nwait");
+        let log = create(&f, "r1", &["./slow.sh"], &[], &[]);
+
+        let db_path = f.db_path.clone();
+        let handle = thread::spawn(move || execute(&db_path, "r1"));
+        wait_for(|| {
+            fs::read_to_string(&log)
+                .ok()
+                .filter(|o| o.contains("started"))
+        });
+
+        let conn = db::open(&f.db_path).unwrap();
+        let (pgid, _) = runs::process_ids(&conn, "r1").unwrap().unwrap();
+        let pgid = pgid.unwrap();
+        runs::request_stop(&conn, "r1").unwrap();
+        assert!(signal_group(pgid, libc::SIGTERM));
+
+        assert_eq!(handle.join().unwrap().unwrap(), RunStatus::Cancelled);
+        wait_for(|| (!group_alive(pgid)).then_some(()));
+    }
+
+    fn wait_for<T>(mut f: impl FnMut() -> Option<T>) -> T {
+        for _ in 0..200 {
+            if let Some(v) = f() {
+                return v;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        panic!("timed out");
+    }
+}

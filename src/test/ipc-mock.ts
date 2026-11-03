@@ -1,11 +1,28 @@
 // Stand-in for `@/lib/ipc`. In a test file:
 //   vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 //   beforeEach(resetIpc);
-// then set responses with `vi.mocked(ipc.listProjects).mockResolvedValue(…)`.
+// then set responses with `ipc.listProjects.mockResolvedValue(…)`, and push run
+// output or status with `emitRunEvent(…)`.
 import { vi } from "vitest";
-import type { AppInfo, Project, Workspace } from "@/lib/ipc";
+import type {
+  AppInfo,
+  CleanupReport,
+  CommandPreview,
+  HistorySettings,
+  Project,
+  Retention,
+  Run,
+  RunFacets,
+  RunFilter,
+  RunInputs,
+  RunStreamEvent,
+  ShellEnvStatus,
+  Workspace,
+} from "@/lib/ipc";
 
 export { IpcError } from "@/lib/ipc-error";
+
+type Stream = { started: Promise<void>; cancel: () => void };
 
 export const ipc = {
   appInfo: vi.fn<() => Promise<AppInfo>>(),
@@ -15,17 +32,41 @@ export const ipc = {
   listProjects: vi.fn<() => Promise<Project[]>>(),
   rescanProjects: vi.fn<() => Promise<Project[]>>(),
   onProjectsChanged: vi.fn<(onChange: () => void) => Promise<() => void>>(),
+  shellEnvStatus: vi.fn<(refresh: boolean) => Promise<ShellEnvStatus>>(),
+  previewCommand: vi.fn<(p: string, t: string, inputs: RunInputs) => Promise<CommandPreview>>(),
+  lastInputs: vi.fn<(p: string, t: string) => Promise<RunInputs | null>>(),
+  listParamFiles: vi.fn<(p: string, t: string, param: string) => Promise<string[]>>(),
+  startRun: vi.fn<(p: string, t: string, inputs: RunInputs, confirmed: boolean) => Promise<Run>>(),
+  stopRun: vi.fn<(id: string) => Promise<null>>(),
+  getRun: vi.fn<(id: string) => Promise<Run>>(),
+  listRuns: vi.fn<(filter: RunFilter, limit: number) => Promise<Run[]>>(),
+  runFacets: vi.fn<(projectId?: string) => Promise<RunFacets>>(),
+  deleteRun: vi.fn<(id: string) => Promise<null>>(),
+  historySettings: vi.fn<() => Promise<HistorySettings>>(),
+  setRetention: vi.fn<(retention: Retention) => Promise<CleanupReport>>(),
+  streamRun: vi.fn<(id: string, onEvent: (e: RunStreamEvent) => void) => Stream>(),
+  sendRunInput: vi.fn<(id: string, data: string) => Promise<null>>(),
+  resizeRun: vi.fn<(id: string, cols: number, rows: number) => Promise<null>>(),
+  revealRunLog: vi.fn<(id: string) => Promise<null>>(),
 };
 
 export const appInfo: AppInfo = {
   version: "0.1.0",
   dataDir: "/Users/test/Library/Application Support/DevSpace",
   dbPath: "/Users/test/Library/Application Support/DevSpace/devspace.db",
-  schemaVersion: 2,
+  schemaVersion: 3,
 };
 
-/** Resets every mock to an empty app: no workspaces, no projects. */
+const listeners = new Map<string, (e: RunStreamEvent) => void>();
+
+/** Sends an event to the open run view for `runId`, as the Rust stream would. */
+export function emitRunEvent(runId: string, event: RunStreamEvent) {
+  listeners.get(runId)?.(event);
+}
+
+/** Resets every mock to an empty app: no workspaces, projects or runs. */
 export function resetIpc() {
+  listeners.clear();
   ipc.appInfo.mockReset().mockResolvedValue(appInfo);
   ipc.listWorkspaces.mockReset().mockResolvedValue([]);
   ipc.pickWorkspace.mockReset().mockResolvedValue(null);
@@ -33,4 +74,30 @@ export function resetIpc() {
   ipc.listProjects.mockReset().mockResolvedValue([]);
   ipc.rescanProjects.mockReset().mockResolvedValue([]);
   ipc.onProjectsChanged.mockReset().mockResolvedValue(() => {});
+  ipc.shellEnvStatus.mockReset().mockResolvedValue({
+    shell: "/bin/zsh",
+    path: "/opt/homebrew/bin:/usr/bin:/bin",
+    error: null,
+  });
+  ipc.previewCommand.mockReset().mockResolvedValue({ argv: ["./run.sh"], env: {}, errors: {} });
+  ipc.lastInputs.mockReset().mockResolvedValue(null);
+  ipc.listParamFiles.mockReset().mockResolvedValue([]);
+  ipc.startRun.mockReset();
+  ipc.stopRun.mockReset().mockResolvedValue(null);
+  ipc.getRun.mockReset();
+  ipc.listRuns.mockReset().mockResolvedValue([]);
+  ipc.runFacets.mockReset().mockResolvedValue({ tools: [], clients: [] });
+  ipc.deleteRun.mockReset().mockResolvedValue(null);
+  ipc.historySettings.mockReset().mockResolvedValue({
+    retention: { keepDays: 90, keepPerTool: 500 },
+    stats: { runs: 0, logBytes: 0 },
+  });
+  ipc.setRetention.mockReset().mockResolvedValue({ runsDeleted: 0, foldersDeleted: 0 });
+  ipc.streamRun.mockReset().mockImplementation((id, onEvent) => {
+    listeners.set(id, onEvent);
+    return { started: Promise.resolve(), cancel: () => listeners.delete(id) };
+  });
+  ipc.sendRunInput.mockReset().mockResolvedValue(null);
+  ipc.resizeRun.mockReset().mockResolvedValue(null);
+  ipc.revealRunLog.mockReset().mockResolvedValue(null);
 }

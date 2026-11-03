@@ -65,4 +65,20 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     DROP TABLE tools;
     "#,
+    // 3: what the runner needs to start a run, and how it was stopped
+    r#"
+    ALTER TABLE runs ADD COLUMN project_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE runs ADD COLUMN tool_name TEXT NOT NULL DEFAULT '';
+    ALTER TABLE runs ADD COLUMN argv_json TEXT NOT NULL DEFAULT '[]';
+    -- Env inputs and setEnv only. The user's shell environment is never stored.
+    ALTER TABLE runs ADD COLUMN env_json TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE runs ADD COLUMN cwd TEXT NOT NULL DEFAULT '';
+    ALTER TABLE runs ADD COLUMN redact_files_json TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE runs ADD COLUMN interactive INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE runs ADD COLUMN runner_pid INTEGER;
+    ALTER TABLE runs ADD COLUMN stop_requested_at TEXT;
+    ALTER TABLE runs ADD COLUMN error TEXT;
+    DROP INDEX runs_by_tool;
+    CREATE INDEX runs_by_tool ON runs (project_id, tool_id, created_at DESC);
+    "#,
 ];

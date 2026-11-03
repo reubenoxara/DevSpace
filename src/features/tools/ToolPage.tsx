@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router";
-import { SearchX, TriangleAlert } from "lucide-react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { Play, SearchX, TriangleAlert } from "lucide-react";
+import { RunForm } from "@/features/runs/RunForm";
+import { RunHistory } from "@/features/runs/RunHistory";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,6 +26,7 @@ import { ToolBadges } from "./ToolBadges";
 
 export function ToolPage() {
   const { projectId, toolId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { project, tool, isPending } = useTool(projectId, toolId);
 
   if (isPending) {
@@ -52,20 +55,57 @@ export function ToolPage() {
     );
   }
 
+  const tab = TABS.includes(searchParams.get("tab") as TabName)
+    ? (searchParams.get("tab") as TabName)
+    : "overview";
+  const setTab = (value: string) => setSearchParams({ tab: value }, { replace: true });
+
   return (
-    <Page title={tool.name} description={tool.description}>
+    <Page
+      title={tool.name}
+      description={tool.description}
+      actions={
+        tab !== "run" && (
+          <Button variant="primary" onClick={() => setTab("run")}>
+            <Play strokeWidth={1.5} />
+            Run
+          </Button>
+        )
+      }
+    >
       <div className="-mt-4 mb-6 flex flex-wrap items-center gap-1.5">
         <ToolBadges tool={tool} />
       </div>
-      <Tabs defaultValue="overview">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="run">Run</TabsTrigger>
+          <TabsTrigger value="runs">Runs</TabsTrigger>
         </TabsList>
         <TabsContent value="overview">
           <Overview project={project} tool={tool} />
         </TabsContent>
+        <TabsContent value="run">
+          <RunForm project={project} tool={tool} />
+        </TabsContent>
+        <TabsContent value="runs">
+          <ToolRuns projectId={project.id} toolId={tool.id} />
+        </TabsContent>
       </Tabs>
     </Page>
+  );
+}
+
+const TABS = ["overview", "run", "runs"] as const;
+type TabName = (typeof TABS)[number];
+
+function ToolRuns({ projectId, toolId }: { projectId: string; toolId: string }) {
+  return (
+    <RunHistory
+      tool={{ projectId, toolId }}
+      emptyTitle="Not run yet"
+      emptyDescription="Runs of this tool show up here, with their output."
+    />
   );
 }
 

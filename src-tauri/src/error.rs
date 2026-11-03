@@ -17,6 +17,9 @@ pub enum AppError {
     Invalid(String),
     #[error("not found: {0}")]
     NotFound(String),
+    /// Run form inputs that don't fit the tool, keyed by input name.
+    #[error("some inputs aren't valid")]
+    InvalidInputs(std::collections::BTreeMap<String, String>),
 }
 
 impl From<rusqlite::Error> for AppError {

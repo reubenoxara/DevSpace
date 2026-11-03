@@ -6,6 +6,7 @@ import { NotFound } from "./NotFound";
 import { ToolsPage } from "@/features/tools/ToolsPage";
 import { ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { RunsPage } from "@/features/runs/RunsPage";
+import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 
@@ -28,7 +29,14 @@ export const routes: RouteObject[] = [
           { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: ToolCrumb } },
         ],
       },
-      { path: "runs", element: <RunsPage />, handle: { crumb: "Runs" } },
+      {
+        path: "runs",
+        handle: { crumb: "Runs" },
+        children: [
+          { index: true, element: <RunsPage /> },
+          { path: ":runId", element: <RunPage />, handle: { crumb: RunCrumb } },
+        ],
+      },
       { path: "schedules", element: <SchedulesPage />, handle: { crumb: "Schedules" } },
       { path: "settings", element: <SettingsPage />, handle: { crumb: "Settings" } },
       { path: "*", element: <NotFound />, handle: { crumb: "Not found" } },

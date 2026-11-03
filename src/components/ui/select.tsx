@@ -71,3 +71,19 @@ export function SelectItem({
     </SelectPrimitive.Item>
   );
 }
+
+export function SelectLabel({ className, ...props }: ComponentProps<typeof SelectPrimitive.Label>) {
+  return (
+    <SelectPrimitive.Label
+      className={cn("px-2 pt-2 pb-1 text-xs font-medium text-fg-subtle", className)}
+      {...props}
+    />
+  );
+}
+
+export function SelectSeparator({
+  className,
+  ...props
+}: ComponentProps<typeof SelectPrimitive.Separator>) {
+  return <SelectPrimitive.Separator className={cn("my-1 h-px bg-border", className)} {...props} />;
+}

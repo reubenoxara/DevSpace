@@ -3,6 +3,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAppInfo } from "@/lib/queries";
+import { HistoryCard } from "./HistoryCard";
+import { ShellEnvCard } from "./ShellEnvCard";
 import { WorkspacesCard } from "./WorkspacesCard";
 
 export function SettingsPage() {
@@ -10,6 +12,8 @@ export function SettingsPage() {
     <Page title="Settings">
       <div className="flex flex-col gap-6">
         <WorkspacesCard />
+        <ShellEnvCard />
+        <HistoryCard />
         <AboutCard />
       </div>
     </Page>

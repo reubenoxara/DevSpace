@@ -69,25 +69,44 @@ Decisions made while building it:
 
 ### Phase 2: Running with live logs
 
-- [ ] `shell_env.rs`: resolve the login-shell env once, with a 5 s timeout and a clear error in Settings if it fails
-- [ ] `devspace-run` binary: detach (`setsid`), PTY via `portable-pty`, write `output.log`, record the run in SQLite, redact secret values, handle `SIGTERM`
-- [ ] Bundle `devspace-run` as a Tauri sidecar so it ships inside `DevSpace.app`
-- [ ] Run form generated from the manifest: client picker from `clients`, enums as selects, booleans as switches, `multiple` as a tag input, env inputs under "Environment"; remember the last inputs per tool
-- [ ] Run view: xterm.js fed by a Tauri channel tailing the log, with follow / pause scroll, search, copy and "open log in Finder"
-- [ ] Interactive input: keystrokes from the terminal go to the PTY, so `agent-ticket.sh` and other prompting tools work
-- [ ] Stop (`SIGTERM` to the group, `SIGKILL` after 10 s) and Run again with the same inputs
-- [ ] Reattach on launch: mark runs whose process is gone as `lost` if they have no exit code
+- [x] `shell_env.rs`: resolve the login-shell env once, with a 5 s timeout and a clear error in Settings if it fails
+- [x] Runner: detach (`setsid`), PTY via `portable-pty`, write `output.log`, record the run in SQLite, redact secret values, handle `SIGTERM`
+- [x] ~~Bundle `devspace-run` as a Tauri sidecar~~ The runner is a mode of the DevSpace binary (`DevSpace __run <id>`), so nothing extra ships
+- [x] Run form generated from the manifest: client picker from `clients`, enums as selects, booleans as switches, `multiple` as a tag input, env inputs under "Environment"; remember the last inputs per tool
+- [x] Run view: xterm.js fed by a Tauri channel tailing the log, with follow / pause scroll, search, copy and "open log in Finder"
+- [x] Interactive input: keystrokes from the terminal go to the PTY, so `agent-ticket.sh` and other prompting tools work
+- [x] Stop (`SIGTERM` to the group, `SIGKILL` after 10 s) and Run again with the same inputs
+- [x] Reattach on launch: mark runs whose process is gone as `lost` if they have no exit code
+
+Decisions made while building it:
+
+- No sidecar: the app binary doubles as the runner, which keeps one executable for the app, its runs and (in Phase 6) launchd.
+- Keystrokes and resizes go through a named pipe in the run's folder; a Unix socket path there would pass macOS's 104-byte limit.
+- The shell environment is passed to runners in memory only; the run row stores just the env inputs and `setEnv`.
+- The command shown in the Run form is built by the same Rust function as the real run, so they can't disagree.
+- Checked in the app (2026-11-03): fp-bau Sprint sync and fp-wf Wireframe sync runs, the `DRY_RUN=1` jira-pickup run (all exit 0), and Stop (the run ended `cancelled` within a second, with no processes left behind).
+- Not verified by hand (skipped): quitting and reopening DevSpace during a run. The runner tests and an end-to-end run of chill-cms's tests through the real binary cover a runner outliving the app.
 
 **Done when:** `DRY_RUN=1 agent-pickup.sh fp` runs from the app with live output, survives quitting and reopening DevSpace, and can be stopped.
 
 ### Phase 3: Run history
 
-- [ ] Runs page: table with tool, client, trigger, status, started, duration; filters and search by ticket key in the inputs
-- [ ] Open any past run to replay its log in the terminal (read-only)
-- [ ] Per-tool Runs tab
-- [ ] Retention setting (default: keep 90 days or 500 runs per tool) with a cleanup on start-up; deleting a run removes its log folder
+- [x] Runs page: table with tool, client, trigger, status, started, duration; filters and search by ticket key in the inputs
+- [x] Open any past run to replay its log in the terminal (read-only)
+- [x] Per-tool Runs tab
+- [x] Retention setting (default: keep 90 days or 500 runs per tool) with a cleanup on start-up; deleting a run removes its log folder
 
 **Done when:** a week of runs can be filtered down to "failed fp-bau runs" in two clicks.
+
+Decisions made while building it:
+
+- Filters live in the URL (`/runs?status=failed&tool=fp-bau&q=PXM-1817`), so going back from a run returns to the same list. The two clicks are the **Failed** status toggle and the project name under any fp-bau run; the Tool menu does the same in more clicks.
+- **Failed** includes `lost` runs, and **Running** includes `queued` ones.
+- The Tool and Client menus list what has runs (`run_facets`), not what the manifests list, so runs of a removed tool can still be found.
+- Search matches the inputs, command, client and tool name (SQL `LIKE`, wildcards escaped). Pages of 50, newest first, with a cursor of the last run's `(created_at, id)`.
+- Retention is stored in the `settings` table. Cleanup runs at start-up and on save; it never touches queued or running runs, and also removes run folders more than a day old that have no row. Only folders named like run ids are ever removed.
+- Deleting one run is on the run page, for finished runs only, after a confirmation.
+- The run page's terminal ignores typing once a run has ended.
 
 ### Phase 4: Config and secrets
 

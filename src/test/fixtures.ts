@@ -1,4 +1,27 @@
-import type { Manifest, Param, Project, Tool, Workspace } from "@/lib/ipc";
+import type { Manifest, Param, Project, Run, Tool, Workspace } from "@/lib/ipc";
+
+export function makeRun(overrides: Partial<Run> = {}): Run {
+  return {
+    id: "19a4b2c3d4e-7f3a",
+    projectId: "jira-pickup",
+    toolId: "pickup",
+    toolName: "Pick up tickets",
+    trigger: "manual",
+    status: "running",
+    inputs: { params: { client: "FP_BAU" }, env: { DRY_RUN: true } },
+    client: "FP_BAU",
+    argv: ["./agent-pickup.sh", "FP_BAU"],
+    cwd: "/Users/test/Workspace/oxara/Agents/jira-pickup",
+    exitCode: null,
+    error: null,
+    interactive: false,
+    logPath: "/Users/test/Library/Application Support/DevSpace/runs/19a4b2c3d4e-7f3a/output.log",
+    createdAt: new Date(Date.now() - 65_000).toISOString(),
+    startedAt: new Date(Date.now() - 64_000).toISOString(),
+    endedAt: null,
+    ...overrides,
+  };
+}
 
 export function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {

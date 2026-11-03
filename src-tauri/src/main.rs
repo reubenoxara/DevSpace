@@ -2,5 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // The same binary runs tools: `DevSpace __run <id> --db <path>` runs one
+    // without opening a window, so runs outlive the app.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(devspace_lib::RUNNER_ARG) {
+        std::process::exit(devspace_lib::run_runner(&args[2..]));
+    }
     devspace_lib::run()
 }

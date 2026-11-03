@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { makeProject, makeRun } from "@/test/fixtures";
+import { emitRunEvent, ipc, resetIpc } from "@/test/ipc-mock";
+import { renderApp } from "@/test/render";
+import { typeInTerminal } from "@/test/terminal-mock";
+
+vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
+vi.mock("@/features/runs/Terminal", () => import("@/test/terminal-mock"));
+
+const RUN_ID = "19a4b2c3d4e-7f3a";
+
+describe("Run page", () => {
+  beforeEach(() => {
+    resetIpc();
+    ipc.listProjects.mockResolvedValue([makeProject()]);
+    ipc.getRun.mockResolvedValue(makeRun());
+  });
+
+  it("shows the run and streams its output", async () => {
+    renderApp(`/runs/${RUN_ID}`);
+
+    expect(await screen.findByRole("heading", { name: "Pick up tickets" })).toBeInTheDocument();
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.getByText("$ ./agent-pickup.sh FP_BAU")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
+      "DevSpace/Runs/Pick up tickets",
+    );
+
+    act(() =>
+      emitRunEvent(RUN_ID, { kind: "output", data: new TextEncoder().encode("PXM-1817\r\n") }),
+    );
+    expect(screen.getByTestId("terminal")).toHaveTextContent("PXM-1817");
+  });
+
+  it("sends keystrokes to a running tool", async () => {
+    renderApp(`/runs/${RUN_ID}`);
+    await screen.findByRole("heading", { name: "Pick up tickets" });
+
+    act(() => typeInTerminal("c\r"));
+
+    await waitFor(() => expect(ipc.sendRunInput).toHaveBeenCalledWith(RUN_ID, "c\r"));
+  });
+
+  it("stops a running run", async () => {
+    const user = userEvent.setup();
+    renderApp(`/runs/${RUN_ID}`);
+
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+
+    expect(ipc.stopRun).toHaveBeenCalledWith(RUN_ID, expect.anything());
+  });
+
+  it("updates when the run ends and can run it again", async () => {
+    const user = userEvent.setup();
+    ipc.startRun.mockResolvedValue(makeRun({ id: "again" }));
+    renderApp(`/runs/${RUN_ID}`);
+    await screen.findByRole("button", { name: "Stop" });
+
+    const failed = makeRun({ status: "failed", exitCode: 3, endedAt: new Date().toISOString() });
+    ipc.getRun.mockResolvedValue(failed);
+    act(() => emitRunEvent(RUN_ID, { kind: "status", run: failed }));
+
+    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("exit 3")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+
+    ipc.getRun.mockResolvedValue(makeRun({ id: "again" }));
+    await user.click(screen.getByRole("button", { name: "Run again" }));
+    expect(ipc.startRun).toHaveBeenCalledWith("jira-pickup", "pickup", makeRun().inputs, false);
+  });
+
+  it("doesn't send keystrokes once the run has ended", async () => {
+    ipc.getRun.mockResolvedValue(makeRun({ status: "succeeded", exitCode: 0 }));
+    renderApp(`/runs/${RUN_ID}`);
+    await screen.findByText("Succeeded");
+
+    act(() => typeInTerminal("x"));
+
+    expect(ipc.sendRunInput).not.toHaveBeenCalled();
+  });
+
+  it("shows a finished run's log read-only and can delete it", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(
+      makeRun({ status: "failed", exitCode: 1, endedAt: new Date().toISOString() }),
+    );
+    const { router } = renderApp(`/runs/${RUN_ID}`);
+    await screen.findByText("Failed");
+    expect(screen.getByTestId("terminal")).toHaveAttribute("data-readonly", "true");
+
+    await user.click(screen.getByRole("button", { name: "Delete run" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this run?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete run" }));
+
+    expect(ipc.deleteRun).toHaveBeenCalledWith(RUN_ID, expect.anything());
+    await waitFor(() => expect(router.state.location.pathname).toBe("/runs"));
+    expect(await screen.findByText("Run deleted")).toBeInTheDocument();
+  });
+
+  it("can't delete a run that's still going", async () => {
+    renderApp(`/runs/${RUN_ID}`);
+    await screen.findByRole("button", { name: "Stop" });
+    expect(screen.queryByRole("button", { name: "Delete run" })).not.toBeInTheDocument();
+  });
+
+  it("shows why a run failed to start", async () => {
+    ipc.getRun.mockResolvedValue(
+      makeRun({
+        status: "failed",
+        error: "DevSpace couldn't start `./agent-pickup.sh`: not found",
+      }),
+    );
+    renderApp(`/runs/${RUN_ID}`);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "couldn't start `./agent-pickup.sh`",
+    );
+  });
+});
+
+describe("Runs page", () => {
+  beforeEach(resetIpc);
+
+  it("lists runs and opens one", async () => {
+    const user = userEvent.setup();
+    ipc.listRuns.mockResolvedValue([
+      makeRun({ id: "a", status: "succeeded", exitCode: 0, endedAt: new Date().toISOString() }),
+      makeRun({
+        id: "b",
+        toolName: "Sprint sync",
+        projectId: "fp-bau",
+        client: null,
+        status: "failed",
+      }),
+    ]);
+    ipc.getRun.mockResolvedValue(makeRun({ id: "b" }));
+    renderApp("/runs");
+
+    const table = await screen.findByRole("table", { name: "Runs" });
+    expect(table).toHaveTextContent("Pick up tickets");
+    expect(table).toHaveTextContent("Sprint sync");
+    expect(table).toHaveTextContent("FP_BAU");
+
+    await user.click(screen.getByText("Sprint sync"));
+    expect(await screen.findByTestId("terminal")).toBeInTheDocument();
+    expect(ipc.getRun).toHaveBeenCalledWith("b");
+  });
+});
