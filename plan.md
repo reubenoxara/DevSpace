@@ -2,21 +2,24 @@
 
 DevSpace is a macOS desktop app, styled like Vercel's dark dashboard, for running and managing automation scripts (`../Workflows`, `../QA-Automation`) and coding agents (`../Agents/jira-pickup`, `../Agents/code-review`). See `AGENTS.md` for the stack, architecture and rules.
 
+Phases 0–8 built it as a launcher and viewer. From Phase 9 (agreed; Phases 10–13 are still a draft) the goal is wider: **a workbench for building, combining and watching agents, safely, for client work.** New agents should take an afternoon, not a few hundred lines of Bash; agents should hand work to each other and run side by side; and what an agent does, spends and is refused should be visible live and afterwards. The rules in `AGENTS.md` don't change: secrets never reach the UI, client data stays on this laptop, and nothing is pushed or published without the user.
+
 ## Decisions
 
-| Topic           | Decision                                                                                                                                      |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Framework       | Tauri 2 (Rust) + React 19 + TypeScript + Vite                                                                                                 |
-| Platform        | macOS only                                                                                                                                    |
-| Theme           | Vercel / Geist, dark only, no toggle                                                                                                          |
-| Package manager | pnpm                                                                                                                                          |
-| Finding tools   | A `devspace.json` manifest in each tool's folder, scanned from workspace folders added in Settings                                            |
-| Agents          | Wrap the existing agent scripts as they are, and browse what they produce (reports, PR drafts, worktree diffs). No in-app agent builder in v1 |
-| Secrets         | Stay in the tools' existing `.env` files; DevSpace edits them, masked, `chmod 600`                                                            |
-| Background      | Runs are detached (`devspace-run`), schedules are launchd LaunchAgents, so nothing stops when the app quits                                   |
-| code-review UI  | Started by DevSpace and embedded in an iframe tab                                                                                             |
-| Extras in v1    | macOS notifications, menu-bar icon                                                                                                            |
-| Not in v1       | Windows/Linux, light theme, in-app agent builder, command palette, Keychain, editing tool source code                                         |
+| Topic           | Decision                                                                                                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework       | Tauri 2 (Rust) + React 19 + TypeScript + Vite                                                                                                                                     |
+| Platform        | macOS only                                                                                                                                                                        |
+| Theme           | Vercel / Geist, dark only, no toggle                                                                                                                                              |
+| Package manager | pnpm                                                                                                                                                                              |
+| Finding tools   | A `devspace.json` manifest in each tool's folder, scanned from workspace folders added in Settings                                                                                |
+| Agents          | Wrap the existing agent scripts as they are, and browse what they produce (reports, PR drafts, worktree diffs). No in-app agent builder in v1                                     |
+| Secrets         | Stay in the tools' existing `.env` files; DevSpace edits them, masked, `chmod 600`                                                                                                |
+| Background      | Runs are detached (`devspace-run`), schedules are launchd LaunchAgents, so nothing stops when the app quits                                                                       |
+| code-review UI  | Started by DevSpace and embedded in an iframe tab                                                                                                                                 |
+| Extras in v1    | macOS notifications, menu-bar icon                                                                                                                                                |
+| Not in v1       | Windows/Linux, light theme, in-app agent builder, command palette, Keychain, editing tool source code                                                                             |
+| After v1        | Agreed: an agent run view from the agents' own logs (Phase 9). Draft: a shared agent runner with an Agent tab, pipelines on a canvas, parallel runs, orchestrators (Phases 10–13) |
 
 ## Screens
 
@@ -221,6 +224,157 @@ Decisions made while building it:
 - Checked in the installed app: the review UI shows inside the app (the open question from Phase 5); **Run now** on Morning Pickup ran through launchd and the installed binary; a success notification came from DevSpace with its icon and opened the run.
 - macOS's app registry had kept the debug test bundle (with Tauri's stock icon), the build outputs and two `.dmg` mounts under the same identifier, so notifications showed Tauri's icon. They were unregistered (`lsregister -u`), the debug bundle deleted, and Notification Center restarted. When testing a fresh build, unregister the build output after copying it to Applications.
 
+> **Status.** Phase 9 (with the per-ticket lock before it) was agreed with the user on 2026-11-03 and is ready to build. Phases 10–13 are still a draft: proposals, not agreed. Go through them with the user, and change or drop them, before building any of them.
+
+In short: **watch** agents (Phase 9), make them easy to **build** (Phase 10), **link** them into pipelines (Phase 11), run them **in parallel** (Phase 12), and let an orchestrator **spawn** the runs it needs (Phase 13).
+
+### Before Phase 9: a per-ticket lock in the agents
+
+`agent-pickup.sh` and `agent-review.sh` both `git worktree remove --force` a ticket's worktree before starting, so a second run on the same ticket (a Re-review in the review UI while DevSpace or a terminal reviews the same PR) deletes the first one's worktree while its agent works in it. Two pickups with no tickets named, for the same client, can also pick the same ticket.
+
+- [ ] In the Agents repo, under its own `CLAUDE.md`: a per-ticket lock (an atomic `mkdir` lock holding the pid, released on exit, a stale one taken over) in both scripts, and a per-client lock for pickups with no tickets named; a second run fails at once with a one-line message instead of touching the worktree
+
+This has to live in the tools, not DevSpace, because runs from a terminal or the review UI never pass through DevSpace.
+
+### Phase 9: Watching agents
+
+A live, replayable view of an agent run: who handed what to whom, how many tokens moved each way, what each agent's context was made of, what it cost and what it was refused. It answers three questions at a glance:
+
+- Is the orchestrator passing the right context to each sub-agent, and are sub-agents compressing what they send back?
+- Which agents are active right now, and which are blocked on a human?
+- For any past run, what happened, in order, and what did each agent know when it acted?
+
+The viewer design comes from the handover `~/Documents/Agent graph viewer build handover.md` (2026-11-03). Its graph, inspector, playhead and live/replay design are adopted below. Its data layer (instrumenting the agent with OpenTelemetry, a Node collector, SQLite and Server-Sent Events) is not: the agents are Bash scripts running Claude Code headless (`claude -p`), so their prompt assembly can't be hooked, and Claude Code already writes a complete event log while the agent runs.
+
+**The data is already there.** Every session writes Claude Code's `stream-json` log (`logs/*.jsonl` in jira-pickup and code-review), with:
+
+- sub-agent spawns (`Agent` tool calls, with the task given), and every later line tagged with its sub-agent (`parent_tool_use_id`)
+- token usage on every model call (input, cache read, cache creation, output)
+- timestamps on most lines, tool calls and their results, refused permissions, rate-limit events
+- a closing result with cost, turns, duration and `subagent_stats`
+
+On 2026-11-03 there were 59 logs: 55 finished sessions, $235.98, 142 refused permissions, 2 errors and 3 rejections on the five-hour rate limit. Runs are 80–380 lines long. DevSpace shows none of it yet.
+
+**How the handover's concepts map onto the logs:**
+
+| Handover   | From the logs                                                                                                                                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Thread     | One ticket: the key in the log's file name (`…-DE-3215-pr3610-20261103-1504.jsonl`), `NOTICKET-<n>` for a PR with no ticket                                                                                                                |
+| Trace      | One session, i.e. one log file. A resumed session (Phase 11's gates) continues the thread, linked by `session_id`                                                                                                                          |
+| Agent      | The main session, or a sub-agent: the lines whose `parent_tool_use_id` is the `Agent` call that spawned it                                                                                                                                 |
+| Role       | The sub-agent's `subagent_type`. All 45 spawns so far are `general-purpose`, so roles only become meaningful once agents use named helpers (Phase 10); until then instances are labelled by the task's description and grouped as one role |
+| Handoff    | Down: the `Agent` call's task. Up: the sub-agent's result returned to the parent                                                                                                                                                           |
+| Model call | An assistant message with usage (counted once per message id)                                                                                                                                                                              |
+| Tool call  | A `tool_use` and its `tool_result`; refusals from `permission_denials`                                                                                                                                                                     |
+| Human wait | None in headless runs today. Arrives with Phase 11's gates, drawn as the Human node                                                                                                                                                        |
+
+**Context attribution is an estimate.** The logs give each model call's exact total context, not where it came from. The breakdown is estimated:
+
+| Type    | What it covers                                  | Estimated from                             |
+| ------- | ----------------------------------------------- | ------------------------------------------ |
+| `sys`   | System prompt, skill, agent instructions, tools | The agent's first model call               |
+| `task`  | The ticket or brief passed down                 | The prompt or `Agent` task                 |
+| `data`  | Results handed back by sub-agents               | Sub-agent results                          |
+| `tool`  | Raw tool output (reads, greps, test runs)       | Tool results                               |
+| `human` | Review feedback and approvals (from Phase 11)   | The feedback passed into a resumed session |
+
+Anything the estimate can't place is shown as unattributed, never hidden. Cached tokens still count as context and are marked as cached. A first check on 39 logs: estimating growth from the size of tool results and messages at 4 characters per token was off by a median 25%; at 2.5 characters per token, 8%, with 23 of 39 logs under 10%. That ratio was fitted to the same logs, so it's optimistic until checked on new runs.
+
+Tasks:
+
+- [ ] **Gate first.** Parse logs (below) and add an ignored test, `agentlogs::tests::real_attribution`, that prints for each of the 10 most recent real runs only the estimate's error against the reported totals (no content). Go on if the median is within 10% and no run is worse than 25%. If not, show exact totals and growth only, without the breakdown, and say so in the view
+- [ ] Manifest field `agentLogs` (e.g. `"logs/*.jsonl"`) on a project, validated like `outputs` and never matching a `private` path
+- [ ] `src-tauri/src/agentlogs/`: parse a log leniently into a session (agents, spawns, handoffs, model calls, tool calls, refusals, rate-limit events, the result line); skip unknown lines and fields and keep `claude_code_version`. Parsed sessions are kept in memory and reparsed when the file's size or modification time changes; no new tables, and no snapshots, at 80–380 lines a run (add snapshots only if seeking gets slow)
+- [ ] Match logs to runs by the ticket key and time in the file name and the run's start and end. Logs from runs started outside DevSpace (terminal, review UI) are listed as sessions of the tool without a run
+- [ ] Mask secret values from the tool's dotenv `configFiles` in any log text sent to the UI, as run output is. Logs hold client code and ticket text: shown in the app, never sent anywhere, never deleted by DevSpace (their retention belongs to the tools)
+- [ ] **Graph** (the handover's spec), as a tab of the run page beside the terminal:
+  - One node per role, not per instance ("Researcher ×3"), showing the role, instance count, status ("2/4 active", "4 done", "waiting 12s") and a stacked context gauge for its busiest instance. States: active, waiting on a human, done, and not spawned yet (dashed outline)
+  - **Aggregated** / **Expanded** (one card per instance)
+  - One edge per parent–child pair, drawn as two strands, tasks down and results up, with width by the square root of tokens carried; a packet sized by its tokens travels along the strand during a handoff (respecting `prefers-reduced-motion`)
+  - Layout computed as a left-to-right tree (columns about 120 px apart, rows about 50 px, each parent centred on its children), curved edges that never cross a box, and the same drawing every time so nodes don't jump while scrubbing
+- [ ] **Timeline**, built alongside the graph, not after it: one lane per agent, tool calls and model calls as bars, refusals in red, waits shaded; it shares the selection and the playhead with the graph. Runs with one agent (4 of the last 6 reviews) open on the timeline, since their graph is a single node
+- [ ] **Inspector**: the orchestrator shows its context breakdown now and the roles it has spawned; a role shows every instance with its gauge, tokens held, tokens handed back and status; an edge shows every handoff along it, newest first, with direction, tokens and its text; a model call shows the breakdown at that moment. Each role and instance shows its compression ratio (context held ÷ tokens handed back) and its cost
+- [ ] **Live and replay** with one renderer, `render(t)`, and a playhead: `head` is the newest event, `play` the time drawn, and `follow` is on while live. Scrubbing, pausing or selecting turns `follow` off; playing past `head` turns it back on. The view loads the whole log, then tails it over a Tauri channel the way `stream_run` tails `output.log`; open tool calls draw as growing until they finish. Controls: play/pause, **Live** with a red dot while following, a scrubber whose end grows with `head`, and a chip per ticket to switch threads
+- [ ] Colour tokens in `src/styles/globals.css` for task, result and human strands and for the five context types (the handover uses purple, teal, pink, grey and coral), so components still use tokens only
+- [ ] **Spend** view: cost by project, client, ticket and week, and refused permissions grouped by tool across sessions
+- [ ] Fixture logs in `src-tauri/tests/fixtures/`, written by hand with no client data: one with sub-agents, one with refusals and a rate-limit event, one cut off mid-run; tests for the parser, the role grouping, the log-to-run matching and the masking
+
+Left out of the first pass until runs need them (today's runs have at most three agents and no human waits): collapsing a lead's subtree into one node ("+9 agents · 3 active"), ELK layout for hierarchies deeper than three levels, 1×/2×/4× replay speeds, and skipping through waits.
+
+Choices settled with the user (2026-11-03):
+
+- Graph scope: the core graph plus the packets that travel along edges; team collapse, ELK, replay speeds and skip-waits wait.
+- Graph and timeline are both built now, sharing the selection and the playhead.
+- The estimate gate is a median error within 10% with no run worse than 25%, else exact totals only.
+- Spend is part of Phase 9.
+
+**Done when:** the attribution gate is passed (or the breakdown is dropped and the view says why); a code-review run that spawned sub-agents replays with its orchestrator, its helpers, the tokens on each edge and its cost; a running review can be followed live; seeking on the longest real log is instant and nothing moves while scrubbing; and every existing log appears in Spend.
+
+### Phase 10: A shared agent runner and the Agent tab
+
+Each existing agent is about 370 lines of Bash, most of it the same guardrails written twice: fetching the ticket or PR so the agent never sees a token, the worktree, the sandbox settings with `denyRead` on `env`, `clients/*.env`, `accounts/` and `settings.json`, no MCP, no wakeup or cron tools, max turns, and the attribution check. A new agent today means copying one and cutting it down without breaking a guardrail.
+
+- [ ] In the Agents repo, under its own `CLAUDE.md`: `agent-runner/run.sh <agent> <client> [KEY|pr<n>]`, carrying every guardrail above with none of them optional, plus the per-ticket lock. An agent is `agents/<id>/agent.json` (workspace: none, read-only worktree or ticket worktree; context to fetch: ticket and images, PR and threads, dropped-in files; permission preset and extra tools; model, account, max turns; outputs and their fields) and `SKILL.md`, with helpers as plugin agent files. Runner agents never push or open PRs
+- [ ] One agent written by hand on the runner first: bug triage, a read-only report per ticket with `size` and `cause` fields
+- [ ] Helpers are named plugin agents (e.g. `spec-reviewer`, `quality-reviewer`), never `general-purpose`, so the Agent view groups them by role. Optionally, as its own change in the Agents repo, code-review's two sub-agents become named agents the same way
+- [ ] DevSpace lists runner agents as tools (a manifest per agent in `manifests/`, written by DevSpace), so Run, Runs, Schedules, Outputs and notifications work unchanged
+- [ ] **New agent** on the Tools page: blank, read-only report, or works on a ticket
+- [ ] **Agent tab** for runner agents only (never jira-pickup or code-review): the `agent.json` form, the skill in the CodeMirror editor, extra skills, helpers, and the guardrails shown padlocked; a diff before saving over existing files; an `agent.json` the form can't represent shows "Edited outside DevSpace" with **Open** and **Show in Finder** instead of overwriting it
+- [ ] **Try it**: pick a client and ticket, **Save and run**, and land on the Agent view; each refused permission has **Allow** (adds it to the extra tools), except reads of secret files, which stay padlocked
+- [ ] **Compare with last attempt**: the report diff, cost and turns between two runs of an agent on the same ticket
+- [ ] **Test tickets**: 3–5 saved per agent, **Run all**, and the reports, costs and refusals side by side
+
+**Done when:** the triage agent is tuned over three Try it rounds and run on its test tickets entirely from DevSpace, and a second agent is created from **New agent** without writing any Bash.
+
+### Phase 11: Pipelines on a canvas
+
+A pipeline chains tools: each step is a whole run of a tool (script, hand-written agent or runner agent), not a piece of an LLM call, so graphs stay small. The canvas is the only pipeline editor.
+
+- [ ] Output fields: declared in `agent.json` and on manifest `outputs` (e.g. code-review's verdict), read from the files locally
+- [ ] Manifest flag `publishes: true` for tools that push or open PRs (jira-pickup's `pickup`)
+- [ ] New migration: `pipelines`, `pipeline_runs`; runs gain `pipeline_run_id` and the trigger `pipeline`
+- [ ] `DevSpace __pipeline <run id>`, detached like runs: a step starts when everything it takes is ready, so steps that don't depend on each other run together; quitting DevSpace doesn't stop a pipeline
+- [ ] Gates on a step's input: a condition on earlier output fields, and a manual **Continue**. A step that publishes always has the manual gate, padlocked; its Continue is only on the pipeline run page, never in a notification or the menu bar
+- [ ] Canvas editor with `@xyflow/react` (bundled, no network): nodes are tools, input ports are their params, output ports their output fields; wiring is typed, cycles are refused, and steps that run together get a frame drawn for them; the inspector edits mappings, fixed values and gates; **Run this step only** reuses the previous step's last output (and asks first for a step that publishes)
+- [ ] A runner agent's node opens to show its helpers, drawn the same way as sub-agents in the Agent view
+- [ ] Pipeline run page: step statuses linking to their runs, the waiting gate with the report and the command it will run, **Stop pipeline**, **Retry step** and **Skip** for a failed step
+- [ ] A waiting gate sends a notification and shows in the menu bar; schedules can fire a pipeline
+- [ ] Human in the loop as a gate, not a paused process (a headless session can't wait cheaply; a wakeup kept one review idle for 20 minutes): the agent's session ends, the gate shows **Approve** and **Request changes** with optional feedback, and the next step resumes that session with `claude -p --resume <session_id>`, the feedback entering as a `human` item. Every decision is recorded with the decision, feedback and how long it waited, shown in replay as the Human node and as waits on the timeline. A gate can only be answered on the pipeline run page while it's waiting; desktop notifications only, no Slack
+- [ ] Concurrency keys in manifests (`"concurrency": { "key": "{client}/{tickets}" }`, and `{client}` for a pickup with no tickets named): runs with the same key never overlap, the later one waits as `queued`, and a runner that finishes starts the next queued run itself
+
+**Done when:** "Bug to draft PR" (triage, gate, pickup with `DRY_RUN=1`, then review and QA notes together) runs end to end with DevSpace quit between steps, and stops at the padlocked gate until Continue.
+
+### Phase 12: Parallel work
+
+- [ ] Lanes: a pipeline given several tickets runs one lane per ticket, each with its own gates; **Continue all that passed** only on the pipeline run page, beside each lane's report summary
+- [ ] Settings: most agent runs at once (default 3) and per Claude account (default 2)
+- [ ] When a run's log shows a rate-limit rejection, no new runs start on that account until the reset time the event gives ("Paused until 14:20")
+- [ ] The queue on the Runs page and in the menu bar ("2 running · 3 queued"), with reorder and cancel
+
+**Done when:** five tickets through "Bug to draft PR" with a cap of three queue and finish in order, and a rate-limit rejection pauses only that account.
+
+### Phase 13: Orchestrators that spawn runs
+
+Sub-agents inside one session (Phase 10's helpers) cover most orchestration: they share the orchestrator's sandbox, worktree and account. This phase is for an orchestrator that needs other tools, other workspaces or the user, and decides at runtime which.
+
+- [ ] The orchestrator asks through files, never a tool call out of its sandbox (no MCP, no network): it writes requests such as `requests/1.json` ("run bug-triage on DE-3215", "ask the user: is this in scope?") and ends its session
+- [ ] DevSpace checks each request: the tool must be on the orchestrator's allowlist in `agent.json`, the inputs must pass the same validation as the Run form, it goes through the queue and account limits, a tool that publishes gets the padlocked gate, and "ask the user" becomes a gate
+- [ ] When the requested runs finish, DevSpace resumes the orchestrator with `claude -p --resume <session_id>` and where their results are; it can request more or finish. The Agent view's graph grows as it does
+- [ ] Limits: spawned runs can't spawn (depth one); at most N spawns and $X per orchestration, after which it waits for the user; it can never give a run more than that tool's own permissions or skip a publishing gate
+
+**Done when:** an orchestrator on a ticket requests triage and QA notes, waits for both, asks the user one question, and finishes, all within its caps and visible as one growing graph.
+
+Decisions so far for Phases 9–13:
+
+- The runner lives in the Agents repo, not DevSpace, so runner agents still work from a terminal and the guardrails are changed under that repo's `CLAUDE.md`. DevSpace creates new runner agents but never edits jira-pickup or code-review, which stay hand-written.
+- DevSpace still never publishes on its own: a publishing step always waits for the user, and nothing in a notification or the menu bar can continue it.
+- Langflow was considered and not used: its agents call model APIs with keys and run custom Python unsandboxed, without Claude Code's tools, skills, sandbox or the user's Claude logins. Its canvas and Playground ideas are borrowed (Phase 11, and Try it in Phase 10).
+- Agents talking to each other live across runs (shared state between sandboxes) is out; collaboration is helpers inside one run, or pipelines across runs that hand off through files.
+- The agent viewer reads Claude Code's own logs inside DevSpace. The handover's OpenTelemetry instrumentation, collector and Server-Sent Events are replaced by that, so there's no new process, port or server; Claude Code's own OpenTelemetry export stays an option to check later, not a dependency.
+- Context attribution is an estimate, labelled as one; the handover's "under 5% unattributed" gate becomes the estimate gate in Phase 9.
+- The timeline is built with the graph, not after it, because most runs today have a single agent.
+- Human approval is a gate that ends the session and resumes it (Phase 11), not an agent waiting on a promise.
+
 ## Risks and open questions
 
 - **Shell env in GUI apps.** nvm, asdf or Homebrew set up in `.zshrc` may need an interactive shell; `-l -i` covers most cases, but a slow `.zshrc` can stall start-up. The timeout and the Settings readout make this visible.
@@ -228,4 +382,11 @@ Decisions made while building it:
 - **PTY in a detached process.** If `portable-pty` misbehaves after `setsid`, fall back to plain pipes for non-interactive runs and keep the PTY for interactive ones.
 - **Claude logins.** jira-pickup and code-review choose a Claude account with `CLAUDE_ACCOUNT`; DevSpace passes it as an env input and never reads `accounts/`.
 - **Manifest drift.** Tool scripts change their arguments over time. Invalid or stale manifests must fail loudly on the tool page rather than run with wrong arguments.
-- **Later, maybe:** command palette (⌘K), in-app agent builder for new headless Claude Code agents, rebuilding the code-review UI natively, Keychain-backed secrets.
+- **Agent log format.** `stream-json` isn't a stable API and changes between Claude Code versions. Parse leniently, keep `claude_code_version`, and show "Couldn't read this log" rather than a wrong graph.
+- **Context breakdown is an estimate.** The logs give token counts per call, not per part of the prompt. A first check was 8% median error at best, fitted to the same logs; Phase 9's gate decides whether the breakdown ships or only totals do.
+- **The viewer becomes the project.** Let real debugging needs drive each part of Phase 9, and stop adding to it if it isn't used.
+- **Roles are all `general-purpose` today.** Until agents use named helpers, the graph groups every sub-agent into one role; the timeline and instance labels carry the detail.
+- **Runaway orchestrators.** An agent choosing its own steps can spend without limit; Phase 13's depth, spawn and cost caps are required, not optional.
+- **Rate limits.** The five-hour limit was already hit running one agent at a time; parallel runs on one account will hit it sooner, which is why Phase 12 caps runs per account.
+- **Gates need structured outputs.** Conditions only work on fields a tool declares; reports written for people stay Markdown, and a missing field fails the gate rather than passing it.
+- **Later, maybe:** command palette (⌘K), rebuilding the code-review UI natively, Keychain-backed secrets, moving jira-pickup and code-review onto the shared runner.
