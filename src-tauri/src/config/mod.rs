@@ -238,6 +238,17 @@ fn is_private(path: &Path, private: &[PathBuf]) -> bool {
     private.iter().any(|p| real.starts_with(p))
 }
 
+/// Every existing dotenv config file, whose secret values run and service
+/// output masks.
+pub fn secret_files(project: &Project, manifest: &Manifest) -> Vec<PathBuf> {
+    list(project, manifest)
+        .files
+        .into_iter()
+        .filter(|f| f.format == ConfigFormat::Dotenv && f.exists)
+        .map(|f| Path::new(&project.dir).join(f.id))
+        .collect()
+}
+
 /// The file with this id, if the manifest lists it.
 pub fn find(
     project: &Project,

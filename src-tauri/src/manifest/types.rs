@@ -41,6 +41,11 @@ pub struct Manifest {
     /// Long-running processes with a web UI, such as a local review server.
     #[serde(default)]
     pub services: Vec<Service>,
+    /// The folders an agent keeps its git worktrees in, as one `*` in the last
+    /// part of a path relative to `root`, e.g. `worktrees/*`. DevSpace only
+    /// reads them: branch, commits ahead of the base, and the diff.
+    #[serde(default)]
+    pub worktrees: Option<String>,
     /// Paths, relative to `root`, that DevSpace must never open, list or index,
     /// e.g. `accounts`.
     #[serde(default)]

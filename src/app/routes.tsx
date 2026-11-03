@@ -8,6 +8,7 @@ import { ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
+import { ServiceCrumb, ServicePage } from "@/features/services/ServicePage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 
 /**
@@ -27,6 +28,11 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <ToolsPage /> },
           { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: ToolCrumb } },
+          {
+            path: ":projectId/services/:serviceId",
+            element: <ServicePage />,
+            handle: { crumb: ServiceCrumb },
+          },
         ],
       },
       {

@@ -1,7 +1,16 @@
 import { cn } from "@/lib/utils";
 
 export type Status =
-  "queued" | "running" | "succeeded" | "failed" | "cancelled" | "lost" | "scheduled";
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "lost"
+  | "scheduled"
+  | "idle"
+  | "starting"
+  | "stopped";
 
 const STATUS: Record<Status, { label: string; dot: string }> = {
   queued: { label: "Queued", dot: "bg-warning" },
@@ -11,6 +20,9 @@ const STATUS: Record<Status, { label: string; dot: string }> = {
   cancelled: { label: "Cancelled", dot: "bg-fg-subtle" },
   lost: { label: "Lost", dot: "bg-fg-subtle" },
   scheduled: { label: "Scheduled", dot: "bg-warning" },
+  idle: { label: "Not running", dot: "bg-fg-subtle" },
+  starting: { label: "Starting", dot: "bg-warning animate-pulse" },
+  stopped: { label: "Stopped", dot: "bg-fg-subtle" },
 };
 
 /** Coloured dot plus label, like a Vercel deployment status. */

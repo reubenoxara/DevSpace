@@ -80,6 +80,7 @@ export function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
     configFiles: [],
     outputs: [],
     services: [],
+    worktrees: null,
     private: ["accounts"],
     ...overrides,
   };

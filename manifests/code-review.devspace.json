@@ -87,7 +87,8 @@
         "default": 4780
       },
       "setEnv": {
-        "NO_OPEN": "1"
+        "NO_OPEN": "1",
+        "REVIEW_FRAME_ANCESTORS": "tauri://localhost http://localhost:1420"
       },
       "urlPattern": "http://127\\.0\\.0\\.1:\\d+/\\S*"
     }
@@ -124,5 +125,6 @@
       "glob": "logs/*.log"
     }
   ],
+  "worktrees": "worktrees/*",
   "private": ["accounts"]
 }

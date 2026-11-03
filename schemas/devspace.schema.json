@@ -81,6 +81,14 @@
       "items": {
         "$ref": "#/$defs/Tool"
       }
+    },
+    "worktrees": {
+      "description": "The folders an agent keeps its git worktrees in, as one `*` in the last\npart of a path relative to `root`, e.g. `worktrees/*`. DevSpace only\nreads them: branch, commits ahead of the base, and the diff.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
     }
   },
   "additionalProperties": false,

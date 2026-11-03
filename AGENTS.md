@@ -58,7 +58,7 @@ src/                      React app
     schedules/            schedule editor
     config/               .env and settings.json editors
     outputs/              agent output browser (reports, PR drafts, diffs)
-    services/             long-running services such as code-review's review UI
+    services/             the service page (code-review's review UI) and its status hooks
     settings/             workspace folders and app details
   lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
   test/                   Vitest setup, renderApp(), ipc-mock.ts (stand-in for lib/ipc) and fixtures.ts
@@ -74,6 +74,8 @@ src-tauri/
   src/schedule/           launchd plist generation and launchctl calls
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/config/             the Config tab's files: listing configFiles, masked dotenv views, saving, new clients, JSON
+  src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
+  src/services/           manifest services: free port, process group, ready check, link from output, stop on quit
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations
 schemas/devspace.schema.json   JSON Schema for tool manifests (generated, don't edit)
@@ -95,7 +97,7 @@ A manifest has `id` (unique across workspaces), `name`, `description`, `root` an
 - `tools`: each with `id`, `name`, `kind` (`script` or `agent`), `description`, `command`, `cwd`, `params`, `env`, `setEnv` (fixed variables), `interactive` (needs the terminal) and `confirm` (a warning DevSpace shows and asks about before every run, for destructive tools).
 - `command` is an argv array run without a shell. `{name}` is replaced by a param's value; a plain argument whose placeholder is empty is dropped. A nested array is a group, e.g. `["--only", "{only}"]`, dropped when empty and repeated for each value of a `multiple` param. Booleans insert their `flag` when on.
 - `params` and `env` are typed inputs: `string`, `number`, `boolean`, `enum` (with `options`), `client` (names from the project's `clients` globs, matched case-insensitively) or `file` (with a suggestion `glob`), each optionally `required`, `multiple` and with a `default`. Env inputs set the variable; a boolean sets it to `1`.
-- `clients`, `configFiles`, `outputs`, `services` (long-running processes; `port.env` gets a free port, `urlPattern` finds a tokenised link in their output) and `private`.
+- `clients`, `configFiles`, `outputs`, `services` (long-running processes; `port.env` gets a free port, `urlPattern` finds a tokenised link in their output), `worktrees` (the agent's git worktree folders, e.g. `worktrees/*`) and `private`.
 
 Validation reports every problem as `field.path: message` (e.g. `tools[0].params[1].flag: …`), including placeholders that aren't declared, params that aren't used, and programs given as paths (`./run.sh`) that are missing or not executable. A project with any error is listed with its errors and none of its tools can be opened.
 
@@ -136,7 +138,15 @@ Secrets stay in the `.env` files the tools already read (`../Workflows/.env`, `c
 
 ### Services
 
-A manifest `service` (such as code-review's `review-ui.sh`) is started by DevSpace with `PORT` set to a free port from its default, and shown in an `<iframe>` once the port answers. The CSP allows `frame-src http://127.0.0.1:* http://localhost:*` only.
+Services are listed on the Tools page under their project and open their own page (`/tools/<project>/services/<id>`). A manifest `service` (such as code-review's `review-ui.sh`) is started by DevSpace with `PORT` set to a free port from its default, and shown in an `<iframe>` once the port answers. The CSP allows `frame-src http://127.0.0.1:* http://localhost:*` only.
+
+Unlike runs, services belong to the app (`services::Services`, in memory): each runs in its own process group with the login-shell environment, its output is kept in memory (last 256 KB) with secrets masked, and its link is the first `urlPattern` match in its raw output (colour codes stripped), else `http://127.0.0.1:<port>/`. Stop sends `SIGTERM` to the group and `SIGKILL` after 5 seconds; `RunEvent::Exit` stops them all, and records in `services/` in the data folder (pgid and start time) let the next start-up stop any a killed or crashed DevSpace left behind. Status changes send `ServicesChanged`. Once running, DevSpace reads the page's `X-Frame-Options` and `frame-ancestors` once; a page that refuses framing is offered in the browser instead of a blank frame. code-review's review UI allows DevSpace's origins only because the manifest sets `REVIEW_FRAME_ANCESTORS`. Links that try to open a new window (from the app or an embedded service) open in the default browser; the main window is created in `lib.rs` (`create_main_window`, `create: false` in `tauri.conf.json`) to install that handler, so window settings still live in `tauri.conf.json`.
+
+### Outputs
+
+The Outputs tab lists files matching the manifest's `outputs` globs by walking only the folders a pattern can reach (never following symlinks, never entering hidden, `node_modules` or `private` folders), groups them by the ticket key in the name (`DE-3215`, `NOTICKET-154`), and folds `name.roundN.ext` under `name.ext` as earlier rounds. Text is read up to 2 MB, images become `data:` URLs, PDFs and other files open in their default app. Markdown links open in the browser through `open_url` (http/https only); the window never navigates.
+
+Worktrees (from the manifest's `worktrees`) are read with `git --no-optional-locks` and `GIT_OPTIONAL_LOCKS=0`, so nothing in them is written, not even the index: branch or detached commit, commits ahead of `origin/HEAD` (else `origin/main`, `master`, `develop`), uncommitted files, and the diff from the merge base to the working tree.
 
 ## Rules
 
@@ -186,6 +196,7 @@ When in doubt, match what vercel.com's dashboard does and the components on verc
 
 - **Rust:** unit tests for manifest parsing and validation, placeholder expansion into argv, env-file round-trips (comments and order kept, `600` mode), secret redaction, and plist generation for each schedule shape. Put fixtures in `src-tauri/tests/fixtures/`.
 - **Runner:** `runs::runner` tests run fixture scripts in a real PTY: output and exit code, masked secrets, a program that can't start, input through the pipe, and a stop that kills a background child too. `runs::launch::e2e` (ignored by default) runs a real tool through the built binary's runner mode: `cargo build && DEVSPACE_E2E_WORKSPACE=~/Workspace/oxara cargo test --manifest-path src-tauri/Cargo.toml e2e -- --ignored --nocapture`.
+- **Outputs and services:** `outputs::tests::real_outputs` and `services::tests::real_review_ui` (both ignored) list the real tools' outputs and worktrees and start/stop the real review UI, printing counts and statuses only: `cargo test --manifest-path src-tauri/Cargo.toml real_ -- --ignored --nocapture`. Service tests use `python3 -m http.server` as a stand-in server.
 - **Config:** `config` tests check the serialized views never contain a secret. `config::tests::real_config_files_never_expose_secrets` (ignored) does the same for the real tools' files and prints names and counts only: `cargo test --manifest-path src-tauri/Cargo.toml real_config_files -- --ignored --nocapture`. Frontend config tests mock CodeMirror with `vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"))`.
 - **Frontend run screens:** mock the terminal with `vi.mock("@/features/runs/Terminal", () => import("@/test/terminal-mock"))` (jsdom can't render xterm) and push output or status with `emitRunEvent` from `ipc-mock`.
 - **Frontend:** Vitest + Testing Library for the run form (params from a manifest), the secret field (never shows the value), and status badges. Mock IPC with `vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"))` and `beforeEach(resetIpc)`, and build data with `src/test/fixtures.ts`.

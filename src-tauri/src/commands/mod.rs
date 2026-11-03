@@ -2,7 +2,9 @@
 //! module, convert errors to `AppError`.
 
 pub mod config;
+pub mod outputs;
 pub mod runs;
+pub mod services;
 
 use std::path::PathBuf;
 

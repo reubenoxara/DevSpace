@@ -74,6 +74,12 @@ pub fn validate(m: &Manifest) -> Vec<String> {
             ));
         }
     }
+    if let Some(pattern) = &m.worktrees {
+        check_glob(pattern, "worktrees", &mut issues);
+        if crate::config::client_pattern(pattern).is_none() {
+            issues.push("worktrees: use one `*` in the last part, e.g. `worktrees/*`".into());
+        }
+    }
     for (i, output) in m.outputs.iter().enumerate() {
         check_glob(&output.glob, &format!("outputs[{i}].glob"), &mut issues);
     }

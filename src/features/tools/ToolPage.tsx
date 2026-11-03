@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Play, SearchX, TriangleAlert } from "lucide-react";
 import { ConfigTab } from "@/features/config/ConfigTab";
+import { OutputsTab } from "@/features/outputs/OutputsTab";
 import { RunForm } from "@/features/runs/RunForm";
 import { RunHistory } from "@/features/runs/RunHistory";
 import { Badge } from "@/components/ui/badge";
@@ -57,9 +58,16 @@ export function ToolPage() {
   }
 
   const hasConfig = (project.manifest?.configFiles.length ?? 0) > 0;
+  const hasOutputs = (project.manifest?.outputs.length ?? 0) > 0 || !!project.manifest?.worktrees;
+  const available: Record<TabName, boolean> = {
+    overview: true,
+    run: true,
+    runs: true,
+    config: hasConfig,
+    outputs: hasOutputs,
+  };
   const requested = searchParams.get("tab") as TabName;
-  const tab =
-    TABS.includes(requested) && (requested !== "config" || hasConfig) ? requested : "overview";
+  const tab = TABS.includes(requested) && available[requested] ? requested : "overview";
   const setTab = (value: string) => setSearchParams({ tab: value }, { replace: true });
 
   return (
@@ -84,6 +92,7 @@ export function ToolPage() {
           <TabsTrigger value="run">Run</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
           {hasConfig && <TabsTrigger value="config">Config</TabsTrigger>}
+          {hasOutputs && <TabsTrigger value="outputs">Outputs</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview">
           <Overview project={project} tool={tool} />
@@ -99,12 +108,17 @@ export function ToolPage() {
             <ConfigTab projectId={project.id} />
           </TabsContent>
         )}
+        {hasOutputs && (
+          <TabsContent value="outputs">
+            <OutputsTab projectId={project.id} hasWorktrees={!!project.manifest?.worktrees} />
+          </TabsContent>
+        )}
       </Tabs>
     </Page>
   );
 }
 
-const TABS = ["overview", "run", "runs", "config"] as const;
+const TABS = ["overview", "run", "runs", "config", "outputs"] as const;
 type TabName = (typeof TABS)[number];
 
 function ToolRuns({ projectId, toolId }: { projectId: string; toolId: string }) {

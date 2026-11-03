@@ -133,13 +133,28 @@ Decisions made while building it:
 
 ### Phase 5: Agent outputs and services
 
-- [ ] Outputs tab: files matching the manifest's `outputs` globs, grouped by ticket key (`PXM-1817`, `NOTICKET-123`) and newest first, with round files (`.roundN.md`) shown as history
-- [ ] Markdown viewer styled with the design tokens (headings, tables, code in Geist Mono)
-- [ ] Worktree view: list `worktrees/*`, show branch, commits ahead of base and a read-only diff
-- [ ] "Reveal in Finder" and "Open in editor" for any output
-- [ ] Services: start `review-ui.sh` with a free `PORT`, wait for the port, show it in an iframe tab; Stop and Restart; stop services when DevSpace quits (unlike runs)
+- [x] Outputs tab: files matching the manifest's `outputs` globs, grouped by ticket key (`PXM-1817`, `NOTICKET-123`) and newest first, with round files (`.roundN.md`) shown as history
+- [x] Markdown viewer styled with the design tokens (headings, tables, code in Geist Mono)
+- [x] Worktree view: list `worktrees/*`, show branch, commits ahead of base and a read-only diff
+- [x] "Reveal in Finder" and "Open in editor" for any output
+- [x] Services: start `review-ui.sh` with a free `PORT`, wait for the port, show it in an iframe tab; Stop and Restart; stop services when DevSpace quits (unlike runs)
 
 **Done when:** after an `agent-review.sh` run, its report is readable in DevSpace and the review UI opens in a tab without a terminal.
+
+Decisions made while building it:
+
+- Outputs is a tab on the tool page, like Config, and belongs to the project. Services are listed on the Tools page beside the project's tools (with a live status) and each opens its own page, `/tools/<project>/services/<id>`, so the review UI gets the whole page and doesn't sit under one tool's name.
+- Output globs are matched by DevSpace's own walk, not by `glob::glob`, so `**/*` can't list a `private` folder. Each entry stops at 2,000 files.
+- Rounds group by the name without `.roundN`; the newest file without a round is "Latest". Files with no ticket key go under "No ticket", last.
+- "Open in editor" became **Open** (the file's default app, via `open`), alongside **Show in Finder**. Markdown links open in the browser; other links do nothing.
+- Worktrees are a new manifest field, `worktrees: "worktrees/*"` (code-review and jira-pickup), rather than a fixed folder name. A folder without its own `.git` shows "Not a git worktree" instead of the parent repo's state. The 18 code-review worktrees are read side by side in about 0.7 s.
+- The diff runs from the merge base with `origin/HEAD` to the working tree, so uncommitted changes show; untracked files don't.
+- Services aren't detached like runs: they stop when DevSpace quits. A service counts as running when its port answers, and failed if it exits or doesn't answer within a minute. The page is shown in an iframe, with **Open in browser** beside it.
+- A page can refuse to be framed, and the review UI does (`frame-ancestors 'none'`, deliberately, against clickjacking), which showed as a blank frame. Once a service is running DevSpace asks its page once (a local GET to 127.0.0.1) and reads `X-Frame-Options` and `frame-ancestors`; a page that refuses gets an "It opens in your browser" panel with **Open in browser** instead of the frame. To show the review UI in the app, code-review now reads `REVIEW_FRAME_ANCESTORS` (default still `'none'`, plain origins only, in its `ui/http.ts`), and the code-review manifest sets it to DevSpace's window origins, `tauri://localhost http://localhost:1420`. That change lives in the `Agents` repo.
+- Links that open a new window (`target="_blank"`, `window.open`), such as "open on GitHub" in the embedded review UI, open in the default browser: the main window is built in `lib.rs` from its `tauri.conf.json` entry (`create: false`) with an `on_new_window` handler that never opens a second webview.
+- Each running service has a record in `~/Library/Application Support/DevSpace/services/` (process group and start time). A DevSpace that was killed or crashed (including the dev build's restarts) skips the quit handler, so on start-up DevSpace stops the groups those records name, but only when the leader's start time still matches, so a reused pid is never signalled.
+- Checked against the real tools (ignored tests): 44 code-review and 29 jira-pickup outputs listed, 26 worktrees read, and `review-ui.sh` started on a free port, its tokenised link found, then stopped with the port freed.
+- Still to check at packaging (Phase 8): that the built app (served from `tauri://`) can frame `http://127.0.0.1` the way the dev build (served from `http://localhost:1420`) does.
 
 ### Phase 6: Scheduling
 

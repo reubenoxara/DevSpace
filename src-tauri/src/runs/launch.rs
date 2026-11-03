@@ -24,7 +24,7 @@ use super::{Run, Trigger};
 use crate::error::{AppError, AppResult};
 use crate::manifest::Project;
 use crate::manifest::command::{self, InputValue, RunInputs};
-use crate::manifest::types::{ConfigFormat, ParamType, Tool};
+use crate::manifest::types::{ParamType, Tool};
 
 /// How long a stopped run gets to exit after SIGTERM before it is killed.
 const KILL_AFTER: Duration = Duration::from_secs(10);
@@ -61,18 +61,7 @@ pub fn start(
 
     let root = PathBuf::from(&project.dir);
     let cwd = root.join(tool.cwd.as_deref().unwrap_or("."));
-    let redact_files: Vec<PathBuf> = manifest
-        .config_files
-        .iter()
-        .filter(|f| f.format == ConfigFormat::Dotenv)
-        .flat_map(|f| {
-            glob::glob(&root.join(&f.path).to_string_lossy())
-                .into_iter()
-                .flatten()
-                .flatten()
-        })
-        .filter(|p| p.is_file())
-        .collect();
+    let redact_files = crate::config::secret_files(project, manifest);
     let client = tool
         .params
         .iter()

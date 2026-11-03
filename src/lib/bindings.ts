@@ -24,6 +24,22 @@ export const commands = {
 	/**  A JSON config file's text, unless it holds secret-looking keys. */
 	readJsonConfig: (projectId: string, fileId: string) => typedError<JsonView_Serialize, AppError>(__TAURI_INVOKE("read_json_config", { projectId, fileId })),
 	saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) => typedError<JsonView_Serialize, AppError>(__TAURI_INVOKE("save_json_config", { projectId, fileId, version, text })),
+	listOutputs: (projectId: string) => typedError<Outputs_Serialize, AppError>(__TAURI_INVOKE("list_outputs", { projectId })),
+	readOutput: (projectId: string, id: string) => typedError<OutputContent, AppError>(__TAURI_INVOKE("read_output", { projectId, id })),
+	listWorktrees: (projectId: string) => typedError<Worktree_Serialize[], AppError>(__TAURI_INVOKE("list_worktrees", { projectId })),
+	worktreeDiff: (projectId: string, id: string) => typedError<WorktreeDiff_Serialize, AppError>(__TAURI_INVOKE("worktree_diff", { projectId, id })),
+	/**  Shows an output file or a worktree folder in Finder or its default app. */
+	showOutput: (projectId: string, target: OutputTarget, id: string, showIn: ShowIn) => typedError<null, AppError>(__TAURI_INVOKE("show_output", { projectId, target, id, showIn })),
+	/**  Opens a link from a report in the default browser. Web links only. */
+	openUrl: (url: string) => typedError<null, AppError>(__TAURI_INVOKE("open_url", { url })),
+	/**  The project's services and whether each is running. */
+	listServices: (projectId: string) => typedError<ServiceInfo_Serialize[], AppError>(__TAURI_INVOKE("list_services", { projectId })),
+	startService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("start_service", { projectId, serviceId })),
+	stopService: (projectId: string, serviceId: string) => typedError<null, AppError>(__TAURI_INVOKE("stop_service", { projectId, serviceId })),
+	/**  Stops it, waits for it to end, and starts it again. */
+	restartService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("restart_service", { projectId, serviceId })),
+	/**  What the service has printed, secrets masked. */
+	serviceLog: (projectId: string, serviceId: string) => __TAURI_INVOKE<string>("service_log", { projectId, serviceId }),
 	/**  The resolved login-shell `PATH`, or why it couldn't be read. `refresh` runs the shell again. */
 	shellEnvStatus: (refresh: boolean) => __TAURI_INVOKE<ShellEnvStatus_Serialize>("shell_env_status", { refresh }),
 	/**  What the Run form's inputs would run, checked the same way as a real run. */
@@ -67,6 +83,7 @@ export const commands = {
 /** Events */
 export const events = {
 	projectsChanged: makeEvent<ProjectsChanged, ProjectsChanged>("projects-changed"),
+	servicesChanged: makeEvent<ServicesChanged, ServicesChanged>("services-changed"),
 };
 
 /* Types */
@@ -209,6 +226,20 @@ export type ConfigFormat = "dotenv" | "json";
 
 export type DefaultValue = Scalar | Scalar[];
 
+export type DiffStat = DiffStat_Serialize | DiffStat_Deserialize;
+
+export type DiffStat_Deserialize = {
+	path: string,
+	added?: number | null,
+	removed?: number | null,
+};
+
+export type DiffStat_Serialize = {
+	path: string,
+	added: number | null,
+	removed: number | null,
+};
+
 export type DotenvView = DotenvView_Serialize | DotenvView_Deserialize;
 
 export type DotenvView_Deserialize = {
@@ -325,6 +356,12 @@ export type Manifest_Deserialize = {
 	/**  Long-running processes with a web UI, such as a local review server. */
 	services?: Service_Deserialize[],
 	/**
+	 *  The folders an agent keeps its git worktrees in, as one `*` in the last
+	 *  part of a path relative to `root`, e.g. `worktrees/*`. DevSpace only
+	 *  reads them: branch, commits ahead of the base, and the diff.
+	 */
+	worktrees?: string | null,
+	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.
 	 */
@@ -363,6 +400,12 @@ export type Manifest_Serialize = {
 	/**  Long-running processes with a web UI, such as a local review server. */
 	services: Service_Serialize[],
 	/**
+	 *  The folders an agent keeps its git worktrees in, as one `*` in the last
+	 *  part of a path relative to `root`, e.g. `worktrees/*`. DevSpace only
+	 *  reads them: branch, commits ahead of the base, and the diff.
+	 */
+	worktrees: string | null,
+	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.
 	 */
@@ -373,6 +416,75 @@ export type Output = {
 	label: string,
 	/**  Glob relative to `root`, e.g. `reports/*.md`. */
 	glob: string,
+};
+
+export type OutputContent = { type: "text"; text: string; truncated: boolean } | 
+/**  A `data:` URL, since the webview can't load files itself. */
+{ type: "image"; dataUrl: string } | 
+/**  Opened in another app instead. */
+{ type: "external" };
+
+export type OutputEntry = {
+	label: string,
+	glob: string,
+	/**  More files matched than are listed. */
+	truncated: boolean,
+};
+
+export type OutputFile = OutputFile_Serialize | OutputFile_Deserialize;
+
+export type OutputFile_Deserialize = {
+	/**  The path relative to the project's root. */
+	id: string,
+	/**  Which `outputs` entry it matched. */
+	entry: number,
+	name: string,
+	kind: OutputKind,
+	size: number,
+	/**  Seconds since 1970. */
+	modified: number,
+	/**  The first ticket key in the name, e.g. `DE-3215` or `NOTICKET-154`. */
+	ticket?: string | null,
+	/**  `2` for `report.round2.md`: an earlier round of `report.md`. */
+	round?: number | null,
+	/**  The name without `.roundN`, so rounds group with their latest file. */
+	base: string,
+};
+
+export type OutputFile_Serialize = {
+	/**  The path relative to the project's root. */
+	id: string,
+	/**  Which `outputs` entry it matched. */
+	entry: number,
+	name: string,
+	kind: OutputKind,
+	size: number,
+	/**  Seconds since 1970. */
+	modified: number,
+	/**  The first ticket key in the name, e.g. `DE-3215` or `NOTICKET-154`. */
+	ticket: string | null,
+	/**  `2` for `report.round2.md`: an earlier round of `report.md`. */
+	round: number | null,
+	/**  The name without `.roundN`, so rounds group with their latest file. */
+	base: string,
+};
+
+export type OutputKind = "markdown" | "json" | "text" | "image" | "pdf" | "other";
+
+export type OutputTarget = "file" | "worktree";
+
+export type Outputs = Outputs_Serialize | Outputs_Deserialize;
+
+export type Outputs_Deserialize = {
+	entries: OutputEntry[],
+	/**  Newest first. */
+	files: OutputFile_Deserialize[],
+};
+
+export type Outputs_Serialize = {
+	entries: OutputEntry[],
+	/**  Newest first. */
+	files: OutputFile_Serialize[],
 };
 
 export type Param = Param_Serialize | Param_Deserialize;
@@ -621,11 +733,63 @@ export type Scalar = boolean | number | null | string;
 
 export type Service = Service_Serialize | Service_Deserialize;
 
+export type ServiceInfo = ServiceInfo_Serialize | ServiceInfo_Deserialize;
+
+export type ServiceInfo_Deserialize = {
+	id: string,
+	name: string,
+	description?: string | null,
+	status: ServiceStatus,
+	port?: number | null,
+	/**  The page to show, once known. */
+	url?: string | null,
+	/**  Seconds since 1970. */
+	startedAt?: number | null,
+	exitCode?: number | null,
+	error?: string | null,
+	/**
+	 *  Whether the page lets DevSpace show it in a frame: `None` until checked.
+	 *  Pages that send `frame-ancestors 'none'` or `X-Frame-Options: DENY`
+	 *  only open in the browser.
+	 */
+	embeddable?: boolean | null,
+};
+
+export type ServiceInfo_Serialize = {
+	id: string,
+	name: string,
+	description: string | null,
+	status: ServiceStatus,
+	port: number | null,
+	/**  The page to show, once known. */
+	url: string | null,
+	/**  Seconds since 1970. */
+	startedAt: number | null,
+	exitCode: number | null,
+	error: string | null,
+	/**
+	 *  Whether the page lets DevSpace show it in a frame: `None` until checked.
+	 *  Pages that send `frame-ancestors 'none'` or `X-Frame-Options: DENY`
+	 *  only open in the browser.
+	 */
+	embeddable: boolean | null,
+};
+
 export type ServicePort = {
 	/**  Variable the service reads its port from, e.g. `PORT`. */
 	env: string,
 	default: number,
 };
+
+export type ServiceStatus = 
+/**  Not started since DevSpace opened. */
+"idle" | 
+/**  Started; its port hasn't answered yet. */
+"starting" | "running" | 
+/**  Stopped from DevSpace. */
+"stopped" | 
+/**  Ended by itself, or never answered on its port. */
+"failed";
 
 export type Service_Deserialize = {
 	id: string,
@@ -663,6 +827,9 @@ export type Service_Serialize = {
 	urlPattern: string | null,
 };
 
+/**  A service started, became ready, found its link or stopped: refetch services. */
+export type ServicesChanged = null;
+
 export type ShellEnvStatus = ShellEnvStatus_Serialize | ShellEnvStatus_Deserialize;
 
 export type ShellEnvStatus_Deserialize = {
@@ -680,6 +847,12 @@ export type ShellEnvStatus_Serialize = {
 	/**  Why the shell couldn't be read; runs then use DevSpace's own environment. */
 	error: string | null,
 };
+
+export type ShowIn = 
+/**  Select it in a Finder window. */
+"finder" | 
+/**  Open it in the app macOS uses for its type. */
+"defaultApp";
 
 export type Tool = Tool_Serialize | Tool_Deserialize;
 
@@ -761,6 +934,70 @@ export type Workspace = {
 	/**  `path` with the home folder shown as `~`. */
 	displayPath: string,
 	addedAt: string,
+};
+
+export type Worktree = Worktree_Serialize | Worktree_Deserialize;
+
+export type WorktreeDiff = WorktreeDiff_Serialize | WorktreeDiff_Deserialize;
+
+export type WorktreeDiff_Deserialize = {
+	base?: string | null,
+	/**  Per file: lines added and removed (`None` for binary files). */
+	files: DiffStat_Deserialize[],
+	/**  The unified diff from where it left `base` to the files as they are now. */
+	diff: string,
+	truncated: boolean,
+};
+
+export type WorktreeDiff_Serialize = {
+	base: string | null,
+	/**  Per file: lines added and removed (`None` for binary files). */
+	files: DiffStat_Serialize[],
+	/**  The unified diff from where it left `base` to the files as they are now. */
+	diff: string,
+	truncated: boolean,
+};
+
+export type Worktree_Deserialize = {
+	/**  The folder relative to the project's root, e.g. `worktrees/x-DE-3215-pr3610`. */
+	id: string,
+	name: string,
+	ticket?: string | null,
+	/**  The branch, or `None` when the worktree is on a detached commit. */
+	branch?: string | null,
+	/**  The short commit it's on. */
+	head?: string | null,
+	/**  What it's compared with, e.g. `origin/staging`. */
+	base?: string | null,
+	/**  Commits on it that aren't on `base`. */
+	ahead?: number | null,
+	/**  Files changed and not committed, untracked ones included. */
+	uncommitted: number,
+	/**  Seconds since 1970, from the folder. */
+	modified: number,
+	/**  Why git couldn't read it, if it couldn't. */
+	error?: string | null,
+};
+
+export type Worktree_Serialize = {
+	/**  The folder relative to the project's root, e.g. `worktrees/x-DE-3215-pr3610`. */
+	id: string,
+	name: string,
+	ticket: string | null,
+	/**  The branch, or `None` when the worktree is on a detached commit. */
+	branch: string | null,
+	/**  The short commit it's on. */
+	head: string | null,
+	/**  What it's compared with, e.g. `origin/staging`. */
+	base: string | null,
+	/**  Commits on it that aren't on `base`. */
+	ahead: number | null,
+	/**  Files changed and not committed, untracked ones included. */
+	uncommitted: number,
+	/**  Seconds since 1970, from the folder. */
+	modified: number,
+	/**  Why git couldn't read it, if it couldn't. */
+	error: string | null,
 };
 
 /* Tauri Specta runtime */

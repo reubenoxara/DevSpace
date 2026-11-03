@@ -13,6 +13,13 @@ import type {
   DotenvView,
   EnvChange,
   JsonView,
+  OutputContent,
+  Outputs,
+  OutputTarget,
+  ServiceInfo,
+  ShowIn,
+  Worktree,
+  WorktreeDiff,
   HistorySettings,
   Project,
   Retention,
@@ -56,6 +63,19 @@ export const ipc = {
     vi.fn<
       (projectId: string, fileId: string, version: string, text: string) => Promise<JsonView>
     >(),
+  listOutputs: vi.fn<(projectId: string) => Promise<Outputs>>(),
+  readOutput: vi.fn<(projectId: string, id: string) => Promise<OutputContent>>(),
+  listWorktrees: vi.fn<(projectId: string) => Promise<Worktree[]>>(),
+  worktreeDiff: vi.fn<(projectId: string, id: string) => Promise<WorktreeDiff>>(),
+  showOutput:
+    vi.fn<(projectId: string, target: OutputTarget, id: string, showIn: ShowIn) => Promise<null>>(),
+  openUrl: vi.fn<(url: string) => Promise<null>>(),
+  listServices: vi.fn<(projectId: string) => Promise<ServiceInfo[]>>(),
+  startService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
+  stopService: vi.fn<(projectId: string, serviceId: string) => Promise<null>>(),
+  restartService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
+  serviceLog: vi.fn<(projectId: string, serviceId: string) => Promise<string>>(),
+  onServicesChanged: vi.fn<(onChange: () => void) => Promise<() => void>>(),
   shellEnvStatus: vi.fn<(refresh: boolean) => Promise<ShellEnvStatus>>(),
   previewCommand: vi.fn<(p: string, t: string, inputs: RunInputs) => Promise<CommandPreview>>(),
   lastInputs: vi.fn<(p: string, t: string) => Promise<RunInputs | null>>(),
@@ -105,6 +125,18 @@ export function resetIpc() {
   ipc.newClientFile.mockReset();
   ipc.readJsonConfig.mockReset();
   ipc.saveJsonConfig.mockReset();
+  ipc.listOutputs.mockReset().mockResolvedValue({ entries: [], files: [] });
+  ipc.readOutput.mockReset();
+  ipc.listWorktrees.mockReset().mockResolvedValue([]);
+  ipc.worktreeDiff.mockReset();
+  ipc.showOutput.mockReset().mockResolvedValue(null);
+  ipc.openUrl.mockReset().mockResolvedValue(null);
+  ipc.listServices.mockReset().mockResolvedValue([]);
+  ipc.startService.mockReset();
+  ipc.stopService.mockReset().mockResolvedValue(null);
+  ipc.restartService.mockReset();
+  ipc.serviceLog.mockReset().mockResolvedValue("");
+  ipc.onServicesChanged.mockReset().mockResolvedValue(() => {});
   ipc.shellEnvStatus.mockReset().mockResolvedValue({
     shell: "/bin/zsh",
     path: "/opt/homebrew/bin:/usr/bin:/bin",

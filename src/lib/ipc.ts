@@ -15,6 +15,14 @@ import {
   type EnvChange,
   type EnvVar_Serialize,
   type JsonView_Serialize,
+  type OutputFile_Serialize,
+  type OutputTarget,
+  type Outputs_Serialize,
+  type ServiceInfo_Serialize,
+  type ShowIn,
+  type Worktree_Serialize,
+  type WorktreeDiff_Serialize,
+  type DiffStat_Serialize,
   type Manifest_Serialize,
   type Param_Serialize,
   type Project_Serialize,
@@ -74,6 +82,27 @@ export const ipc = {
     unwrap(commands.readJsonConfig(projectId, fileId)),
   saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) =>
     unwrap(commands.saveJsonConfig(projectId, fileId, version, text)),
+
+  listOutputs: (projectId: string) => unwrap(commands.listOutputs(projectId)),
+  readOutput: (projectId: string, id: string) => unwrap(commands.readOutput(projectId, id)),
+  listWorktrees: (projectId: string) => unwrap(commands.listWorktrees(projectId)),
+  worktreeDiff: (projectId: string, id: string) => unwrap(commands.worktreeDiff(projectId, id)),
+  /** Shows an output file or worktree in Finder, or opens it in its default app. */
+  showOutput: (projectId: string, target: OutputTarget, id: string, showIn: ShowIn) =>
+    unwrap(commands.showOutput(projectId, target, id, showIn)),
+  /** Opens a web link in the default browser. */
+  openUrl: (url: string) => unwrap(commands.openUrl(url)),
+
+  listServices: (projectId: string) => unwrap(commands.listServices(projectId)),
+  startService: (projectId: string, serviceId: string) =>
+    unwrap(commands.startService(projectId, serviceId)),
+  stopService: (projectId: string, serviceId: string) =>
+    unwrap(commands.stopService(projectId, serviceId)),
+  restartService: (projectId: string, serviceId: string) =>
+    unwrap(commands.restartService(projectId, serviceId)),
+  serviceLog: (projectId: string, serviceId: string) => commands.serviceLog(projectId, serviceId),
+  /** Calls `onChange` when any service starts, becomes ready or stops. Returns an unlisten function. */
+  onServicesChanged: (onChange: () => void) => events.servicesChanged.listen(() => onChange()),
 
   shellEnvStatus: (refresh: boolean) => commands.shellEnvStatus(refresh),
   previewCommand: (projectId: string, toolId: string, inputs: RunInputs) =>
@@ -137,6 +166,12 @@ export type ConfigFileInfo = ConfigFileInfo_Serialize;
 export type DotenvView = DotenvView_Serialize;
 export type EnvVar = EnvVar_Serialize;
 export type JsonView = JsonView_Serialize;
+export type Outputs = Outputs_Serialize;
+export type OutputFile = OutputFile_Serialize;
+export type Worktree = Worktree_Serialize;
+export type WorktreeDiff = WorktreeDiff_Serialize;
+export type DiffStat = DiffStat_Serialize;
+export type ServiceInfo = ServiceInfo_Serialize;
 export type Run = Run_Serialize;
 export type RunInputs = RunInputs_Serialize;
 export type RunFilter = RunFilter_Deserialize;
@@ -152,6 +187,12 @@ export type {
   HistorySettings,
   InputValue,
   Output,
+  OutputContent,
+  OutputEntry,
+  OutputKind,
+  OutputTarget,
+  ServiceStatus,
+  ShowIn,
   Retention,
   RunCursor,
   RunFacets,

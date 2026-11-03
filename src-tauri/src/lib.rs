@@ -5,8 +5,10 @@ mod envfile;
 mod error;
 mod events;
 mod manifest;
+mod outputs;
 mod paths;
 mod runs;
+mod services;
 mod settings;
 mod shell_env;
 mod workspaces;
@@ -30,6 +32,17 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::config::new_client_file,
             commands::config::read_json_config,
             commands::config::save_json_config,
+            commands::outputs::list_outputs,
+            commands::outputs::read_output,
+            commands::outputs::list_worktrees,
+            commands::outputs::worktree_diff,
+            commands::outputs::show_output,
+            commands::outputs::open_url,
+            commands::services::list_services,
+            commands::services::start_service,
+            commands::services::stop_service,
+            commands::services::restart_service,
+            commands::services::service_log,
             commands::runs::shell_env_status,
             commands::runs::preview_command,
             commands::runs::last_inputs,
@@ -48,7 +61,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::runs::resize_run,
             commands::runs::reveal_run_log,
         ])
-        .events(tauri_specta::collect_events![events::ProjectsChanged])
+        .events(tauri_specta::collect_events![
+            events::ProjectsChanged,
+            events::ServicesChanged
+        ])
 }
 
 /// Writes `src/lib/bindings.ts`. Runs on every debug start and from the
@@ -95,17 +111,20 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
+            create_main_window(app.handle())?;
 
             let paths = paths::AppPaths::new(app.path().data_dir()?);
             paths.ensure()?;
             let conn = db::open(&paths.db_path())?;
             app.manage(db::Db::new(conn));
+            let service_records = paths.data_dir.join("services");
             app.manage(paths);
             app.manage(manifest::Registry::default());
             app.manage(manifest::watch::Watcher::default());
             app.manage(shell_env::ShellEnv::default());
             app.manage(runs::launch::InputPipes::default());
             app.manage(runs::launch::Streams::default());
+            app.manage(services::Services::with_records(service_records));
             commands::watch_workspaces(app.handle())?;
 
             // Runs whose runner died while the app was closed show as lost.
@@ -114,6 +133,11 @@ pub fn run() {
             // and trim run history to the retention setting.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                // Services a killed or crashed DevSpace left running.
+                let stopped = handle.state::<services::Services>().stop_leftovers();
+                if stopped > 0 {
+                    eprintln!("DevSpace: stopped {stopped} service(s) left from the last session");
+                }
                 handle.state::<shell_env::ShellEnv>().get();
                 if let Err(e) = clean_up_history(&handle) {
                     eprintln!("DevSpace: run history cleanup failed: {e}");
@@ -121,8 +145,42 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running DevSpace");
+        .build(tauri::generate_context!())
+        .expect("error while building DevSpace")
+        .run(|app, event| {
+            // Services belong to the app, unlike runs: stop them when it quits.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<services::Services>().stop_all();
+            }
+        });
+}
+
+/// The main window, from its entry in `tauri.conf.json` (`create: false`), so
+/// it can handle new-window requests: a link that would open a new window
+/// (`target="_blank"`, `window.open`, such as "open on GitHub" in an embedded
+/// service) opens in the default browser instead, and DevSpace never opens a
+/// second webview.
+fn create_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or("tauri.conf.json has no main window")?;
+    tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .on_new_window(|url, _features| {
+            if let Err(e) = commands::outputs::open_in_browser(url.as_str()) {
+                eprintln!(
+                    "DevSpace: didn't open a new window for {}: {e}",
+                    url.scheme()
+                );
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        .build()?;
+    Ok(())
 }
 
 fn clean_up_history(app: &tauri::AppHandle) -> Result<(), error::AppError> {
