@@ -13,6 +13,7 @@ import type {
   DotenvView,
   EnvChange,
   JsonView,
+  NotificationSettings,
   OutputContent,
   Outputs,
   OutputTarget,
@@ -85,6 +86,15 @@ export const ipc = {
   deleteSchedule: vi.fn<(id: string) => Promise<null>>(),
   runScheduleNow: vi.fn<(id: string) => Promise<null>>(),
   scheduleLog: vi.fn<(id: string) => Promise<string>>(),
+  notificationSettings: vi.fn<() => Promise<NotificationSettings>>(),
+  setNotificationSettings: vi.fn<(settings: NotificationSettings) => Promise<null>>(),
+  notificationsFromApp: vi.fn<() => Promise<boolean>>(),
+  takeNavigation: vi.fn<() => Promise<string | null>>(),
+  onNavigate: vi.fn<(go: (path: string) => void) => Promise<() => void>>(),
+  launchAtLogin: vi.fn<() => Promise<boolean>>(),
+  setLaunchAtLogin: vi.fn<(on: boolean) => Promise<null>>(),
+  favourites: vi.fn<() => Promise<string[]>>(),
+  setFavourite: vi.fn<(projectId: string, toolId: string, on: boolean) => Promise<null>>(),
   shellEnvStatus: vi.fn<(refresh: boolean) => Promise<ShellEnvStatus>>(),
   previewCommand: vi.fn<(p: string, t: string, inputs: RunInputs) => Promise<CommandPreview>>(),
   lastInputs: vi.fn<(p: string, t: string) => Promise<RunInputs | null>>(),
@@ -117,9 +127,17 @@ export function emitRunEvent(runId: string, event: RunStreamEvent) {
   listeners.get(runId)?.(event);
 }
 
+const navigateListeners = new Set<(path: string) => void>();
+
+/** Asks the app to show `path`, as a notification click or the menu bar would. */
+export function emitNavigate(path: string) {
+  for (const go of navigateListeners) go(path);
+}
+
 /** Resets every mock to an empty app: no workspaces, projects or runs. */
 export function resetIpc() {
   listeners.clear();
+  navigateListeners.clear();
   ipc.appInfo.mockReset().mockResolvedValue(appInfo);
   ipc.listWorkspaces.mockReset().mockResolvedValue([]);
   ipc.pickWorkspace.mockReset().mockResolvedValue(null);
@@ -152,6 +170,18 @@ export function resetIpc() {
   ipc.deleteSchedule.mockReset().mockResolvedValue(null);
   ipc.runScheduleNow.mockReset().mockResolvedValue(null);
   ipc.scheduleLog.mockReset().mockResolvedValue("");
+  ipc.notificationSettings.mockReset().mockResolvedValue({ failures: true, successTools: [] });
+  ipc.setNotificationSettings.mockReset().mockResolvedValue(null);
+  ipc.notificationsFromApp.mockReset().mockResolvedValue(true);
+  ipc.takeNavigation.mockReset().mockResolvedValue(null);
+  ipc.onNavigate.mockReset().mockImplementation(async (go) => {
+    navigateListeners.add(go);
+    return () => navigateListeners.delete(go);
+  });
+  ipc.launchAtLogin.mockReset().mockResolvedValue(false);
+  ipc.setLaunchAtLogin.mockReset().mockResolvedValue(null);
+  ipc.favourites.mockReset().mockResolvedValue([]);
+  ipc.setFavourite.mockReset().mockResolvedValue(null);
   ipc.shellEnvStatus.mockReset().mockResolvedValue({
     shell: "/bin/zsh",
     path: "/opt/homebrew/bin:/usr/bin:/bin",

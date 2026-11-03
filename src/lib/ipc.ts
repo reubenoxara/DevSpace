@@ -26,6 +26,7 @@ import {
   type Manifest_Serialize,
   type Param_Serialize,
   type Project_Serialize,
+  type NotificationSettings,
   type Run_Serialize,
   type ScheduleInput_Deserialize,
   type ScheduleView_Serialize,
@@ -116,6 +117,22 @@ export const ipc = {
   /** Fires the schedule through launchd now; its run shows up a moment later. */
   runScheduleNow: (id: string) => unwrap(commands.runScheduleNow(id)),
   scheduleLog: (id: string) => unwrap(commands.scheduleLog(id)),
+
+  notificationSettings: () => unwrap(commands.notificationSettings()),
+  setNotificationSettings: (settings: NotificationSettings) =>
+    unwrap(commands.setNotificationSettings(settings)),
+  /** True in a bundled DevSpace.app; the dev build notifies through Script Editor. */
+  notificationsFromApp: () => commands.notificationsFromApp(),
+  /** A page a notification click or the menu bar asked for before the page loaded. */
+  takeNavigation: () => commands.takeNavigation(),
+  /** Calls `go` with a path to show, e.g. `/runs/<id>`. Returns an unlisten function. */
+  onNavigate: (go: (path: string) => void) => events.navigate.listen((e) => go(e.payload.path)),
+  launchAtLogin: () => unwrap(commands.launchAtLogin()),
+  setLaunchAtLogin: (on: boolean) => unwrap(commands.setLaunchAtLogin(on)),
+  /** Tools in the menu bar, as `project/tool`. */
+  favourites: () => unwrap(commands.favourites()),
+  setFavourite: (projectId: string, toolId: string, on: boolean) =>
+    unwrap(commands.setFavourite(projectId, toolId, on)),
 
   shellEnvStatus: (refresh: boolean) => commands.shellEnvStatus(refresh),
   previewCommand: (projectId: string, toolId: string, inputs: RunInputs) =>
@@ -208,6 +225,7 @@ export type {
   OutputEntry,
   OutputKind,
   OutputTarget,
+  NotificationSettings,
   ServiceStatus,
   Shape,
   ShowIn,

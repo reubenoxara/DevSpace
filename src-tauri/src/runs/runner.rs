@@ -41,13 +41,20 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    match execute(Path::new(db_path), id) {
+    let code = match execute(Path::new(db_path), id) {
         Ok(_) => 0,
         Err(err) => {
             eprintln!("run {id}: {err}");
             1
         }
+    };
+    // The run has ended and is recorded; tell the user if they asked to be told.
+    if let Ok(conn) = db::open(Path::new(db_path))
+        && let Err(e) = crate::notify::after_run(&conn, id)
+    {
+        eprintln!("run {id}: couldn't send its notification: {e}");
     }
+    code
 }
 
 pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {

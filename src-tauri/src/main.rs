@@ -8,6 +8,10 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(devspace_lib::RUNNER_ARG) {
         std::process::exit(devspace_lib::run_runner(&args[2..]));
     }
+    // `DevSpace __notify <run id> --db <path>`: send a run's notification, to try them out.
+    if args.get(1).map(String::as_str) == Some(devspace_lib::NOTIFY_ARG) {
+        std::process::exit(devspace_lib::run_notify(&args[2..]));
+    }
     // `DevSpace __schedule <id> --db <path>`: a schedule's LaunchAgent firing.
     if args.get(1).map(String::as_str) == Some(devspace_lib::SCHEDULE_ARG) {
         std::process::exit(devspace_lib::run_schedule(&args[2..]));

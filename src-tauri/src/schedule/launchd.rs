@@ -127,7 +127,27 @@ impl Agents {
         self.logs_dir.join(format!("{id}.log"))
     }
 
+    /// The binary a schedule's agent runs: the one its plist already names, if
+    /// that still exists, else this one. So the dev build and a built
+    /// DevSpace.app don't keep taking each other's schedules; an agent only
+    /// moves when its binary is gone.
+    pub fn exe_for(&self, id: &str) -> PathBuf {
+        fs::read_to_string(self.plist_path(id))
+            .ok()
+            .and_then(|text| {
+                let after = text.split("<key>ProgramArguments</key>").nth(1)?;
+                let first = after.split("<string>").nth(1)?.split("</string>").next()?;
+                Some(PathBuf::from(unescape(first)))
+            })
+            .filter(|exe| exe.exists())
+            .unwrap_or_else(|| self.exe.clone())
+    }
+
     pub fn plist(&self, schedule: &Schedule, env: &PlistEnv) -> String {
+        self.plist_for(schedule, env, &self.exe_for(&schedule.id))
+    }
+
+    fn plist_for(&self, schedule: &Schedule, env: &PlistEnv, exe: &Path) -> String {
         let mut out = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
              <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -143,7 +163,7 @@ impl Agents {
         key(&mut out, "ProgramArguments");
         out.push_str("  <array>\n");
         for arg in [
-            self.exe.to_string_lossy().as_ref(),
+            exe.to_string_lossy().as_ref(),
             SCHEDULE_ARG,
             &schedule.id,
             "--db",
@@ -247,8 +267,8 @@ impl Agents {
     }
 
     /// Makes the LaunchAgents match the schedules: enabled ones written and
-    /// loaded (with this binary's path, in case DevSpace moved), disabled ones
-    /// and agents for deleted schedules removed.
+    /// loaded (moving to this binary only if theirs is gone), disabled ones and
+    /// agents for deleted schedules removed.
     pub fn repair(&self, schedules: &[Schedule], env: &PlistEnv) -> RepairReport {
         let mut report = RepairReport::default();
         for s in schedules {
@@ -299,6 +319,14 @@ fn calendar(shape: &Shape) -> Vec<Vec<(&'static str, u32)>> {
             days.into_iter().map(|d| on(d, *hour, *minute)).collect()
         }
     }
+}
+
+fn unescape(text: &str) -> String {
+    text.replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
 }
 
 fn escape(text: &str) -> String {
@@ -519,6 +547,30 @@ pub(crate) mod tests {
             moved.repair(&[on.clone(), off], &env()),
             RepairReport::default()
         );
+
+        // A binary that still exists keeps its schedules: another DevSpace
+        // starting doesn't take them.
+        let kept = dir.path().join("DevSpace-kept");
+        fs::write(&kept, "").unwrap();
+        let first = Agents {
+            exe: kept.clone(),
+            ..agents(dir.path(), &fake)
+        };
+        first.apply(&on, &env()).unwrap();
+        assert_eq!(moved.exe_for("on"), kept);
+        assert_eq!(moved.state(&on, &env()), AgentState::Loaded);
+        assert!(
+            moved
+                .repair(std::slice::from_ref(&on), &env())
+                .installed
+                .is_empty()
+        );
+        fs::remove_file(&kept).unwrap();
+        assert_eq!(
+            moved.repair(std::slice::from_ref(&on), &env()).installed,
+            ["on"]
+        );
+        assert_eq!(moved.exe_for("on"), PathBuf::from("/elsewhere/DevSpace"));
 
         a.remove("on").unwrap();
         assert!(!a.plist_path("on").exists() && !fake.is_loaded(&label("on")));

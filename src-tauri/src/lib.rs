@@ -5,6 +5,7 @@ mod envfile;
 mod error;
 mod events;
 mod manifest;
+mod notify;
 mod outputs;
 mod paths;
 mod runs;
@@ -12,6 +13,7 @@ mod schedule;
 mod services;
 mod settings;
 mod shell_env;
+mod tray;
 mod workspaces;
 
 use tauri::Manager;
@@ -50,6 +52,14 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::schedules::delete_schedule,
             commands::schedules::run_schedule_now,
             commands::schedules::schedule_log,
+            commands::app::notification_settings,
+            commands::app::set_notification_settings,
+            commands::app::notifications_from_app,
+            commands::app::take_navigation,
+            commands::app::launch_at_login,
+            commands::app::set_launch_at_login,
+            commands::app::favourites,
+            commands::app::set_favourite,
             commands::runs::shell_env_status,
             commands::runs::preview_command,
             commands::runs::last_inputs,
@@ -70,7 +80,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .events(tauri_specta::collect_events![
             events::ProjectsChanged,
-            events::ServicesChanged
+            events::ServicesChanged,
+            events::Navigate
         ])
 }
 
@@ -104,8 +115,14 @@ pub fn run_runner(args: &[String]) -> i32 {
     runs::runner::main(args)
 }
 
+pub use notify::NOTIFY_ARG;
 pub use runs::runner::RUNNER_ARG;
 pub use schedule::launchd::SCHEDULE_ARG;
+
+/// `DevSpace __notify <run id> --db <path>`.
+pub fn run_notify(args: &[String]) -> i32 {
+    notify::main(args)
+}
 
 /// `DevSpace __schedule <id> --db <path>`, run by a schedule's LaunchAgent.
 pub fn run_schedule(args: &[String]) -> i32 {
@@ -121,11 +138,13 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![BACKGROUND_ARG]),
+        ))
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
-            create_main_window(app.handle())?;
-
             let paths = paths::AppPaths::new(app.path().data_dir()?);
             paths.ensure()?;
             let conn = db::open(&paths.db_path())?;
@@ -146,6 +165,22 @@ pub fn run() {
             app.manage(runs::launch::Streams::default());
             app.manage(services::Services::with_records(service_records));
             commands::watch_workspaces(app.handle())?;
+            app.manage(commands::app::PendingNavigation::default());
+
+            // Everything the page's commands need is managed; now the window,
+            // which can call them as soon as it loads, and the menu bar.
+            create_main_window(app.handle())?;
+            // A click on a run's notification opens the run, even if it launched the app.
+            let handle = app.handle().clone();
+            notify::un::listen_for_clicks(move |run_id| {
+                commands::app::navigate(&handle, format!("/runs/{run_id}"))
+            });
+            notify::un::request_permission();
+            tray::create(app.handle())?;
+            // Started at login: stay in the menu bar until opened.
+            if std::env::args().any(|a| a == BACKGROUND_ARG) {
+                hide_main_window(app.handle());
+            }
 
             // Runs whose runner died while the app was closed show as lost.
             runs::reconcile(&*app.state::<db::Db>().lock()?)?;
@@ -178,12 +213,43 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building DevSpace")
-        .run(|app, event| {
-            // Services belong to the app, unlike runs: stop them when it quits.
-            if let tauri::RunEvent::Exit = event {
-                app.state::<services::Services>().stop_all();
+        .run(|app, event| match event {
+            // Closing the window keeps DevSpace in the menu bar; Quit exits.
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == "main" => {
+                api.prevent_close();
+                hide_main_window(app);
             }
+            // Clicking the Dock icon (or opening the app again) shows the window.
+            tauri::RunEvent::Reopen { .. } => show_main_window(app),
+            // Services belong to the app, unlike runs: stop them when it quits.
+            tauri::RunEvent::Exit => app.state::<services::Services>().stop_all(),
+            _ => {}
         });
+}
+
+/// Passed by launch at login, so DevSpace starts in the menu bar without its window.
+const BACKGROUND_ARG: &str = "--background";
+
+/// Shows the main window and puts DevSpace back in the Dock and app switcher.
+pub fn show_main_window(app: &tauri::AppHandle) {
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Hides the window and the Dock icon; DevSpace stays in the menu bar.
+pub fn hide_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 /// The main window, from its entry in `tauri.conf.json` (`create: false`), so

@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { Play, SearchX, TriangleAlert } from "lucide-react";
+import { Bell, BellRing, Play, SearchX, Star, TriangleAlert } from "lucide-react";
 import { ConfigTab } from "@/features/config/ConfigTab";
+import {
+  useFavourites,
+  useNotificationSettings,
+  useSetFavourite,
+  useSetNotificationSettings,
+} from "@/features/settings/queries";
 import { OutputsTab } from "@/features/outputs/OutputsTab";
 import { SchedulesTab } from "@/features/schedules/SchedulesTab";
 import { RunForm } from "@/features/runs/RunForm";
@@ -21,8 +27,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/toast-store";
+import { Tooltip } from "@/components/ui/tooltip";
 import type { Param, Project, Tool } from "@/lib/ipc";
 import { useTool } from "@/lib/queries";
+import { cn } from "@/lib/utils";
 import { CommandPreview } from "./CommandPreview";
 import { formatDefault, formatType, optionLabel, optionValue } from "./format";
 import { ToolBadges } from "./ToolBadges";
@@ -77,12 +86,15 @@ export function ToolPage() {
       title={tool.name}
       description={tool.description}
       actions={
-        tab !== "run" && (
-          <Button variant="primary" onClick={() => setTab("run")}>
-            <Play strokeWidth={1.5} />
-            Run
-          </Button>
-        )
+        <>
+          <ToolToggles projectId={project.id} toolId={tool.id} />
+          {tab !== "run" && (
+            <Button variant="primary" onClick={() => setTab("run")}>
+              <Play strokeWidth={1.5} />
+              Run
+            </Button>
+          )}
+        </>
       }
     >
       <div className="-mt-4 mb-6 flex flex-wrap items-center gap-1.5">
@@ -121,6 +133,57 @@ export function ToolPage() {
         )}
       </Tabs>
     </Page>
+  );
+}
+
+/** Star: in the menu bar's favourites. Bell: notify when a run succeeds. */
+function ToolToggles({ projectId, toolId }: { projectId: string; toolId: string }) {
+  const key = `${projectId}/${toolId}`;
+  const favourites = useFavourites();
+  const setFavourite = useSetFavourite();
+  const notifications = useNotificationSettings();
+  const setNotifications = useSetNotificationSettings();
+  const starred = favourites.data?.includes(key) ?? false;
+  const belled = notifications.data?.successTools.includes(key) ?? false;
+  const failed = (err: Error) =>
+    toast("Couldn't save", { description: err.message, variant: "error" });
+
+  return (
+    <>
+      <Tooltip content={starred ? "Remove from the menu bar" : "Add to the menu bar"}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="In the menu bar"
+          aria-pressed={starred}
+          disabled={!favourites.data}
+          onClick={() =>
+            setFavourite.mutate({ projectId, toolId, on: !starred }, { onError: failed })
+          }
+        >
+          <Star className={cn(starred && "fill-fg text-fg")} strokeWidth={1.5} />
+        </Button>
+      </Tooltip>
+      <Tooltip content={belled ? "Stop notifying when it succeeds" : "Notify when it succeeds too"}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Notify when it succeeds"
+          aria-pressed={belled}
+          disabled={!notifications.data}
+          onClick={() => {
+            if (!notifications.data) return;
+            const others = notifications.data.successTools.filter((k) => k !== key);
+            setNotifications.mutate(
+              { ...notifications.data, successTools: belled ? others : [...others, key] },
+              { onError: failed },
+            );
+          }}
+        >
+          {belled ? <BellRing className="text-fg" strokeWidth={1.5} /> : <Bell strokeWidth={1.5} />}
+        </Button>
+      </Tooltip>
+    </>
   );
 }
 

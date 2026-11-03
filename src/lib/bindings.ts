@@ -55,6 +55,21 @@ export const commands = {
 	runScheduleNow: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("run_schedule_now", { id })),
 	/**  The end of what the schedule printed when it fired (one line each time). */
 	scheduleLog: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("schedule_log", { id })),
+	notificationSettings: () => typedError<NotificationSettings, AppError>(__TAURI_INVOKE("notification_settings")),
+	setNotificationSettings: (settings: NotificationSettings) => typedError<null, AppError>(__TAURI_INVOKE("set_notification_settings", { settings })),
+	/**
+	 *  Whether notifications come from DevSpace (a bundled app) or, in the dev
+	 *  build, from Script Editor through `osascript`.
+	 */
+	notificationsFromApp: () => __TAURI_INVOKE<boolean>("notifications_from_app"),
+	/**  The page a notification or the menu bar asked for, once. */
+	takeNavigation: () => __TAURI_INVOKE<string | null>("take_navigation"),
+	launchAtLogin: () => typedError<boolean, AppError>(__TAURI_INVOKE("launch_at_login")),
+	/**  Starts DevSpace in the menu bar, without its window, when you log in. */
+	setLaunchAtLogin: (on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("set_launch_at_login", { on })),
+	favourites: () => typedError<string[], AppError>(__TAURI_INVOKE("favourites")),
+	/**  Adds a tool to the menu bar's favourites, or takes it off. */
+	setFavourite: (projectId: string, toolId: string, on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("set_favourite", { projectId, toolId, on })),
 	/**  The resolved login-shell `PATH`, or why it couldn't be read. `refresh` runs the shell again. */
 	shellEnvStatus: (refresh: boolean) => __TAURI_INVOKE<ShellEnvStatus_Serialize>("shell_env_status", { refresh }),
 	/**  What the Run form's inputs would run, checked the same way as a real run. */
@@ -97,6 +112,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	navigate: makeEvent<Navigate, Navigate>("navigate"),
 	projectsChanged: makeEvent<ProjectsChanged, ProjectsChanged>("projects-changed"),
 	servicesChanged: makeEvent<ServicesChanged, ServicesChanged>("services-changed"),
 };
@@ -433,6 +449,18 @@ export type Manifest_Serialize = {
 	 *  e.g. `accounts`.
 	 */
 	private: string[],
+};
+
+/**  Show this page, e.g. `/runs/<id>`: a notification or the menu bar asked for it. */
+export type Navigate = {
+	path: string,
+};
+
+export type NotificationSettings = {
+	/**  Notify when a run fails or is lost. */
+	failures: boolean,
+	/**  Tools, as `project/tool`, that also notify when a run succeeds. */
+	successTools: string[],
 };
 
 export type Output = {

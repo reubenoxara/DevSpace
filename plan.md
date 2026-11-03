@@ -181,12 +181,25 @@ Decisions made while building it:
 
 ### Phase 7: Notifications and menu bar
 
-- [ ] Notifications when a run finishes (failed always; succeeded configurable per tool); clicking opens that run. `devspace-run` sends them, so they work when the app is closed
-- [ ] Menu-bar icon (monochrome template image) with running jobs, favourites and Open / Quit; a dot on the icon while anything is running
-- [ ] Closing the window keeps DevSpace in the menu bar; Quit from the menu exits
-- [ ] Launch at login setting (`tauri-plugin-autostart`)
+- [x] Notifications when a run finishes (failed always; succeeded configurable per tool); clicking opens that run. `devspace-run` sends them, so they work when the app is closed
+- [x] Menu-bar icon (monochrome template image) with running jobs, favourites and Open / Quit; a dot on the icon while anything is running
+- [x] Closing the window keeps DevSpace in the menu bar; Quit from the menu exits
+- [x] Launch at login setting (`tauri-plugin-autostart`)
 
 **Done when:** a scheduled run that fails overnight leaves a notification that opens its log.
+
+Decisions made while building it:
+
+- The runner sends notifications (there's no `devspace-run`). From a bundled DevSpace.app they use UserNotifications as DevSpace with the run id as the request id, and the app's delegate opens that run on a click, including when the click launches the app. The dev build isn't a bundle, which UserNotifications needs, so it falls back to `osascript`: shown as Script Editor, and a click doesn't open the run. Settings says so in the dev build.
+- Failed and lost runs notify by default (Settings switch); successes only for tools whose bell (tool page header) is on. Runs the user stopped never notify.
+- Favourites are the star on a tool's page. From the menu bar they run with their last inputs (trigger `tray`). Tools that ask first or ask questions, or whose last inputs no longer fit, open their Run tab instead, shown with "…".
+- The menu-bar icon is Vercel's triangle as a template image drawn in code (no image files), with a dot cut in while runs are going. The menu is rebuilt from the database every 2 s when something changes, and every 10 s while runs are going, for their elapsed time.
+- Closing the window hides the Dock icon too; DevSpace lives in the menu bar until opened. Open at login starts it that way (`--background`).
+- The schedule question left from Phase 6 is settled: an agent keeps the binary its plist names while that file exists, and moves to the running binary only if it's gone. So the dev build and a built app don't take each other's schedules.
+- Checked with a debug DevSpace.app (2026-11-03): a run's notification sent by the bundled binary appeared as DevSpace, and clicking it brought DevSpace forward on that run's page. Notifications from the dev build (`osascript`) open Script Editor when clicked, as expected.
+- That needed the bundle signed with its own identifier: the linker's ad-hoc signature (`devspace-<hash>`) made macOS refuse permission without asking. `bundle.macOS.signingIdentity` is now `"-"` (ad-hoc, identifier `com.oxara.devspace`), the local-use signing Phase 8 planned, done early. Also, macOS only asks once the app has been opened as an app; a binary run from a terminal is refused until then.
+- Not yet true for schedules: Morning Pickup points at the dev binary, so its notifications come through `osascript`. Phase 8 moves schedules to the installed app, after which a failed overnight run notifies as DevSpace and opens its log.
+- Building it found a start-up bug: the window (and now the menu bar) were created before the database was managed, and the menu bar read it at once and crashed. Setup now manages everything first.
 
 ### Phase 8: Packaging
 

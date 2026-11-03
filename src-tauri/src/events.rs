@@ -11,3 +11,9 @@ pub struct ProjectsChanged;
 /// A service started, became ready, found its link or stopped: refetch services.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 pub struct ServicesChanged;
+
+/// Show this page, e.g. `/runs/<id>`: a notification or the menu bar asked for it.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct Navigate {
+    pub path: String,
+}

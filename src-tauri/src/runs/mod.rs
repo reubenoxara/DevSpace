@@ -500,6 +500,21 @@ pub fn reconcile(conn: &Connection) -> rusqlite::Result<usize> {
     Ok(lost)
 }
 
+/// Seconds since 1970 for the UTC times SQLite writes (`2026-11-03T15:59:36.182Z`).
+pub fn iso_seconds(iso: &str) -> Option<i64> {
+    let num = |range: std::ops::Range<usize>| iso.get(range)?.parse::<i64>().ok();
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
 pub fn process_alive(pid: i32) -> bool {
     // SAFETY: signal 0 only checks the process exists and can be signalled.
     let r = unsafe { libc::kill(pid, 0) };
@@ -773,6 +788,14 @@ mod tests {
             super::facets(&conn, Some("jira-pickup")).unwrap().clients,
             ["FP_1P"]
         );
+    }
+
+    #[test]
+    fn reads_sqlite_times() {
+        assert_eq!(iso_seconds("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(iso_seconds("2026-11-03T15:59:36.182Z"), Some(1_793_721_576));
+        assert_eq!(iso_seconds("2024-02-29T12:00:00Z"), Some(1_709_208_000));
+        assert_eq!(iso_seconds("nope"), None);
     }
 
     #[test]

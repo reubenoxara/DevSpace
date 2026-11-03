@@ -64,7 +64,9 @@ src/                      React app
   test/                   Vitest setup, renderApp(), ipc-mock.ts (stand-in for lib/ipc) and fixtures.ts
   styles/globals.css      design tokens (the only place colours are defined)
 src-tauri/
-  src/lib.rs              app setup, plugin registration, tray
+  src/lib.rs              app setup, plugin registration, the main window (close hides it to the menu bar)
+  src/tray.rs             the menu-bar icon and menu: running jobs, favourites, Open/Quit
+  src/notify/             notifications when runs end (mod.rs), macOS UserNotifications and click handling (un.rs)
   src/commands/           #[tauri::command] handlers, thin: they call into the modules below
   src/manifest/           devspace.json types, validation, folder scanning, the in-memory registry and the file watcher
   src/workspaces.rs       workspace folders (SQLite)
@@ -122,6 +124,15 @@ Commands are always run as an argv array, never through `sh -c` with interpolate
 ### Login-shell environment
 
 GUI apps and launchd jobs on macOS do not get the user's shell `PATH`, so `gh`, `jq`, `claude`, `node` (nvm/Homebrew) would not be found. `shell_env.rs` runs `$SHELL -l -i -c 'env -0'` once at start-up (5 s timeout), keeps the result in memory, and every run uses it. If it fails, runs fall back to DevSpace's own environment and Settings shows why. Launchd plists get the same `PATH` written into `EnvironmentVariables`.
+
+### Notifications and the menu bar
+
+- The runner sends a notification after recording how a run ended (`notify::after_run`), so they arrive with DevSpace closed. Failed and lost runs notify unless turned off in Settings; successful ones only for tools whose bell is on (`notifications` setting, tools as `project/tool`). Cancelled runs never notify.
+- From a bundled DevSpace.app they go through UserNotifications as DevSpace, with the run's id as the request id. The app's `UNUserNotificationCenterDelegate` (`notify::un::listen_for_clicks`, set in setup) turns a click into `Navigate { path: "/runs/<id>" }`, and keeps it for `take_navigation` in case the click launched the app before the page loaded. The dev build isn't a bundle, so it falls back to `osascript` (Script Editor; a click doesn't open the run). `DevSpace __notify <run id> --db <path>` sends a run's notification to try it out.
+- The menu-bar icon (`tray.rs`) is a template image drawn in code, with a dot while runs are going. Its menu lists running runs (Open, Stop), favourite tools (the star on a tool's page; runs them with their last inputs as trigger `tray`, or opens their Run tab when they ask first, ask questions or their last inputs don't fit), Open DevSpace and Quit. A thread rebuilds it from the database when runs or favourites change.
+- Closing the window hides it and the Dock icon (activation policy `Accessory`); the Dock icon, Open DevSpace and a notification click show it again. Quit (menu bar or ⌘Q) exits and stops services.
+- Open at login uses `tauri-plugin-autostart` from Rust commands (no webview permission), passing `--background` so DevSpace starts in the menu bar.
+- In setup, everything is `manage`d before the window and the menu bar are created: both read state straight away.
 
 ### Schedules
 
