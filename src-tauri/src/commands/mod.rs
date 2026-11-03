@@ -1,6 +1,7 @@
 //! Tauri command handlers. Keep these thin: validate input, call into a
 //! module, convert errors to `AppError`.
 
+pub mod config;
 pub mod runs;
 
 use std::path::PathBuf;

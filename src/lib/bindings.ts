@@ -12,6 +12,18 @@ export const commands = {
 	removeWorkspace: (id: number) => typedError<null, AppError>(__TAURI_INVOKE("remove_workspace", { id })),
 	listProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("list_projects")),
 	rescanProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("rescan_projects")),
+	listConfigFiles: (projectId: string) => typedError<ConfigFiles_Serialize, AppError>(__TAURI_INVOKE("list_config_files", { projectId })),
+	/**  A dotenv file's variables. Secret values are never included. */
+	readDotenv: (projectId: string, fileId: string) => typedError<DotenvView_Serialize, AppError>(__TAURI_INVOKE("read_dotenv", { projectId, fileId })),
+	/**  Applies changes to a dotenv file opened at `version`, and makes it private. */
+	saveDotenv: (projectId: string, fileId: string, version: string, changes: EnvChange[]) => typedError<DotenvView_Serialize, AppError>(__TAURI_INVOKE("save_dotenv", { projectId, fileId, version, changes })),
+	/**  `chmod 600` a config file. */
+	makeConfigPrivate: (projectId: string, fileId: string) => typedError<ConfigFileInfo_Serialize, AppError>(__TAURI_INVOKE("make_config_private", { projectId, fileId })),
+	/**  Makes a file for a new client from the `configFiles` entry at `entry`. */
+	newClientFile: (projectId: string, entry: number, name: string) => typedError<ConfigFileInfo_Serialize, AppError>(__TAURI_INVOKE("new_client_file", { projectId, entry, name })),
+	/**  A JSON config file's text, unless it holds secret-looking keys. */
+	readJsonConfig: (projectId: string, fileId: string) => typedError<JsonView_Serialize, AppError>(__TAURI_INVOKE("read_json_config", { projectId, fileId })),
+	saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) => typedError<JsonView_Serialize, AppError>(__TAURI_INVOKE("save_json_config", { projectId, fileId, version, text })),
 	/**  The resolved login-shell `PATH`, or why it couldn't be read. `refresh` runs the shell again. */
 	shellEnvStatus: (refresh: boolean) => __TAURI_INVOKE<ShellEnvStatus_Serialize>("shell_env_status", { refresh }),
 	/**  What the Run form's inputs would run, checked the same way as a real run. */
@@ -67,6 +79,8 @@ export const events = {
 export type AppError = { kind: "database"; message: string } | { kind: "io"; message: string } | 
 /**  Bad input from the user; the message is shown as is. */
 { kind: "invalid"; message: string } | { kind: "notFound"; message: string } | 
+/**  A file changed on disk since it was opened; reload before saving. */
+{ kind: "conflict"; message: string } | 
 /**  Run form inputs that don't fit the tool, keyed by input name. */
 { kind: "invalidInputs"; message: { [key in string]: string } };
 
@@ -104,7 +118,63 @@ export type CommandPreview_Serialize = {
 	errors: { [key in string]: string },
 };
 
+export type ConfigEntry = ConfigEntry_Serialize | ConfigEntry_Deserialize;
+
+export type ConfigEntry_Deserialize = {
+	label?: string | null,
+	path: string,
+	format: ConfigFormat,
+	/**  Whether "New client" can make a file for it: its file name has one `*`. */
+	canAddClient: boolean,
+};
+
+export type ConfigEntry_Serialize = {
+	label: string | null,
+	path: string,
+	format: ConfigFormat,
+	/**  Whether "New client" can make a file for it: its file name has one `*`. */
+	canAddClient: boolean,
+};
+
 export type ConfigFile = ConfigFile_Serialize | ConfigFile_Deserialize;
+
+export type ConfigFileInfo = ConfigFileInfo_Serialize | ConfigFileInfo_Deserialize;
+
+export type ConfigFileInfo_Deserialize = {
+	/**  The path relative to the project's root, e.g. `clients/FP_BAU.env`. */
+	id: string,
+	/**  Which `configFiles` entry it comes from. */
+	entry: number,
+	label?: string | null,
+	format: ConfigFormat,
+	name: string,
+	/**  What the entry's `*` matched, e.g. `FP_BAU` for `clients/*.env`. */
+	client?: string | null,
+	displayPath: string,
+	exists: boolean,
+	/**  Permission bits, e.g. `0o600` (384). */
+	mode?: number | null,
+	/**  Other users on this Mac can read or change it. Shown as a warning for dotenv files. */
+	openToOthers: boolean,
+};
+
+export type ConfigFileInfo_Serialize = {
+	/**  The path relative to the project's root, e.g. `clients/FP_BAU.env`. */
+	id: string,
+	/**  Which `configFiles` entry it comes from. */
+	entry: number,
+	label: string | null,
+	format: ConfigFormat,
+	name: string,
+	/**  What the entry's `*` matched, e.g. `FP_BAU` for `clients/*.env`. */
+	client: string | null,
+	displayPath: string,
+	exists: boolean,
+	/**  Permission bits, e.g. `0o600` (384). */
+	mode: number | null,
+	/**  Other users on this Mac can read or change it. Shown as a warning for dotenv files. */
+	openToOthers: boolean,
+};
 
 export type ConfigFile_Deserialize = {
 	/**  Path or glob relative to `root`, e.g. `clients/*.env`. */
@@ -120,11 +190,68 @@ export type ConfigFile_Serialize = {
 	format: ConfigFormat,
 };
 
+/**  One project's config: its `configFiles` entries and the files they match. */
+export type ConfigFiles = ConfigFiles_Serialize | ConfigFiles_Deserialize;
+
+/**  One project's config: its `configFiles` entries and the files they match. */
+export type ConfigFiles_Deserialize = {
+	entries: ConfigEntry_Deserialize[],
+	files: ConfigFileInfo_Deserialize[],
+};
+
+/**  One project's config: its `configFiles` entries and the files they match. */
+export type ConfigFiles_Serialize = {
+	entries: ConfigEntry_Serialize[],
+	files: ConfigFileInfo_Serialize[],
+};
+
 export type ConfigFormat = "dotenv" | "json";
 
 export type DefaultValue = Scalar | Scalar[];
 
+export type DotenvView = DotenvView_Serialize | DotenvView_Deserialize;
+
+export type DotenvView_Deserialize = {
+	file: ConfigFileInfo_Deserialize,
+	version: string,
+	vars: EnvVar_Deserialize[],
+};
+
+export type DotenvView_Serialize = {
+	file: ConfigFileInfo_Serialize,
+	version: string,
+	vars: EnvVar_Serialize[],
+};
+
 export type EnumOption = string | { value: string; label: string };
+
+export type EnvChange = { kind: "set"; key: string; value: string } | { kind: "remove"; key: string };
+
+export type EnvVar = EnvVar_Serialize | EnvVar_Deserialize;
+
+export type EnvVar_Deserialize = {
+	key: string,
+	/**  The value, or `None` for a secret, which is never sent. */
+	value?: string | null,
+	secret: boolean,
+	/**  For a secret: `••••` and its last four characters when it's long enough. */
+	hint?: string | null,
+	empty: boolean,
+	/**  The comment lines above it. */
+	comment?: string | null,
+};
+
+export type EnvVar_Serialize = {
+	key: string,
+	/**  The value, or `None` for a secret, which is never sent. */
+	value: string | null,
+	secret: boolean,
+	/**  For a secret: `••••` and its last four characters when it's long enough. */
+	hint: string | null,
+	empty: boolean,
+	/**  The comment lines above it. */
+	comment: string | null,
+};
 
 export type HistorySettings = {
 	retention: Retention,
@@ -139,6 +266,26 @@ export type HistoryStats = {
 
 /**  One input value from the Run form. */
 export type InputValue = boolean | number | null | string | string[];
+
+export type JsonView = JsonView_Serialize | JsonView_Deserialize;
+
+export type JsonView_Deserialize = {
+	file: ConfigFileInfo_Deserialize,
+	version: string,
+	/**  The file's text, or `None` when it holds secret-looking keys. */
+	text?: string | null,
+	/**  Secret-looking keys that kept the text from being sent. */
+	secretKeys: string[],
+};
+
+export type JsonView_Serialize = {
+	file: ConfigFileInfo_Serialize,
+	version: string,
+	/**  The file's text, or `None` when it holds secret-looking keys. */
+	text: string | null,
+	/**  Secret-looking keys that kept the text from being sent. */
+	secretKeys: string[],
+};
 
 /**
  *  A `devspace.json` file: one project, a folder of related tools that share

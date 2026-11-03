@@ -7,7 +7,14 @@ import {
   events,
   type AppError,
   type CommandPreview_Serialize,
+  type ConfigEntry_Serialize,
   type ConfigFile_Serialize,
+  type ConfigFileInfo_Serialize,
+  type ConfigFiles_Serialize,
+  type DotenvView_Serialize,
+  type EnvChange,
+  type EnvVar_Serialize,
+  type JsonView_Serialize,
   type Manifest_Serialize,
   type Param_Serialize,
   type Project_Serialize,
@@ -52,6 +59,21 @@ export const ipc = {
   rescanProjects: () => unwrap(commands.rescanProjects()),
   /** Calls `onChange` whenever the scanned projects change. Returns an unlisten function. */
   onProjectsChanged: (onChange: () => void) => events.projectsChanged.listen(() => onChange()),
+
+  listConfigFiles: (projectId: string) => unwrap(commands.listConfigFiles(projectId)),
+  /** A dotenv file's variables; secrets come back as a hint at most, never their value. */
+  readDotenv: (projectId: string, fileId: string) => unwrap(commands.readDotenv(projectId, fileId)),
+  /** Fails with a `conflict` error when the file changed since `version`. */
+  saveDotenv: (projectId: string, fileId: string, version: string, changes: EnvChange[]) =>
+    unwrap(commands.saveDotenv(projectId, fileId, version, changes)),
+  makeConfigPrivate: (projectId: string, fileId: string) =>
+    unwrap(commands.makeConfigPrivate(projectId, fileId)),
+  newClientFile: (projectId: string, entry: number, name: string) =>
+    unwrap(commands.newClientFile(projectId, entry, name)),
+  readJsonConfig: (projectId: string, fileId: string) =>
+    unwrap(commands.readJsonConfig(projectId, fileId)),
+  saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) =>
+    unwrap(commands.saveJsonConfig(projectId, fileId, version, text)),
 
   shellEnvStatus: (refresh: boolean) => commands.shellEnvStatus(refresh),
   previewCommand: (projectId: string, toolId: string, inputs: RunInputs) =>
@@ -109,6 +131,12 @@ export type Tool = Tool_Serialize;
 export type Param = Param_Serialize;
 export type Service = Service_Serialize;
 export type ConfigFile = ConfigFile_Serialize;
+export type ConfigFiles = ConfigFiles_Serialize;
+export type ConfigEntry = ConfigEntry_Serialize;
+export type ConfigFileInfo = ConfigFileInfo_Serialize;
+export type DotenvView = DotenvView_Serialize;
+export type EnvVar = EnvVar_Serialize;
+export type JsonView = JsonView_Serialize;
 export type Run = Run_Serialize;
 export type RunInputs = RunInputs_Serialize;
 export type RunFilter = RunFilter_Deserialize;
@@ -119,6 +147,7 @@ export type {
   AppInfo,
   CleanupReport,
   CommandPart,
+  EnvChange,
   EnumOption,
   HistorySettings,
   InputValue,

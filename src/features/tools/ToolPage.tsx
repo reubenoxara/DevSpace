@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { Play, SearchX, TriangleAlert } from "lucide-react";
+import { ConfigTab } from "@/features/config/ConfigTab";
 import { RunForm } from "@/features/runs/RunForm";
 import { RunHistory } from "@/features/runs/RunHistory";
 import { Badge } from "@/components/ui/badge";
@@ -55,9 +56,10 @@ export function ToolPage() {
     );
   }
 
-  const tab = TABS.includes(searchParams.get("tab") as TabName)
-    ? (searchParams.get("tab") as TabName)
-    : "overview";
+  const hasConfig = (project.manifest?.configFiles.length ?? 0) > 0;
+  const requested = searchParams.get("tab") as TabName;
+  const tab =
+    TABS.includes(requested) && (requested !== "config" || hasConfig) ? requested : "overview";
   const setTab = (value: string) => setSearchParams({ tab: value }, { replace: true });
 
   return (
@@ -81,6 +83,7 @@ export function ToolPage() {
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="run">Run</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
+          {hasConfig && <TabsTrigger value="config">Config</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview">
           <Overview project={project} tool={tool} />
@@ -91,12 +94,17 @@ export function ToolPage() {
         <TabsContent value="runs">
           <ToolRuns projectId={project.id} toolId={tool.id} />
         </TabsContent>
+        {hasConfig && (
+          <TabsContent value="config">
+            <ConfigTab projectId={project.id} />
+          </TabsContent>
+        )}
       </Tabs>
     </Page>
   );
 }
 
-const TABS = ["overview", "run", "runs"] as const;
+const TABS = ["overview", "run", "runs", "config"] as const;
 type TabName = (typeof TABS)[number];
 
 function ToolRuns({ projectId, toolId }: { projectId: string; toolId: string }) {

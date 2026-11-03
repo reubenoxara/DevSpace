@@ -73,6 +73,7 @@ src-tauri/
   src/settings.rs         app settings as JSON values in the `settings` table
   src/schedule/           launchd plist generation and launchctl calls
   src/envfile/            reading and writing dotenv files without losing comments or order
+  src/config/             the Config tab's files: listing configFiles, masked dotenv views, saving, new clients, JSON
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations
 schemas/devspace.schema.json   JSON Schema for tool manifests (generated, don't edit)
@@ -126,7 +127,12 @@ Schedules are stored in SQLite and written as LaunchAgents at `~/Library/LaunchA
 
 ### Config and secrets
 
-Secrets stay in the `.env` files the tools already read (`../Workflows/.env`, `clients/*.env`, `env`). The Config tab edits only files listed in the manifest's `configFiles`.
+Secrets stay in the `.env` files the tools already read (`../Workflows/.env`, `clients/*.env`, `env`). The Config tab edits only files listed in the manifest's `configFiles` (`src-tauri/src/config/`): the frontend names a file by its id from `list_config_files`, and every command checks it against the manifest again.
+
+- `envfile` parses dotenv files into lines, rewrites only the entries that change (`KEY='value'`), and writes through a temp file and a rename with mode `600`. It refuses symlinks and values with `'` or line breaks.
+- `read_dotenv` sends secret values as a hint at most (`••••9f2c`, for values of 12+ characters). `save_dotenv` takes a list of `set`/`remove` changes and the version the editor opened; a changed file is a `conflict` error.
+- JSON files with a secret-looking key are never sent (`text: null`).
+- New client files are made from `*.env.example` in the pattern's folder, else another client's file, with values emptied.
 
 ### Services
 
@@ -180,6 +186,7 @@ When in doubt, match what vercel.com's dashboard does and the components on verc
 
 - **Rust:** unit tests for manifest parsing and validation, placeholder expansion into argv, env-file round-trips (comments and order kept, `600` mode), secret redaction, and plist generation for each schedule shape. Put fixtures in `src-tauri/tests/fixtures/`.
 - **Runner:** `runs::runner` tests run fixture scripts in a real PTY: output and exit code, masked secrets, a program that can't start, input through the pipe, and a stop that kills a background child too. `runs::launch::e2e` (ignored by default) runs a real tool through the built binary's runner mode: `cargo build && DEVSPACE_E2E_WORKSPACE=~/Workspace/oxara cargo test --manifest-path src-tauri/Cargo.toml e2e -- --ignored --nocapture`.
+- **Config:** `config` tests check the serialized views never contain a secret. `config::tests::real_config_files_never_expose_secrets` (ignored) does the same for the real tools' files and prints names and counts only: `cargo test --manifest-path src-tauri/Cargo.toml real_config_files -- --ignored --nocapture`. Frontend config tests mock CodeMirror with `vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"))`.
 - **Frontend run screens:** mock the terminal with `vi.mock("@/features/runs/Terminal", () => import("@/test/terminal-mock"))` (jsdom can't render xterm) and push output or status with `emitRunEvent` from `ipc-mock`.
 - **Frontend:** Vitest + Testing Library for the run form (params from a manifest), the secret field (never shows the value), and status badges. Mock IPC with `vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"))` and `beforeEach(resetIpc)`, and build data with `src/test/fixtures.ts`.
 - To try changes against the real tools without touching Jira, GitHub or client repos, use the tools' own `DRY_RUN=1`, or the fixture manifests in `src-tauri/tests/fixtures/`.

@@ -1,5 +1,7 @@
 mod commands;
+mod config;
 mod db;
+mod envfile;
 mod error;
 mod events;
 mod manifest;
@@ -21,6 +23,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::remove_workspace,
             commands::list_projects,
             commands::rescan_projects,
+            commands::config::list_config_files,
+            commands::config::read_dotenv,
+            commands::config::save_dotenv,
+            commands::config::make_config_private,
+            commands::config::new_client_file,
+            commands::config::read_json_config,
+            commands::config::save_json_config,
             commands::runs::shell_env_status,
             commands::runs::preview_command,
             commands::runs::last_inputs,

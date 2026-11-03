@@ -110,14 +110,26 @@ Decisions made while building it:
 
 ### Phase 4: Config and secrets
 
-- [ ] `envfile` module: parse and write dotenv files keeping comments, blank lines and order; single-quoted values; temp file + rename; `chmod 600`
-- [ ] Config tab listing the manifest's `configFiles` (expanding globs like `clients/*.env` into one entry per client)
-- [ ] Editor: plain values editable, secret values masked with Replace; add and remove keys; warn when a file is not `600` and offer to fix it
-- [ ] JSON editor for `settings.json`-type files (CodeMirror, JSON mode, validated before save)
-- [ ] "New client" action that copies `env.example` / an existing client file with the values blanked
-- [ ] Tests proving secret values never cross IPC
+- [x] `envfile` module: parse and write dotenv files keeping comments, blank lines and order; single-quoted values; temp file + rename; `chmod 600`
+- [x] Config tab listing the manifest's `configFiles` (expanding globs like `clients/*.env` into one entry per client)
+- [x] Editor: plain values editable, secret values masked with Replace; add and remove keys; warn when a file is not `600` and offer to fix it
+- [x] JSON editor for `settings.json`-type files (CodeMirror, JSON mode, validated before save)
+- [x] "New client" action that copies `env.example` / an existing client file with the values blanked
+- [x] Tests proving secret values never cross IPC
 
 **Done when:** a Jira token in `clients/fp.env` can be replaced from the app, and the old value is never visible.
+
+Decisions made while building it:
+
+- The Config tab belongs to the project, so every tool of a project shows the same files. Files are named by an id (their path relative to `root`, e.g. `clients/FP_BAU.env`) and every command checks it against the manifest's `configFiles` again; `private` folders are never listed.
+- A `configFiles` wildcard may only be one `*` in the file name (`clients/*.env`), so only one known folder is ever listed. Validation reports anything else.
+- A secret crosses IPC as `••••` plus its last four characters, and only when it's at least 12 characters long; shorter ones show just `••••`. Replacing one sends only the new value, typed into a password field. `GIT_SSH_KEY` counts as a secret because of its name.
+- Only entries that change are rewritten (`KEY='value'`, keeping `export`); every other line is written back byte for byte. Values with a single quote or a line break are refused, since the shell and dotenv can't both read them.
+- Saves are checked against the file's version (modification time and size, nothing from the content) and refused with a "changed on disk" banner if it moved on; there's no merge.
+- A JSON file with any secret-looking key is never sent; the tab says which keys and to edit it elsewhere. JSON saves keep the file's permissions and are validated in the editor and again in Rust.
+- New client files come from the folder's `*.env.example`, else another client's file, with every value emptied. Client pickers pick the new client up straight away.
+- An ignored test reads the real tools' config files through the same code and checks no secret value is in any view: `cargo test --manifest-path src-tauri/Cargo.toml real_config_files -- --ignored --nocapture`. It passed against all 14 files.
+- Found while building it: `Workflows/.env` and jira-pickup's `CHILL_FE_CMS.env` and `CHILL_WP_CMS.env` are `644`; the tab offers Make private.
 
 ### Phase 5: Agent outputs and services
 

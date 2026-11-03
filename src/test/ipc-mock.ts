@@ -8,6 +8,11 @@ import type {
   AppInfo,
   CleanupReport,
   CommandPreview,
+  ConfigFileInfo,
+  ConfigFiles,
+  DotenvView,
+  EnvChange,
+  JsonView,
   HistorySettings,
   Project,
   Retention,
@@ -32,6 +37,25 @@ export const ipc = {
   listProjects: vi.fn<() => Promise<Project[]>>(),
   rescanProjects: vi.fn<() => Promise<Project[]>>(),
   onProjectsChanged: vi.fn<(onChange: () => void) => Promise<() => void>>(),
+  listConfigFiles: vi.fn<(projectId: string) => Promise<ConfigFiles>>(),
+  readDotenv: vi.fn<(projectId: string, fileId: string) => Promise<DotenvView>>(),
+  saveDotenv:
+    vi.fn<
+      (
+        projectId: string,
+        fileId: string,
+        version: string,
+        changes: EnvChange[],
+      ) => Promise<DotenvView>
+    >(),
+  makeConfigPrivate: vi.fn<(projectId: string, fileId: string) => Promise<ConfigFileInfo>>(),
+  newClientFile:
+    vi.fn<(projectId: string, entry: number, name: string) => Promise<ConfigFileInfo>>(),
+  readJsonConfig: vi.fn<(projectId: string, fileId: string) => Promise<JsonView>>(),
+  saveJsonConfig:
+    vi.fn<
+      (projectId: string, fileId: string, version: string, text: string) => Promise<JsonView>
+    >(),
   shellEnvStatus: vi.fn<(refresh: boolean) => Promise<ShellEnvStatus>>(),
   previewCommand: vi.fn<(p: string, t: string, inputs: RunInputs) => Promise<CommandPreview>>(),
   lastInputs: vi.fn<(p: string, t: string) => Promise<RunInputs | null>>(),
@@ -74,6 +98,13 @@ export function resetIpc() {
   ipc.listProjects.mockReset().mockResolvedValue([]);
   ipc.rescanProjects.mockReset().mockResolvedValue([]);
   ipc.onProjectsChanged.mockReset().mockResolvedValue(() => {});
+  ipc.listConfigFiles.mockReset().mockResolvedValue({ entries: [], files: [] });
+  ipc.readDotenv.mockReset();
+  ipc.saveDotenv.mockReset();
+  ipc.makeConfigPrivate.mockReset();
+  ipc.newClientFile.mockReset();
+  ipc.readJsonConfig.mockReset();
+  ipc.saveJsonConfig.mockReset();
   ipc.shellEnvStatus.mockReset().mockResolvedValue({
     shell: "/bin/zsh",
     path: "/opt/homebrew/bin:/usr/bin:/bin",

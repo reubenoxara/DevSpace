@@ -64,7 +64,15 @@ pub fn validate(m: &Manifest) -> Vec<String> {
         check_glob(pattern, &format!("clients[{i}]"), &mut issues);
     }
     for (i, file) in m.config_files.iter().enumerate() {
-        check_glob(&file.path, &format!("configFiles[{i}].path"), &mut issues);
+        let at = format!("configFiles[{i}].path");
+        check_glob(&file.path, &at, &mut issues);
+        if file.path.contains(['*', '?', '['])
+            && crate::config::client_pattern(&file.path).is_none()
+        {
+            issues.push(format!(
+                "{at}: only the file name can have a wildcard, as one `*` (e.g. `clients/*.env`)"
+            ));
+        }
     }
     for (i, output) in m.outputs.iter().enumerate() {
         check_glob(&output.glob, &format!("outputs[{i}].glob"), &mut issues);
@@ -627,6 +635,26 @@ mod tests {
 
         m["clients"] = json!(["clients/*.env"]);
         assert_eq!(issues_for(m), Vec::<String>::new());
+    }
+
+    #[test]
+    fn config_file_wildcards_are_only_in_the_file_name() {
+        let mut m = minimal();
+        m["configFiles"] = json!([
+            { "path": "clients/*.env", "format": "dotenv" },
+            { "path": "*/x.env", "format": "dotenv" },
+            { "path": "a*b*.env", "format": "dotenv" }
+        ]);
+        let issues = issues_for(m);
+        assert!(!issues.iter().any(|i| i.starts_with("configFiles[0]")));
+        assert_issue(
+            &issues,
+            "configFiles[1].path: only the file name can have a wildcard",
+        );
+        assert_issue(
+            &issues,
+            "configFiles[2].path: only the file name can have a wildcard",
+        );
     }
 
     #[test]

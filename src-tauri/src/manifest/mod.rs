@@ -10,7 +10,7 @@ pub mod watch;
 use std::sync::RwLock;
 
 pub use scan::Project;
-use types::Tool;
+use types::{Manifest, Tool};
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
@@ -31,6 +31,21 @@ impl Registry {
     }
 
     /// One tool by its project and tool id, from a manifest without errors.
+    /// A project whose manifest is valid, with its manifest.
+    pub fn find_project(&self, db: &Db, project_id: &str) -> AppResult<(Project, Manifest)> {
+        let project = self
+            .get_or_scan(db)?
+            .into_iter()
+            .find(|p| p.id == project_id)
+            .ok_or_else(|| AppError::NotFound(format!("project {project_id}")))?;
+        let manifest = project
+            .manifest
+            .clone()
+            .filter(|_| project.errors.is_empty())
+            .ok_or_else(|| AppError::Invalid(format!("{} has manifest errors.", project.name)))?;
+        Ok((project, manifest))
+    }
+
     pub fn find_tool(
         &self,
         db: &Db,

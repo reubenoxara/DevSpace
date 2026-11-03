@@ -34,22 +34,11 @@ pub fn secrets_from_files(paths: &[impl AsRef<Path>]) -> Vec<String> {
 }
 
 fn secrets_from_dotenv(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            let line = line.strip_prefix("export ").unwrap_or(line);
-            if line.starts_with('#') {
-                return None;
-            }
-            let (key, value) = line.split_once('=')?;
-            let value = value.trim();
-            let value = value
-                .strip_prefix('\'')
-                .and_then(|v| v.strip_suffix('\''))
-                .or_else(|| value.strip_prefix('"').and_then(|v| v.strip_suffix('"')))
-                .unwrap_or(value);
-            (is_secret_key(key.trim()) && value.len() >= MIN_SECRET_LEN).then(|| value.to_string())
-        })
+    crate::envfile::parse(text)
+        .vars()
+        .into_iter()
+        .filter(|v| is_secret_key(v.key) && v.value.len() >= MIN_SECRET_LEN)
+        .map(|v| v.value.to_string())
         .collect()
 }
 
