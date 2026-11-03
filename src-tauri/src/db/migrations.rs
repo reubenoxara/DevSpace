@@ -1,0 +1,64 @@
+//! Append-only list of schema migrations. Never edit one that has shipped;
+//! add a new entry instead. Timestamps are ISO 8601 UTC text.
+
+pub const MIGRATIONS: &[&str] = &[
+    // 1: initial schema
+    r#"
+    CREATE TABLE workspaces (
+        id        INTEGER PRIMARY KEY,
+        path      TEXT NOT NULL UNIQUE,
+        added_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+
+    -- Cache of the last scan. A tool with an invalid manifest keeps a row with
+    -- `error` set so the UI can show what is wrong.
+    CREATE TABLE tools (
+        id             TEXT PRIMARY KEY,
+        workspace_id   INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        manifest_path  TEXT NOT NULL UNIQUE,
+        name           TEXT NOT NULL,
+        kind           TEXT NOT NULL CHECK (kind IN ('script', 'agent')),
+        manifest_json  TEXT,
+        error          TEXT,
+        scanned_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+
+    -- No foreign key to tools: history outlives a tool being removed or renamed.
+    CREATE TABLE runs (
+        id           TEXT PRIMARY KEY,
+        tool_id      TEXT NOT NULL,
+        trigger      TEXT NOT NULL CHECK (trigger IN ('manual', 'schedule', 'tray')),
+        schedule_id  TEXT,
+        status       TEXT NOT NULL
+                     CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled', 'lost')),
+        inputs_json  TEXT NOT NULL,
+        client       TEXT,
+        pid          INTEGER,
+        pgid         INTEGER,
+        exit_code    INTEGER,
+        log_path     TEXT NOT NULL,
+        created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        started_at   TEXT,
+        ended_at     TEXT
+    );
+    CREATE INDEX runs_by_tool ON runs (tool_id, created_at DESC);
+    CREATE INDEX runs_by_status ON runs (status);
+
+    CREATE TABLE schedules (
+        id               TEXT PRIMARY KEY,
+        tool_id          TEXT NOT NULL,
+        name             TEXT,
+        shape_json       TEXT NOT NULL,
+        inputs_json      TEXT NOT NULL,
+        enabled          INTEGER NOT NULL DEFAULT 1,
+        skip_if_running  INTEGER NOT NULL DEFAULT 1,
+        created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+
+    CREATE TABLE settings (
+        key         TEXT PRIMARY KEY,
+        value_json  TEXT NOT NULL
+    );
+    "#,
+];

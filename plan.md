@@ -1,0 +1,136 @@
+# DevSpace plan
+
+DevSpace is a macOS desktop app, styled like Vercel's dark dashboard, for running and managing automation scripts (`../Workflows`, `../QA-Automation`) and coding agents (`../Agents/jira-pickup`, `../Agents/code-review`). See `AGENTS.md` for the stack, architecture and rules.
+
+## Decisions
+
+| Topic           | Decision                                                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework       | Tauri 2 (Rust) + React 19 + TypeScript + Vite                                                                                                 |
+| Platform        | macOS only                                                                                                                                    |
+| Theme           | Vercel / Geist, dark only, no toggle                                                                                                          |
+| Package manager | pnpm                                                                                                                                          |
+| Finding tools   | A `devspace.json` manifest in each tool's folder, scanned from workspace folders added in Settings                                            |
+| Agents          | Wrap the existing agent scripts as they are, and browse what they produce (reports, PR drafts, worktree diffs). No in-app agent builder in v1 |
+| Secrets         | Stay in the tools' existing `.env` files; DevSpace edits them, masked, `chmod 600`                                                            |
+| Background      | Runs are detached (`devspace-run`), schedules are launchd LaunchAgents, so nothing stops when the app quits                                   |
+| code-review UI  | Started by DevSpace and embedded in an iframe tab                                                                                             |
+| Extras in v1    | macOS notifications, menu-bar icon                                                                                                            |
+| Not in v1       | Windows/Linux, light theme, in-app agent builder, command palette, Keychain, editing tool source code                                         |
+
+## Screens
+
+- **Tools:** grid or list of every tool found, grouped by workspace folder, with kind (Script / Agent), last run status and a Run button.
+- **Tool detail:** tabs for Overview (description, command, last runs), Run (form built from the manifest's params and env), Runs (this tool's history), Schedules, Config, Outputs (agents) and Services (when the manifest has one).
+- **Run view:** header with status, duration, inputs and Stop / Run again; full-height terminal below.
+- **Runs:** all runs across tools, filterable by tool, client, status and trigger (manual, schedule, tray).
+- **Schedules:** every schedule, next run time, enabled toggle.
+- **Settings:** workspace folders, log retention, notification preferences, launch at login, the resolved shell `PATH` (read-only, with a Refresh button).
+- **Menu bar:** running jobs with elapsed time and Stop, favourite tools to run with their last inputs, Open DevSpace, Quit.
+
+## Phases
+
+Each phase ends with the app usable for what it covers. Tick tasks as they land.
+
+### Phase 0: Scaffold and design system
+
+- [x] `git init`, `.gitignore` (node_modules, target, dist, `.DS_Store`)
+- [x] Create the Tauri 2 + React + TS + Vite app with pnpm; set the bundle id `com.oxara.devspace`, app name DevSpace, minimum macOS 13
+- [x] Tailwind v4 and the tokens in `src/styles/globals.css` from `AGENTS.md`; Geist Sans and Mono from Fontsource (`@fontsource-variable/geist`, `-mono`), bundled locally
+- [x] UI primitives in `src/components/ui/`: Button (primary, secondary, ghost, destructive), Input, Select, Switch, Badge / StatusDot, Table, Tabs, Dialog, DropdownMenu, Tooltip, Toast, EmptyState, Skeleton (plus Card and Page)
+- [x] App shell: sidebar, breadcrumbs top bar, routes for Tools, Runs, Schedules, Settings; window with transparent title bar and traffic lights inset
+- [x] ESLint, Prettier, Vitest, `cargo clippy` / `fmt`; `tauri-specta` wired up so `src/lib/bindings.ts` is generated on `pnpm tauri dev`
+- [x] SQLite with migrations (`workspaces`, `tools`, `runs`, `schedules`, `settings`), WAL mode
+
+Also done: Rust installed with rustup; `AppInfo` command and Settings › About show the data folder and schema version; Tauri capabilities trimmed to `core:default` and window dragging (opener plugin removed); CSP set.
+
+**Done when:** the app opens to an empty Tools page that looks like a Vercel dashboard page, and all checks pass.
+
+### Phase 1: Manifests and discovery
+
+- [ ] Write `schemas/devspace.schema.json` (see `AGENTS.md` for fields) and the matching Rust types with validation errors that name the file and field
+- [ ] Scanner: walk workspace folders for `devspace.json`, skip `node_modules`, `.git`, `worktrees` and `private` paths; watch for changes with `notify` and rescan
+- [ ] Settings page: add and remove workspace folders with the native folder picker
+- [ ] Tools page and tool Overview tab; tools with invalid manifests are listed with their error instead of being hidden
+- [ ] Reference manifests in `examples/manifests/` for: `Workflows` (`chill-cms`, `fp-bau`, `fp-wf`, `scripts/jira-lookup.js`), `jira-pickup` (`agent-pickup.sh`, `agent-ticket.sh`), `code-review` (`agent-review.sh`, `review-ui.sh` as a service, `PORT` from 4780), `cardfactory-playwright`. Check each tool's README for its real arguments
+- [ ] Copy those manifests into the tool repos (user reviews and commits them there)
+
+**Done when:** pointing DevSpace at `~/Workspace/oxara` lists every tool above with its params.
+
+### Phase 2: Running with live logs
+
+- [ ] `shell_env.rs`: resolve the login-shell env once, with a 5 s timeout and a clear error in Settings if it fails
+- [ ] `devspace-run` binary: detach (`setsid`), PTY via `portable-pty`, write `output.log`, record the run in SQLite, redact secret values, handle `SIGTERM`
+- [ ] Bundle `devspace-run` as a Tauri sidecar so it ships inside `DevSpace.app`
+- [ ] Run form generated from the manifest: client picker from `clients`, enums as selects, booleans as switches, `multiple` as a tag input, env inputs under "Environment"; remember the last inputs per tool
+- [ ] Run view: xterm.js fed by a Tauri channel tailing the log, with follow / pause scroll, search, copy and "open log in Finder"
+- [ ] Interactive input: keystrokes from the terminal go to the PTY, so `agent-ticket.sh` and other prompting tools work
+- [ ] Stop (`SIGTERM` to the group, `SIGKILL` after 10 s) and Run again with the same inputs
+- [ ] Reattach on launch: mark runs whose process is gone as `lost` if they have no exit code
+
+**Done when:** `DRY_RUN=1 agent-pickup.sh fp` runs from the app with live output, survives quitting and reopening DevSpace, and can be stopped.
+
+### Phase 3: Run history
+
+- [ ] Runs page: table with tool, client, trigger, status, started, duration; filters and search by ticket key in the inputs
+- [ ] Open any past run to replay its log in the terminal (read-only)
+- [ ] Per-tool Runs tab
+- [ ] Retention setting (default: keep 90 days or 500 runs per tool) with a cleanup on start-up; deleting a run removes its log folder
+
+**Done when:** a week of runs can be filtered down to "failed fp-bau runs" in two clicks.
+
+### Phase 4: Config and secrets
+
+- [ ] `envfile` module: parse and write dotenv files keeping comments, blank lines and order; single-quoted values; temp file + rename; `chmod 600`
+- [ ] Config tab listing the manifest's `configFiles` (expanding globs like `clients/*.env` into one entry per client)
+- [ ] Editor: plain values editable, secret values masked with Replace; add and remove keys; warn when a file is not `600` and offer to fix it
+- [ ] JSON editor for `settings.json`-type files (CodeMirror, JSON mode, validated before save)
+- [ ] "New client" action that copies `env.example` / an existing client file with the values blanked
+- [ ] Tests proving secret values never cross IPC
+
+**Done when:** a Jira token in `clients/fp.env` can be replaced from the app, and the old value is never visible.
+
+### Phase 5: Agent outputs and services
+
+- [ ] Outputs tab: files matching the manifest's `outputs` globs, grouped by ticket key (`PXM-1817`, `NOTICKET-123`) and newest first, with round files (`.roundN.md`) shown as history
+- [ ] Markdown viewer styled with the design tokens (headings, tables, code in Geist Mono)
+- [ ] Worktree view: list `worktrees/*`, show branch, commits ahead of base and a read-only diff
+- [ ] "Reveal in Finder" and "Open in editor" for any output
+- [ ] Services: start `review-ui.sh` with a free `PORT`, wait for the port, show it in an iframe tab; Stop and Restart; stop services when DevSpace quits (unlike runs)
+
+**Done when:** after an `agent-review.sh` run, its report is readable in DevSpace and the review UI opens in a tab without a terminal.
+
+### Phase 6: Scheduling
+
+- [ ] Schedule editor on the tool page: inputs (same form as Run) plus a shape picker: every N minutes, hourly at :MM, daily at HH:MM, weekdays at HH:MM, chosen weekdays at HH:MM
+- [ ] Generate the LaunchAgent plist (`ProgramArguments` calling `devspace-run`, `EnvironmentVariables` with the resolved `PATH`, `StandardOutPath` / `StandardErrorPath` to a schedule log); load with `launchctl bootstrap`, unload with `bootout`
+- [ ] Schedules page with next run time, last result and an enabled toggle; Run now
+- [ ] On start-up, check every enabled schedule's plist exists and is loaded, and repair it if not
+- [ ] Option to skip a scheduled run if the previous one from the same schedule is still going
+
+**Done when:** a weekday 08:30 jira-pickup schedule fires with DevSpace quit, and its run shows up in history.
+
+### Phase 7: Notifications and menu bar
+
+- [ ] Notifications when a run finishes (failed always; succeeded configurable per tool); clicking opens that run. `devspace-run` sends them, so they work when the app is closed
+- [ ] Menu-bar icon (monochrome template image) with running jobs, favourites and Open / Quit; a dot on the icon while anything is running
+- [ ] Closing the window keeps DevSpace in the menu bar; Quit from the menu exits
+- [ ] Launch at login setting (`tauri-plugin-autostart`)
+
+**Done when:** a scheduled run that fails overnight leaves a notification that opens its log.
+
+### Phase 8: Packaging
+
+- [ ] App icon in the Vercel style (white mark on black)
+- [ ] `pnpm tauri build` produces `DevSpace.app` and a `.dmg`; ad-hoc signing for local use, with notes for Developer ID signing and notarisation if it is ever shared
+- [ ] Check the bundled `devspace-run` path is stable across updates, since launchd plists point at it; rewrite plists on version change
+- [ ] README: install, add a workspace, write a manifest
+
+## Risks and open questions
+
+- **Shell env in GUI apps.** nvm, asdf or Homebrew set up in `.zshrc` may need an interactive shell; `-l -i` covers most cases, but a slow `.zshrc` can stall start-up. The timeout and the Settings readout make this visible.
+- **launchd and sleep.** `StartCalendarInterval` jobs missed while the Mac sleeps run once on wake; `StartInterval` jobs don't catch up. Show this in the schedule editor.
+- **PTY in a detached process.** If `portable-pty` misbehaves after `setsid`, fall back to plain pipes for non-interactive runs and keep the PTY for interactive ones.
+- **Claude logins.** jira-pickup and code-review choose a Claude account with `CLAUDE_ACCOUNT`; DevSpace passes it as an env input and never reads `accounts/`.
+- **Manifest drift.** Tool scripts change their arguments over time. Invalid or stale manifests must fail loudly on the tool page rather than run with wrong arguments.
+- **Later, maybe:** command palette (⌘K), in-app agent builder for new headless Claude Code agents, rebuilding the code-review UI natively, Keychain-backed secrets.

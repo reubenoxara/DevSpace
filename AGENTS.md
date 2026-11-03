@@ -1,0 +1,173 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository. Read this before changing anything, and read `plan.md` for what to build next.
+
+## What DevSpace is
+
+DevSpace is a macOS desktop app for running and managing the developer's own automation scripts and coding agents from one place. It does not replace those tools: it finds them, runs them, shows their live output, keeps a history of every run, schedules them, edits their config, and shows what the agents produce.
+
+The tools it manages live in their own repos next to this one, for example:
+
+| Tool                                            | Path                                      | Kind   | How it runs today                                                                              |
+| ----------------------------------------------- | ----------------------------------------- | ------ | ---------------------------------------------------------------------------------------------- |
+| Jira workflows (`chill-cms`, `fp-bau`, `fp-wf`) | `../Workflows`                            | script | `node <folder>/<script>.js`, tokens from `../Workflows/.env`                                   |
+| jira-pickup                                     | `../Agents/jira-pickup`                   | agent  | `./agent-pickup.sh <client> [KEY…]`, `./agent-ticket.sh` (interactive)                         |
+| code-review                                     | `../Agents/code-review`                   | agent  | `./agent-review.sh <client> <KEY>`, plus `./review-ui.sh` (local web UI, `PORT`, default 4780) |
+| QA automation                                   | `../QA-Automation/cardfactory-playwright` | script | Playwright tests                                                                               |
+
+DevSpace is a launcher and viewer. **Never change how a wrapped tool behaves from inside this repo.** If a tool needs a change, it happens in that tool's own repo, following that repo's own `CLAUDE.md`/`AGENTS.md`.
+
+## Stack
+
+- **Shell:** Tauri 2 (Rust backend in `src-tauri/`), macOS only. No Windows/Linux code paths.
+- **UI:** React 19 + TypeScript + Vite, Tailwind CSS v4, Radix primitives styled shadcn-style in `src/components/ui/`.
+- **Routing and data:** React Router for pages, TanStack Query for everything that comes over IPC, Zustand for small UI-only state.
+- **Terminal output:** xterm.js (`@xterm/xterm` + fit addon), fed from the run log.
+- **Markdown:** `react-markdown` + `remark-gfm` for agent reports.
+- **Storage:** SQLite (`rusqlite`, WAL mode) at `~/Library/Application Support/DevSpace/devspace.db`; run logs as files under `~/Library/Application Support/DevSpace/runs/<run-id>/`.
+- **IPC types:** Tauri commands are exported to TypeScript with `tauri-specta` into `src/lib/bindings.ts`. The file is regenerated on every debug start and by `pnpm bindings`, and is committed. Never hand-write IPC types, and never call `invoke` with a string command name outside `src/lib/ipc.ts`.
+- **Package manager:** pnpm. Do not add `package-lock.json`, `yarn.lock` or `bun.lockb`.
+
+## Commands
+
+```bash
+pnpm install
+pnpm tauri dev          # run the app with hot reload
+pnpm tauri build        # build DevSpace.app and the .dmg
+pnpm test               # Vitest (frontend)
+pnpm typecheck          # tsc --noEmit
+pnpm lint               # ESLint
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+cargo fmt --manifest-path src-tauri/Cargo.toml
+pnpm bindings           # regenerate src/lib/bindings.ts without starting the app
+pnpm format             # Prettier
+```
+
+Before calling a change done, run `pnpm typecheck`, `pnpm lint`, `pnpm test`, `cargo clippy` and `cargo test`, and fix what fails.
+
+## Layout
+
+```
+src/                      React app
+  app/                    routes and the app shell (sidebar, header, ⌘ shortcuts)
+  components/ui/          design-system primitives (Button, Badge, Table, Dialog, Tabs, Input…)
+  features/
+    tools/                tool list and tool detail pages
+    runs/                 run form, live terminal, run history
+    schedules/            schedule editor
+    config/               .env and settings.json editors
+    outputs/              agent output browser (reports, PR drafts, diffs)
+    services/             long-running services such as code-review's review UI
+    settings/             workspace folders and app details
+  lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
+  test/                   Vitest setup and renderApp() helper
+  styles/globals.css      design tokens (the only place colours are defined)
+src-tauri/
+  src/lib.rs              app setup, plugin registration, tray
+  src/commands/           #[tauri::command] handlers, thin: they call into the modules below
+  src/manifest/           devspace.json parsing, validation and folder scanning
+  src/runner/             starting, stopping and tracking detached runs
+  src/bin/devspace-run.rs the detached runner binary (also what launchd calls)
+  src/schedule/           launchd plist generation and launchctl calls
+  src/envfile/            reading and writing dotenv files without losing comments or order
+  src/shell_env.rs        resolving the user's login-shell PATH and env
+  src/db/                 SQLite schema and migrations
+schemas/devspace.schema.json   JSON Schema for tool manifests
+examples/manifests/            reference manifests for the existing tools
+```
+
+## How it works
+
+### Tool manifests
+
+Each script or agent is described by a `devspace.json` in its own folder. DevSpace scans the workspace folders the user adds in Settings (for example `~/Workspace/oxara`) for these files, up to a few levels deep, skipping `node_modules`, `.git`, `worktrees` and anything under a `private` path.
+
+A manifest declares: `id`, `name`, `kind` (`script` or `agent`), `description`, `command` (an argv array with `{param}` placeholders), `params` (typed inputs: `string`, `number`, `boolean`, `enum`, `client`, each optionally `multiple`), `env` (typed env-var inputs such as `DRY_RUN`, `MAX`), `clients` (where client names come from, e.g. `clients/*.env`), `configFiles` (files the Config tab may edit), `outputs` (globs the Outputs tab shows), `services` (long-running processes with a URL, e.g. `review-ui.sh` on `PORT`) and `private` (paths DevSpace must never read). `schemas/devspace.schema.json` is the source of truth; keep it, the Rust types in `src-tauri/src/manifest/` and `examples/manifests/` in step.
+
+Manifests are committed in the **tool's** repo (`Workflows`, `Agents/jira-pickup`, …), never in a client repo.
+
+### Runs
+
+Every run, whether started from the UI, the tray or a schedule, goes through `devspace-run`:
+
+1. The app (or launchd) calls `devspace-run --tool <id> --run <run-id> …` as a detached process in its own session and process group (`setsid`), so quitting DevSpace never kills a job.
+2. `devspace-run` builds the environment (login-shell env, then the manifest's env inputs), starts the command in a PTY, and writes output to `runs/<run-id>/output.log`, with known secret values replaced by `••••`.
+3. It records start time, inputs, pid/pgid, exit code and end time in SQLite, and posts a macOS notification when the run ends.
+4. The app tails `output.log` and streams it to xterm.js over a Tauri channel. Reopening the app reattaches to any run that is still going.
+5. Stop sends `SIGTERM` to the process group, then `SIGKILL` after 10 seconds.
+
+Commands are always run as an argv array, never through `sh -c` with interpolated user input.
+
+### Login-shell environment
+
+GUI apps and launchd jobs on macOS do not get the user's shell `PATH`, so `gh`, `jq`, `claude`, `node` (nvm/Homebrew) would not be found. `shell_env.rs` runs `$SHELL -l -i -c env` once at start-up (with a timeout), caches the result, and every run uses it. Launchd plists get the same `PATH` written into `EnvironmentVariables`.
+
+### Schedules
+
+Schedules are stored in SQLite and written as LaunchAgents at `~/Library/LaunchAgents/com.oxara.devspace.schedule.<id>.plist`, loaded with `launchctl bootstrap gui/$UID` and removed with `launchctl bootout`. They run `devspace-run`, so scheduled runs appear in history like any other. Supported shapes: every N minutes (`StartInterval`), hourly at :MM, daily at HH:MM, weekdays at HH:MM, and specific weekdays (`StartCalendarInterval`). Do not add a cron parser.
+
+### Config and secrets
+
+Secrets stay in the `.env` files the tools already read (`../Workflows/.env`, `clients/*.env`, `env`). The Config tab edits only files listed in the manifest's `configFiles`.
+
+### Services
+
+A manifest `service` (such as code-review's `review-ui.sh`) is started by DevSpace with `PORT` set to a free port from its default, and shown in an `<iframe>` once the port answers. The CSP allows `frame-src http://127.0.0.1:* http://localhost:*` only.
+
+## Rules
+
+These are the user's requirements. Keep them intact.
+
+- **Secrets never reach the frontend.** Values of keys that look secret (`*TOKEN*`, `*KEY*`, `*SECRET*`, `*PASSWORD*`, or marked `secret` in the manifest) are sent to the UI masked (last 4 characters at most). The UI can replace a secret but never read it back. Don't log them, don't put them in SQLite, and redact them from run output.
+- **Env files are written safely.** Preserve comments, order and unknown lines; single-quote values; write to a temp file and rename; `chmod 600` the result.
+- **Never read `private` paths.** `accounts/` (Claude logins) and anything a manifest lists as `private` is never opened, listed or indexed. Run logs, `tickets/`, `reports/`, `prs/`, `pulls/` and `drafts/` hold client data: show them in the app, but never send them anywhere.
+- **Nothing is added to client repos.** DevSpace only reads agent worktrees (diffs, files). It never writes files, commits or pushes in a client repo or worktree.
+- **DevSpace doesn't push, open PRs or call Jira/GitHub itself.** The wrapped tools do that, and keep their own attribution filters and confirmations. Interactive tools like `agent-ticket.sh` run in the PTY so the user answers their prompts.
+- **No network calls from the app** beyond what a wrapped tool does itself. No telemetry, no remote fonts or CDNs: Geist ships with the app via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (the `geist` package is a Next.js loader and doesn't work with Vite).
+- **Tauri capabilities stay minimal.** Expose only the commands in `src-tauri/capabilities/`; no general `shell:allow-execute` or broad `fs` scope for the webview. All process and file access goes through Rust commands that check paths against the scanned tool folders.
+- **UI copy is in British English** ("colour", "organise", "cancelled").
+
+## Design system (Vercel / Geist, dark only)
+
+There is one theme: Vercel's dark dashboard. There is no light mode and no theme toggle.
+
+- **Fonts:** Geist Sans for UI, Geist Mono for code, logs, IDs, paths, ticket keys and timestamps. Base size 14px; tables and dense lists 13px; terminal 12px mono.
+- **Tokens:** defined once as CSS variables in `src/styles/globals.css` and mapped into Tailwind's theme. Components use tokens only; no raw hex values or Tailwind palette colours (`bg-zinc-900`, `text-blue-500`) anywhere else.
+
+| Token             | Value     | Use                                        |
+| ----------------- | --------- | ------------------------------------------ |
+| `--bg`            | `#000000` | app background                             |
+| `--bg-subtle`     | `#0a0a0a` | cards, sidebar, table rows                 |
+| `--bg-hover`      | `#1a1a1a` | hovered rows and ghost buttons             |
+| `--border`        | `#2e2e2e` | 1px borders and dividers                   |
+| `--border-strong` | `#454545` | hovered or focused inputs                  |
+| `--fg`            | `#ededed` | primary text                               |
+| `--fg-muted`      | `#a1a1a1` | secondary text, labels                     |
+| `--fg-subtle`     | `#707070` | placeholders, disabled                     |
+| `--accent`        | `#0070f3` | focus rings, links, selected tab underline |
+| `--success`       | `#00ac3a` | succeeded runs, "Ready"                    |
+| `--warning`       | `#f5a623` | queued, scheduled, needs attention         |
+| `--error`         | `#e5484d` | failed runs, destructive actions           |
+
+- **Primary button:** white background, black text (`--fg` on `--bg` inverted), 32px high, 6px radius. Secondary: transparent with a 1px `--border`. Destructive: `--error` text, filled only in confirm dialogs.
+- **Shape:** 6px radius for buttons and inputs, 8px for cards, 12px for dialogs. Separation comes from 1px borders, not shadows; only popovers, menus and dialogs get a soft shadow.
+- **Status:** a small coloured dot plus a label (`● Running`, `● Succeeded`, `● Failed`, `● Cancelled`, `● Scheduled`), like Vercel's deployment status.
+- **Layout:** left sidebar (Tools, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
+- **Icons:** `lucide-react`, 16px, stroke width 1.5.
+- **Motion:** 150ms ease for hover and focus; no page transitions. Respect `prefers-reduced-motion`.
+
+When in doubt, match what vercel.com's dashboard does and the components on vercel.com/geist.
+
+## Testing
+
+- **Rust:** unit tests for manifest parsing and validation, placeholder expansion into argv, env-file round-trips (comments and order kept, `600` mode), secret redaction, and plist generation for each schedule shape. Put fixtures in `src-tauri/tests/fixtures/`.
+- **Runner:** an integration test that runs `devspace-run` against a fixture script that prints, sleeps and exits non-zero, and checks the log, the exit code, and that stop kills the whole process group.
+- **Frontend:** Vitest + Testing Library for the run form (params from a manifest), the secret field (never shows the value), and status badges. Mock IPC at `src/lib/ipc.ts`.
+- To try changes against the real tools without touching Jira, GitHub or client repos, use the tools' own `DRY_RUN=1`, or the fixture manifests in `src-tauri/tests/fixtures/`.
+
+## Conventions
+
+- Rust: `thiserror` for module errors, converted to a serialisable `AppError` at the command boundary. No `unwrap()` outside tests.
+- TypeScript: strict mode, no `any`. Components are function components; one feature folder per area; shared primitives only in `components/ui/`.
+- Keep `plan.md` current: tick tasks as they land and note any decision that changes the design here.
