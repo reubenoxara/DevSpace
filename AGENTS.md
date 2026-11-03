@@ -33,7 +33,7 @@ DevSpace is a launcher and viewer. **Never change how a wrapped tool behaves fro
 ```bash
 pnpm install
 pnpm tauri dev          # run the app with hot reload
-pnpm tauri build        # build DevSpace.app and the .dmg
+pnpm tauri build        # build DevSpace.app and the .dmg (ad-hoc signed as com.oxara.devspace; the executable is DevSpace via mainBinaryName)
 pnpm test               # Vitest (frontend)
 pnpm typecheck          # tsc --noEmit
 pnpm lint               # ESLint
@@ -67,6 +67,7 @@ src-tauri/
   src/lib.rs              app setup, plugin registration, the main window (close hides it to the menu bar)
   src/tray.rs             the menu-bar icon and menu: running jobs, favourites, Open/Quit
   src/notify/             notifications when runs end (mod.rs), macOS UserNotifications and click handling (un.rs)
+  src/login.rs            Open at login, as a macOS login item (SMAppService)
   src/commands/           #[tauri::command] handlers, thin: they call into the modules below
   src/manifest/           devspace.json types, validation, folder scanning, the in-memory registry and the file watcher
   src/workspaces.rs       workspace folders (SQLite)
@@ -81,6 +82,7 @@ src-tauri/
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations
 schemas/devspace.schema.json   JSON Schema for tool manifests (generated, don't edit)
+scripts/make-icon.py           draws the app icon from the sidebar logo (see the file for regenerating src-tauri/icons)
 manifests/                     the manifests for the user's tools, one <id>.devspace.json each
 ```
 
@@ -131,7 +133,7 @@ GUI apps and launchd jobs on macOS do not get the user's shell `PATH`, so `gh`, 
 - From a bundled DevSpace.app they go through UserNotifications as DevSpace, with the run's id as the request id. The app's `UNUserNotificationCenterDelegate` (`notify::un::listen_for_clicks`, set in setup) turns a click into `Navigate { path: "/runs/<id>" }`, and keeps it for `take_navigation` in case the click launched the app before the page loaded. The dev build isn't a bundle, so it falls back to `osascript` (Script Editor; a click doesn't open the run). `DevSpace __notify <run id> --db <path>` sends a run's notification to try it out.
 - The menu-bar icon (`tray.rs`) is a template image drawn in code, with a dot while runs are going. Its menu lists running runs (Open, Stop), favourite tools (the star on a tool's page; runs them with their last inputs as trigger `tray`, or opens their Run tab when they ask first, ask questions or their last inputs don't fit), Open DevSpace and Quit. A thread rebuilds it from the database when runs or favourites change.
 - Closing the window hides it and the Dock icon (activation policy `Accessory`); the Dock icon, Open DevSpace and a notification click show it again. Quit (menu bar or ⌘Q) exits and stops services.
-- Open at login uses `tauri-plugin-autostart` from Rust commands (no webview permission), passing `--background` so DevSpace starts in the menu bar.
+- Open at login is a macOS login item through `SMAppService.mainAppService` (`login.rs`), listed under System Settings → Login Items → Open at Login with DevSpace's icon. Only an installed DevSpace.app can have one (the dev build reports `unavailable`); macOS may ask for approval (`needsApproval`). DevSpace opens with its window at login; closing it keeps DevSpace in the menu bar.
 - In setup, everything is `manage`d before the window and the menu bar are created: both read state straight away.
 
 ### Schedules
@@ -142,6 +144,8 @@ Schedules are stored in SQLite and written as LaunchAgents at `~/Library/LaunchA
 - If the schedule can't run (tool gone, inputs no longer valid, manifest errors, the tool became interactive or gained a `confirm` the schedule didn't accept), it records a failed run with the reason instead, so nothing fails silently. With `skip_if_running`, a firing while the schedule's last run is unfinished is skipped and `last_skipped_at` is set.
 - `schedule::launchd::Agents` writes, loads, removes and repairs agents through the `Launchctl` trait; tests use `FakeLaunchctl`, so they never touch the real LaunchAgents. On start-up DevSpace repairs every agent (missing, not loaded, or naming another binary or `PATH`) and removes agents for deleted schedules.
 - Interactive tools can't be scheduled; tools with `confirm` need the warning accepted in the editor (`confirmed`).
+- Schedule plists carry `AssociatedBundleIdentifiers: com.oxara.devspace`. macOS ignores it while DevSpace is ad-hoc signed (no Team ID), so System Settings shows each schedule as a plain "DevSpace" background item from an unidentified developer; with Developer ID signing it shows DevSpace's name and icon.
+- Which binary a schedule runs (`Agents::exe_for`): an installed DevSpace.app (in `/Applications` or `~/Applications`) always takes its schedules; any other binary (the dev build) keeps the one the plist names while that file exists. Updating the app keeps its path, and start-up repair rewrites any plist that differs, so updates need no extra step.
 
 ### Config and secrets
 

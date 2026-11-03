@@ -127,8 +127,10 @@ export const ipc = {
   takeNavigation: () => commands.takeNavigation(),
   /** Calls `go` with a path to show, e.g. `/runs/<id>`. Returns an unlisten function. */
   onNavigate: (go: (path: string) => void) => events.navigate.listen((e) => go(e.payload.path)),
-  launchAtLogin: () => unwrap(commands.launchAtLogin()),
+  /** Whether DevSpace is under Login Items → Open at Login; `unavailable` outside an installed app. */
+  launchAtLogin: () => commands.launchAtLogin(),
   setLaunchAtLogin: (on: boolean) => unwrap(commands.setLaunchAtLogin(on)),
+  openLoginItemsSettings: () => commands.openLoginItemsSettings(),
   /** Tools in the menu bar, as `project/tool`. */
   favourites: () => unwrap(commands.favourites()),
   setFavourite: (projectId: string, toolId: string, on: boolean) =>
@@ -225,6 +227,7 @@ export type {
   OutputEntry,
   OutputKind,
   OutputTarget,
+  LoginStatus,
   NotificationSettings,
   ServiceStatus,
   Shape,

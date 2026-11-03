@@ -39,9 +39,9 @@ signal-hook = "0.4.6"
 base64 = "0.23.1"
 objc2-user-notifications = "0.3"
 block2 = "0.6"
-tauri-plugin-autostart = "2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSBundle", "NSObject", "NSError"] }
+objc2-service-management = "0.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

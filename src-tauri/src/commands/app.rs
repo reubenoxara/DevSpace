@@ -4,12 +4,12 @@
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager};
-use tauri_plugin_autostart::ManagerExt;
 use tauri_specta::Event;
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::events::Navigate;
+use crate::login::{self, LoginStatus};
 use crate::notify::{self, NotificationSettings};
 
 /// A page asked for before the window's page was ready to hear it.
@@ -63,23 +63,22 @@ pub fn notifications_from_app() -> bool {
 
 #[tauri::command]
 #[specta::specta]
-pub fn launch_at_login(app: AppHandle) -> AppResult<bool> {
-    app.autolaunch()
-        .is_enabled()
-        .map_err(|e| AppError::Io(e.to_string()))
+pub fn launch_at_login() -> LoginStatus {
+    login::status()
 }
 
-/// Starts DevSpace in the menu bar, without its window, when you log in.
+/// Lists DevSpace under Login Items → Open at Login, or takes it off.
 #[tauri::command]
 #[specta::specta]
-pub fn set_launch_at_login(app: AppHandle, on: bool) -> AppResult<()> {
-    let launcher = app.autolaunch();
-    if on {
-        launcher.enable()
-    } else {
-        launcher.disable()
-    }
-    .map_err(|e| AppError::Io(e.to_string()))
+pub fn set_launch_at_login(on: bool) -> AppResult<LoginStatus> {
+    login::set(on).map_err(AppError::Invalid)
+}
+
+/// System Settings → General → Login Items, where macOS may need DevSpace allowed.
+#[tauri::command]
+#[specta::specta]
+pub fn open_login_items_settings() {
+    login::open_settings();
 }
 
 #[tauri::command]

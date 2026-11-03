@@ -27,6 +27,23 @@ describe("Notifications and menu bar", () => {
     expect(ipc.setLaunchAtLogin).toHaveBeenCalledWith(true);
   });
 
+  it("asks for approval, and can't open at login outside Applications", async () => {
+    const user = userEvent.setup();
+    ipc.launchAtLogin.mockResolvedValue("needsApproval");
+    const { unmount } = renderApp("/settings");
+
+    expect(await screen.findByText(/allow it in System Settings/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: /Open at login/ })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Open Login Items" }));
+    expect(ipc.openLoginItemsSettings).toHaveBeenCalled();
+    unmount();
+
+    ipc.launchAtLogin.mockResolvedValue("unavailable");
+    renderApp("/settings");
+    expect(await screen.findByText(/installed in Applications/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: /Open at login/ })).toBeDisabled();
+  });
+
   it("explains the dev build's notifications", async () => {
     ipc.notificationsFromApp.mockResolvedValue(false);
     renderApp("/settings");

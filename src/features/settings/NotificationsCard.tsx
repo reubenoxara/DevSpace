@@ -1,8 +1,10 @@
 import { Info } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast-store";
+import { ipc } from "@/lib/ipc";
 import {
   useLaunchAtLogin,
   useNotificationSettings,
@@ -10,12 +12,11 @@ import {
   useSetNotificationSettings,
 } from "./queries";
 
-/** Notifications, and starting DevSpace in the menu bar at login. */
+/** Notifications, and opening DevSpace at login. */
 export function NotificationsCard() {
   const settings = useNotificationSettings();
   const save = useSetNotificationSettings();
   const fromApp = useNotificationsFromApp();
-  const login = useLaunchAtLogin();
 
   return (
     <Card>
@@ -50,18 +51,7 @@ export function NotificationsCard() {
             }
           />
         ) : null}
-        <Row
-          label="Open at login"
-          hint="Starts DevSpace in the menu bar, without its window, when you log in."
-          checked={login.data ?? false}
-          disabled={login.isPending || login.set.isPending}
-          onChange={(on) =>
-            login.set.mutate(on, {
-              onError: (err) =>
-                toast("Couldn't change it", { description: err.message, variant: "error" }),
-            })
-          }
-        />
+        <LoginRow />
         {fromApp.data === false && (
           <p className="flex items-start gap-2 text-xs text-fg-muted">
             <Info className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.5} />
@@ -71,6 +61,44 @@ export function NotificationsCard() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** Open at login: a macOS login item, so only the installed app can have one. */
+function LoginRow() {
+  const login = useLaunchAtLogin();
+  const status = login.data;
+  const hint =
+    status === "unavailable"
+      ? "Only DevSpace installed in Applications can open at login."
+      : status === "needsApproval"
+        ? "macOS needs you to allow it in System Settings → General → Login Items."
+        : "Opens DevSpace when you log in. Close its window to keep it in the menu bar.";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Row
+        label="Open at login"
+        hint={hint}
+        checked={status === "on" || status === "needsApproval"}
+        disabled={!status || status === "unavailable" || login.set.isPending}
+        onChange={(on) =>
+          login.set.mutate(on, {
+            onError: (err) =>
+              toast("Couldn't change it", { description: err.message, variant: "error" }),
+          })
+        }
+      />
+      {status === "needsApproval" && (
+        <Button
+          size="sm"
+          className="ml-12 self-start"
+          onClick={() => void ipc.openLoginItemsSettings()}
+        >
+          Open Login Items
+        </Button>
+      )}
+    </div>
   );
 }
 

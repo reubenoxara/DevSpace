@@ -184,7 +184,7 @@ Decisions made while building it:
 - [x] Notifications when a run finishes (failed always; succeeded configurable per tool); clicking opens that run. `devspace-run` sends them, so they work when the app is closed
 - [x] Menu-bar icon (monochrome template image) with running jobs, favourites and Open / Quit; a dot on the icon while anything is running
 - [x] Closing the window keeps DevSpace in the menu bar; Quit from the menu exits
-- [x] Launch at login setting (`tauri-plugin-autostart`)
+- [x] Launch at login setting (a macOS login item through `SMAppService`; see Phase 8)
 
 **Done when:** a scheduled run that fails overnight leaves a notification that opens its log.
 
@@ -193,8 +193,8 @@ Decisions made while building it:
 - The runner sends notifications (there's no `devspace-run`). From a bundled DevSpace.app they use UserNotifications as DevSpace with the run id as the request id, and the app's delegate opens that run on a click, including when the click launches the app. The dev build isn't a bundle, which UserNotifications needs, so it falls back to `osascript`: shown as Script Editor, and a click doesn't open the run. Settings says so in the dev build.
 - Failed and lost runs notify by default (Settings switch); successes only for tools whose bell (tool page header) is on. Runs the user stopped never notify.
 - Favourites are the star on a tool's page. From the menu bar they run with their last inputs (trigger `tray`). Tools that ask first or ask questions, or whose last inputs no longer fit, open their Run tab instead, shown with "…".
-- The menu-bar icon is Vercel's triangle as a template image drawn in code (no image files), with a dot cut in while runs are going. The menu is rebuilt from the database every 2 s when something changes, and every 10 s while runs are going, for their elapsed time.
-- Closing the window hides the Dock icon too; DevSpace lives in the menu bar until opened. Open at login starts it that way (`--background`).
+- The menu-bar icon is the sidebar logo (a rounded square with `>_` cut out) as a template image drawn in code (no image files), with a dot at its top right while runs are going. It started as Vercel's triangle and was changed to match the app icon. The menu is rebuilt from the database every 2 s when something changes, and every 10 s while runs are going, for their elapsed time.
+- Closing the window hides the Dock icon too; DevSpace lives in the menu bar until opened. (Open at login first started it hidden with `--background`; Phase 8 changed that.)
 - The schedule question left from Phase 6 is settled: an agent keeps the binary its plist names while that file exists, and moves to the running binary only if it's gone. So the dev build and a built app don't take each other's schedules.
 - Checked with a debug DevSpace.app (2026-11-03): a run's notification sent by the bundled binary appeared as DevSpace, and clicking it brought DevSpace forward on that run's page. Notifications from the dev build (`osascript`) open Script Editor when clicked, as expected.
 - That needed the bundle signed with its own identifier: the linker's ad-hoc signature (`devspace-<hash>`) made macOS refuse permission without asking. `bundle.macOS.signingIdentity` is now `"-"` (ad-hoc, identifier `com.oxara.devspace`), the local-use signing Phase 8 planned, done early. Also, macOS only asks once the app has been opened as an app; a binary run from a terminal is refused until then.
@@ -203,10 +203,23 @@ Decisions made while building it:
 
 ### Phase 8: Packaging
 
-- [ ] App icon in the Vercel style (white mark on black)
-- [ ] `pnpm tauri build` produces `DevSpace.app` and a `.dmg`; ad-hoc signing for local use, with notes for Developer ID signing and notarisation if it is ever shared
-- [ ] Check the bundled `devspace-run` path is stable across updates, since launchd plists point at it; rewrite plists on version change
-- [ ] README: install, add a workspace, write a manifest
+- [x] App icon in the Vercel style (white mark on black)
+- [x] `pnpm tauri build` produces `DevSpace.app` and a `.dmg`; ad-hoc signing for local use, with notes for Developer ID signing and notarisation if it is ever shared
+- [x] Check the bundled `devspace-run` path is stable across updates, since launchd plists point at it; rewrite plists on version change
+- [x] README: install, add a workspace, write a manifest
+
+**Done when:** DevSpace installs from its `.dmg`, schedules and notifications work from the installed app, and updating it needs no extra steps.
+
+Decisions made while building it:
+
+- The app icon is the sidebar logo, a light rounded square with a black `>_`, drawn by `scripts/make-icon.py` (standard-library Python) and turned into every size with `pnpm tauri icon`. The menu-bar icon draws the same logo as a template image, the `>_` cut out of a solid square.
+- The bundled executable is `DevSpace` (`mainBinaryName`), so processes, runs and login items read DevSpace, not the Cargo package name `devspace`. The bundle identifier stays `com.oxara.devspace`.
+- Builds are ad-hoc signed with the hardened runtime (`signingIdentity: "-"`, set in Phase 7 for notifications). `codesign --verify --deep --strict` passes and the `.dmg` checks out with `hdiutil verify`. The README has the Developer ID and notarisation steps for sharing it.
+- Schedules belong to the installed app. An installed DevSpace.app always takes them; the dev build only takes one whose binary is gone. Updating replaces the bundle at the same path, and start-up repair rewrites any plist that differs. Checked by updating the installed app twice: Morning Pickup was rewritten and reloaded each time, still running the installed app.
+- Open at login became a real login item (`SMAppService.mainAppService`), so it's listed under Open at Login with DevSpace's icon (checked in System Settings). It replaced `tauri-plugin-autostart` and then a LaunchAgent of DevSpace's own, which both showed as a plain "DevSpace" background item. DevSpace now opens with its window at login, rather than hidden in the menu bar.
+- Schedules stay plain background items: macOS ignores `AssociatedBundleIdentifiers` for an executable without a Team ID (its log says so), so only Developer ID signing gives them DevSpace's name and icon. Accepted for now; the tag is in place for when it's signed.
+- Checked in the installed app: the review UI shows inside the app (the open question from Phase 5); **Run now** on Morning Pickup ran through launchd and the installed binary; a success notification came from DevSpace with its icon and opened the run.
+- macOS's app registry had kept the debug test bundle (with Tauri's stock icon), the build outputs and two `.dmg` mounts under the same identifier, so notifications showed Tauri's icon. They were unregistered (`lsregister -u`), the debug bundle deleted, and Notification Center restarted. When testing a fresh build, unregister the build output after copying it to Applications.
 
 ## Risks and open questions
 

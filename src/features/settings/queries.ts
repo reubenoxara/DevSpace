@@ -34,6 +34,7 @@ export function useLaunchAtLogin() {
   const query = useQuery({ queryKey: appKeys.launchAtLogin, queryFn: ipc.launchAtLogin });
   const set = useMutation({
     mutationFn: (on: boolean) => ipc.setLaunchAtLogin(on),
+    onSuccess: (status) => client.setQueryData(appKeys.launchAtLogin, status),
     onSettled: () => client.invalidateQueries({ queryKey: appKeys.launchAtLogin }),
   });
   return { ...query, set };

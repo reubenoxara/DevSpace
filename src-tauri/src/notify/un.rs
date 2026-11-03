@@ -55,7 +55,9 @@ pub fn request_permission() {
 pub fn send(message: &Message) -> Result<(), String> {
     // Usually long since answered; the first time, give the user a moment.
     if request_permission_and_wait(Duration::from_secs(20)) == Some(false) {
-        return Err("Notifications for DevSpace are off in System Settings → Notifications.".into());
+        return Err(
+            "Notifications for DevSpace are off in System Settings → Notifications.".into(),
+        );
     }
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&message.title));

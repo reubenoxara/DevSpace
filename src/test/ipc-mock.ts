@@ -13,6 +13,7 @@ import type {
   DotenvView,
   EnvChange,
   JsonView,
+  LoginStatus,
   NotificationSettings,
   OutputContent,
   Outputs,
@@ -91,8 +92,9 @@ export const ipc = {
   notificationsFromApp: vi.fn<() => Promise<boolean>>(),
   takeNavigation: vi.fn<() => Promise<string | null>>(),
   onNavigate: vi.fn<(go: (path: string) => void) => Promise<() => void>>(),
-  launchAtLogin: vi.fn<() => Promise<boolean>>(),
-  setLaunchAtLogin: vi.fn<(on: boolean) => Promise<null>>(),
+  launchAtLogin: vi.fn<() => Promise<LoginStatus>>(),
+  setLaunchAtLogin: vi.fn<(on: boolean) => Promise<LoginStatus>>(),
+  openLoginItemsSettings: vi.fn<() => Promise<void>>(),
   favourites: vi.fn<() => Promise<string[]>>(),
   setFavourite: vi.fn<(projectId: string, toolId: string, on: boolean) => Promise<null>>(),
   shellEnvStatus: vi.fn<(refresh: boolean) => Promise<ShellEnvStatus>>(),
@@ -178,8 +180,9 @@ export function resetIpc() {
     navigateListeners.add(go);
     return () => navigateListeners.delete(go);
   });
-  ipc.launchAtLogin.mockReset().mockResolvedValue(false);
-  ipc.setLaunchAtLogin.mockReset().mockResolvedValue(null);
+  ipc.launchAtLogin.mockReset().mockResolvedValue("off");
+  ipc.setLaunchAtLogin.mockReset().mockResolvedValue("on");
+  ipc.openLoginItemsSettings.mockReset().mockResolvedValue(undefined);
   ipc.favourites.mockReset().mockResolvedValue([]);
   ipc.setFavourite.mockReset().mockResolvedValue(null);
   ipc.shellEnvStatus.mockReset().mockResolvedValue({

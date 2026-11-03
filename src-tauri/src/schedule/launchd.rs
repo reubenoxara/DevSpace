@@ -114,6 +114,18 @@ pub struct RepairReport {
     pub errors: Vec<String>,
 }
 
+/// `/Applications/DevSpace.app/Contents/MacOS/DevSpace` (or in `~/Applications`).
+/// Updating the app replaces the bundle in place, so this path stays the same.
+pub fn is_installed_app(exe: &Path) -> bool {
+    let path = exe.to_string_lossy();
+    let in_applications = path.starts_with("/Applications/")
+        || crate::paths::home_dir()
+            .join("Applications")
+            .to_str()
+            .is_some_and(|dir| path.starts_with(&format!("{dir}/")));
+    in_applications && path.contains(".app/Contents/MacOS/")
+}
+
 pub fn label(id: &str) -> String {
     format!("{LABEL_PREFIX}{id}")
 }
@@ -127,11 +139,15 @@ impl Agents {
         self.logs_dir.join(format!("{id}.log"))
     }
 
-    /// The binary a schedule's agent runs: the one its plist already names, if
-    /// that still exists, else this one. So the dev build and a built
-    /// DevSpace.app don't keep taking each other's schedules; an agent only
-    /// moves when its binary is gone.
+    /// The binary a schedule's agent runs. An installed DevSpace.app (in an
+    /// Applications folder) always runs its schedules, taking them from a dev
+    /// build. Any other binary (the dev build, a bundle elsewhere) keeps the
+    /// one the plist already names while that file exists, so it never takes
+    /// schedules from the installed app.
     pub fn exe_for(&self, id: &str) -> PathBuf {
+        if is_installed_app(&self.exe) {
+            return self.exe.clone();
+        }
         fs::read_to_string(self.plist_path(id))
             .ok()
             .and_then(|text| {
@@ -216,6 +232,14 @@ impl Agents {
         out.push_str("  <false/>\n");
         key(&mut out, "ProcessType");
         string(&mut out, "Background");
+        // Shown as DevSpace, with its icon, in System Settings → Login Items.
+        key(&mut out, "AssociatedBundleIdentifiers");
+        out.push_str("  <array>\n");
+        out.push_str(&format!(
+            "    <string>{}</string>\n",
+            crate::paths::BUNDLE_ID
+        ));
+        out.push_str("  </array>\n");
         out.push_str("</dict>\n</plist>\n");
         out
     }
@@ -404,7 +428,7 @@ pub(crate) mod tests {
         Agents {
             dir: dir.join("LaunchAgents"),
             logs_dir: dir.join("schedules"),
-            exe: PathBuf::from("/Applications/DevSpace.app/Contents/MacOS/DevSpace"),
+            exe: PathBuf::from("/Volumes/No Such Disk/DevSpace.app/Contents/MacOS/DevSpace"),
             db_path: dir.join("Application Support/DevSpace/devspace.db"),
             launchctl: Box::new(fake.clone()),
         }
@@ -427,7 +451,7 @@ pub(crate) mod tests {
         );
 
         assert!(plist.contains("<string>com.oxara.devspace.schedule.s1</string>"));
-        assert!(plist.contains("<string>/Applications/DevSpace.app/Contents/MacOS/DevSpace</string>\n    <string>__schedule</string>\n    <string>s1</string>\n    <string>--db</string>"));
+        assert!(plist.contains("<string>/Volumes/No Such Disk/DevSpace.app/Contents/MacOS/DevSpace</string>\n    <string>__schedule</string>\n    <string>s1</string>\n    <string>--db</string>"));
         for day in 1..=5 {
             assert!(plist.contains(&format!("<key>Weekday</key>\n      <integer>{day}</integer>\n      <key>Hour</key>\n      <integer>8</integer>\n      <key>Minute</key>\n      <integer>30</integer>")));
         }
@@ -439,6 +463,9 @@ pub(crate) mod tests {
             plist.contains("<key>PATH</key>\n    <string>/opt/homebrew/bin:/usr/bin:/bin</string>")
         );
         assert!(plist.contains("<key>RunAtLoad</key>\n  <false/>"));
+        assert!(plist.contains(
+            "<key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>com.oxara.devspace</string>"
+        ));
         // Only these three variables.
         assert_eq!(plist.matches("    <key>").count(), 3 + 5 * 3);
         // It's a valid plist.
@@ -571,6 +598,26 @@ pub(crate) mod tests {
             ["on"]
         );
         assert_eq!(moved.exe_for("on"), PathBuf::from("/elsewhere/DevSpace"));
+
+        // An installed app takes schedules even from a binary that exists.
+        fs::write(&kept, "").unwrap();
+        first.apply(&on, &env()).unwrap();
+        let installed = Agents {
+            exe: PathBuf::from("/Applications/DevSpace.app/Contents/MacOS/DevSpace"),
+            ..agents(dir.path(), &fake)
+        };
+        assert_eq!(installed.state(&on, &env()), AgentState::NeedsRepair);
+        assert_eq!(
+            installed
+                .repair(std::slice::from_ref(&on), &env())
+                .installed,
+            ["on"]
+        );
+        // ...and the dev build doesn't take them back (the installed path is
+        // missing on this test machine, so check the rule, not the file).
+        assert!(is_installed_app(&installed.exe));
+        assert!(!is_installed_app(&kept));
+        assert!(!is_installed_app(Path::new("/Applications/devspace")));
 
         a.remove("on").unwrap();
         assert!(!a.plist_path("on").exists() && !fake.is_loaded(&label("on")));

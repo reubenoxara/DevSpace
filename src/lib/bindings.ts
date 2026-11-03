@@ -64,9 +64,11 @@ export const commands = {
 	notificationsFromApp: () => __TAURI_INVOKE<boolean>("notifications_from_app"),
 	/**  The page a notification or the menu bar asked for, once. */
 	takeNavigation: () => __TAURI_INVOKE<string | null>("take_navigation"),
-	launchAtLogin: () => typedError<boolean, AppError>(__TAURI_INVOKE("launch_at_login")),
-	/**  Starts DevSpace in the menu bar, without its window, when you log in. */
-	setLaunchAtLogin: (on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("set_launch_at_login", { on })),
+	launchAtLogin: () => __TAURI_INVOKE<LoginStatus>("launch_at_login"),
+	/**  Lists DevSpace under Login Items → Open at Login, or takes it off. */
+	setLaunchAtLogin: (on: boolean) => typedError<LoginStatus, AppError>(__TAURI_INVOKE("set_launch_at_login", { on })),
+	/**  System Settings → General → Login Items, where macOS may need DevSpace allowed. */
+	openLoginItemsSettings: () => __TAURI_INVOKE<void>("open_login_items_settings"),
 	favourites: () => typedError<string[], AppError>(__TAURI_INVOKE("favourites")),
 	/**  Adds a tool to the menu bar's favourites, or takes it off. */
 	setFavourite: (projectId: string, toolId: string, on: boolean) => typedError<null, AppError>(__TAURI_INVOKE("set_favourite", { projectId, toolId, on })),
@@ -356,6 +358,12 @@ export type JsonView_Serialize = {
 	/**  Secret-looking keys that kept the text from being sent. */
 	secretKeys: string[],
 };
+
+export type LoginStatus = "off" | "on" | 
+/**  Registered, but turned off in System Settings → Login Items. */
+"needsApproval" | 
+/**  Not an installed DevSpace.app, so it can't open at login. */
+"unavailable";
 
 /**
  *  A `devspace.json` file: one project, a folder of related tools that share

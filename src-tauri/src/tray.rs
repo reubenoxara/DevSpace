@@ -1,6 +1,7 @@
 //! The menu-bar icon: runs that are going (open or stop each), favourite tools
 //! to run with their last inputs, Open DevSpace and Quit. The icon is a
-//! monochrome template (Vercel's triangle) with a dot while anything runs.
+//! monochrome template of the sidebar logo (a rounded square with `>_` cut
+//! out), with a dot while anything runs.
 //!
 //! Runs start and end in their own processes, so a background thread looks at
 //! the database every two seconds and rebuilds the menu when something changed
@@ -46,27 +47,46 @@ pub fn set_favourite(
     settings::set(conn, FAVOURITES_KEY, &list)
 }
 
-/// The template icon: a triangle, with a dot cut out of the top right while
-/// something runs. Drawn at 4x and averaged down for smooth edges.
+/// The template icon: the sidebar logo, a rounded square with the `>_`
+/// prompt cut out, and a dot at its top right while something runs. Drawn at
+/// 4x and averaged down for smooth edges.
 fn icon(running: bool) -> Image<'static> {
     const SS: u32 = 4;
-    let inside = |x: f32, y: f32| -> bool {
-        // Triangle with its apex at the top centre.
-        let (ax, ay, bx, by, cx, cy) = (18.0, 5.0, 4.0, 30.0, 32.0, 30.0);
-        let sign = |px: f32, py: f32, qx: f32, qy: f32, rx: f32, ry: f32| {
-            (px - rx) * (qy - ry) - (qx - rx) * (py - ry)
-        };
-        let d1 = sign(x, y, ax, ay, bx, by);
-        let d2 = sign(x, y, bx, by, cx, cy);
-        let d3 = sign(x, y, cx, cy, ax, ay);
-        let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-        let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-        let in_triangle = !(has_neg && has_pos);
-        if !running {
-            return in_triangle;
+    // The logo's 24-unit grid (src/app/Sidebar.tsx) on 30 of the 36 pixels.
+    const ORIGIN: f32 = 3.0;
+    const UNIT: f32 = 30.0 / 24.0;
+    let at = |x: f32, y: f32| (ORIGIN + x * UNIT, ORIGIN + y * UNIT);
+    // A little bolder than the logo's 1.75, to read at menu-bar size.
+    let half_stroke = 2.25 * UNIT / 2.0;
+    let strokes = [
+        (at(7.0, 8.5), at(10.5, 12.0)),
+        (at(10.5, 12.0), at(7.0, 15.5)),
+        (at(12.5, 15.5), at(17.0, 15.5)),
+    ];
+    let in_square = |x: f32, y: f32| {
+        let (lo, hi, r) = (ORIGIN, ORIGIN + 24.0 * UNIT, 6.0 * UNIT);
+        if x < lo || x > hi || y < lo || y > hi {
+            return false;
         }
-        let dist = ((x - 29.0).powi(2) + (y - 8.0).powi(2)).sqrt();
-        dist <= 5.0 || (in_triangle && dist > 7.5)
+        let cx = x.clamp(lo + r, hi - r);
+        let cy = y.clamp(lo + r, hi - r);
+        (x - cx).powi(2) + (y - cy).powi(2) <= r * r
+    };
+    let on_stroke = |x: f32, y: f32| {
+        strokes.iter().any(|&((ax, ay), (bx, by))| {
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (x - (ax + t * dx)).powi(2) + (y - (ay + t * dy)).powi(2) <= half_stroke * half_stroke
+        })
+    };
+    let inside = |x: f32, y: f32| -> bool {
+        let logo = in_square(x, y) && !on_stroke(x, y);
+        if !running {
+            return logo;
+        }
+        // The dot, with a clear ring between it and the square.
+        let dist = ((x - 30.5).powi(2) + (y - 5.5).powi(2)).sqrt();
+        dist <= 4.5 || (logo && dist > 7.75)
     };
     let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     for py in 0..SIZE {
@@ -362,10 +382,14 @@ mod tests {
         assert_eq!((idle.width(), idle.height()), (SIZE, SIZE));
         // Black only: macOS tints template images.
         assert!(idle.rgba().chunks(4).all(|p| p[..3] == [0, 0, 0]));
-        assert_eq!(alpha(&idle, 18, 20), 255, "inside the triangle");
-        assert_eq!(alpha(&idle, 2, 2), 0, "outside");
-        assert_eq!(alpha(&busy, 29, 8), 255, "the dot");
-        assert_eq!(alpha(&busy, 18, 20), 255);
+        assert_eq!(alpha(&idle, 1, 1), 0, "outside the square");
+        assert_eq!(alpha(&idle, 18, 28), 255, "the square, below the prompt");
+        // The `>` and `_` are cut out: (10.5, 12) and (15, 15.5) in logo units.
+        assert_eq!(alpha(&idle, 16, 18), 0, "the tip of the >");
+        assert_eq!(alpha(&idle, 21, 22), 0, "the _");
+        assert_eq!(alpha(&busy, 30, 5), 255, "the dot");
+        assert_eq!(alpha(&busy, 26, 9), 0, "the gap around the dot");
+        assert_eq!(alpha(&idle, 26, 9), 255);
     }
 
     #[test]

@@ -4,6 +4,7 @@ mod db;
 mod envfile;
 mod error;
 mod events;
+mod login;
 mod manifest;
 mod notify;
 mod outputs;
@@ -58,6 +59,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::app::take_navigation,
             commands::app::launch_at_login,
             commands::app::set_launch_at_login,
+            commands::app::open_login_items_settings,
             commands::app::favourites,
             commands::app::set_favourite,
             commands::runs::shell_env_status,
@@ -138,10 +140,6 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec![BACKGROUND_ARG]),
-        ))
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
@@ -177,10 +175,6 @@ pub fn run() {
             });
             notify::un::request_permission();
             tray::create(app.handle())?;
-            // Started at login: stay in the menu bar until opened.
-            if std::env::args().any(|a| a == BACKGROUND_ARG) {
-                hide_main_window(app.handle());
-            }
 
             // Runs whose runner died while the app was closed show as lost.
             runs::reconcile(&*app.state::<db::Db>().lock()?)?;
@@ -230,9 +224,6 @@ pub fn run() {
             _ => {}
         });
 }
-
-/// Passed by launch at login, so DevSpace starts in the menu bar without its window.
-const BACKGROUND_ARG: &str = "--background";
 
 /// Shows the main window and puts DevSpace back in the Dock and app switcher.
 pub fn show_main_window(app: &tauri::AppHandle) {
