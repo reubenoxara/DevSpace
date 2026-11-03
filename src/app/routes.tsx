@@ -1,21 +1,33 @@
+import type { ComponentType } from "react";
 import type { RouteObject } from "react-router";
 import { Navigate } from "react-router";
 import { AppShell } from "./AppShell";
 import { NotFound } from "./NotFound";
 import { ToolsPage } from "@/features/tools/ToolsPage";
+import { ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 
-/** Each route's `handle.crumb` is shown in the top bar's breadcrumbs. */
-export type RouteHandle = { crumb?: string };
+/**
+ * Each route's `handle.crumb` is shown in the top bar's breadcrumbs: a fixed
+ * label, or a component for crumbs that depend on loaded data.
+ */
+export type RouteHandle = { crumb?: string | ComponentType };
 
 export const routes: RouteObject[] = [
   {
     element: <AppShell />,
     children: [
       { index: true, element: <Navigate to="/tools" replace /> },
-      { path: "tools", element: <ToolsPage />, handle: { crumb: "Tools" } },
+      {
+        path: "tools",
+        handle: { crumb: "Tools" },
+        children: [
+          { index: true, element: <ToolsPage /> },
+          { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: ToolCrumb } },
+        ],
+      },
       { path: "runs", element: <RunsPage />, handle: { crumb: "Runs" } },
       { path: "schedules", element: <SchedulesPage />, handle: { crumb: "Schedules" } },
       { path: "settings", element: <SettingsPage />, handle: { crumb: "Settings" } },

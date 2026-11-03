@@ -12,6 +12,11 @@ pub enum AppError {
     Database(String),
     #[error("io error: {0}")]
     Io(String),
+    /// Bad input from the user; the message is shown as is.
+    #[error("{0}")]
+    Invalid(String),
+    #[error("not found: {0}")]
+    NotFound(String),
 }
 
 impl From<rusqlite::Error> for AppError {

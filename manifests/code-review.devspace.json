@@ -1,0 +1,128 @@
+{
+  "$schema": "../schemas/devspace.schema.json",
+  "id": "code-review",
+  "root": "../../Agents/code-review",
+  "name": "Code review",
+  "description": "Reviews a ticket's open PRs and writes a private report with a verdict and suggested comments. Posts nothing.",
+  "tools": [
+    {
+      "id": "review",
+      "name": "Review a PR",
+      "kind": "agent",
+      "description": "Reviews the open PR(s) for a ticket, or a PR with no ticket as pr<n>. A PR reviewed before gets a follow-up review of the new commits.",
+      "command": ["./agent-review.sh", "{client}", "{target}"],
+      "params": [
+        {
+          "name": "client",
+          "type": "client",
+          "label": "Client",
+          "required": true
+        },
+        {
+          "name": "target",
+          "type": "string",
+          "label": "Ticket or PR",
+          "required": true,
+          "placeholder": "ABC-123 or pr456"
+        }
+      ],
+      "env": [
+        {
+          "name": "DRY_RUN",
+          "type": "boolean",
+          "label": "Dry run",
+          "description": "Show which PRs would be reviewed."
+        },
+        {
+          "name": "PR",
+          "type": "number",
+          "label": "PR number",
+          "description": "Review this PR against the ticket, instead of finding it by key."
+        },
+        {
+          "name": "REVISE",
+          "type": "boolean",
+          "label": "Revise report",
+          "description": "Fold what you've discussed into the existing report instead of reviewing again."
+        },
+        {
+          "name": "FULL",
+          "type": "boolean",
+          "label": "Full review",
+          "description": "Review the whole PR from scratch, not just the new commits."
+        }
+      ]
+    },
+    {
+      "id": "login",
+      "name": "Log in a Claude account",
+      "kind": "script",
+      "interactive": true,
+      "command": ["./login.sh", "{account}"],
+      "params": [
+        {
+          "name": "account",
+          "type": "string",
+          "label": "Account",
+          "placeholder": "personal"
+        }
+      ]
+    },
+    {
+      "id": "install",
+      "name": "Install",
+      "kind": "script",
+      "description": "One-time setup. Re-run to refresh the third-party review skills.",
+      "command": ["./install.sh"]
+    }
+  ],
+  "services": [
+    {
+      "id": "review-ui",
+      "name": "Review UI",
+      "description": "PRs waiting for your review, reports on the diff, and approved comments pushed as a draft review.",
+      "command": ["./review-ui.sh"],
+      "port": {
+        "env": "PORT",
+        "default": 4780
+      },
+      "setEnv": {
+        "NO_OPEN": "1"
+      },
+      "urlPattern": "http://127\\.0\\.0\\.1:\\d+/\\S*"
+    }
+  ],
+  "clients": ["clients/*.env", "../jira-pickup/clients/*.env"],
+  "configFiles": [
+    {
+      "path": "env",
+      "label": "Shared defaults",
+      "format": "dotenv"
+    },
+    {
+      "path": "clients/*.env",
+      "label": "Client settings",
+      "format": "dotenv"
+    },
+    {
+      "path": "settings.json",
+      "label": "Review model and effort",
+      "format": "json"
+    }
+  ],
+  "outputs": [
+    {
+      "label": "Reports",
+      "glob": "reports/*.md"
+    },
+    {
+      "label": "Discussed",
+      "glob": "discussed/*.md"
+    },
+    {
+      "label": "Logs",
+      "glob": "logs/*.log"
+    }
+  ],
+  "private": ["accounts"]
+}

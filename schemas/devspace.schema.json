@@ -1,0 +1,484 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "description": "A `devspace.json` file: one project, a folder of related tools that share\nclients, config files and outputs.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "Path or URL of this schema, for editor completion. Ignored by DevSpace.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "clients": {
+      "description": "Globs, relative to `root`, whose matching file names (without extension)\nare the client names offered by `client` params, e.g. `clients/*.env`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "configFiles": {
+      "description": "Files the Config tab may edit.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ConfigFile"
+      }
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "id": {
+      "description": "Unique id across every workspace, lowercase letters, digits and dashes, e.g. `jira-pickup`.",
+      "type": "string"
+    },
+    "name": {
+      "description": "Display name, e.g. `Jira pickup`.",
+      "type": "string"
+    },
+    "outputs": {
+      "description": "Files the tools produce, shown in the Outputs tab.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Output"
+      }
+    },
+    "private": {
+      "description": "Paths, relative to `root`, that DevSpace must never open, list or index,\ne.g. `accounts`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "root": {
+      "description": "The tool folder every other path is relative to: relative to this file,\n`~/…` or absolute, e.g. `../../Agents/jira-pickup`. Defaults to this\nfile's folder, for a `devspace.json` kept beside its tool.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "services": {
+      "description": "Long-running processes with a web UI, such as a local review server.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Service"
+      }
+    },
+    "tools": {
+      "description": "The commands this project offers. At least one.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Tool"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "tools"
+  ],
+  "$defs": {
+    "CommandPart": {
+      "description": "One argument, or a group of arguments that stay or go together.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "ConfigFile": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/ConfigFormat"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "path": {
+          "description": "Path or glob relative to `root`, e.g. `clients/*.env`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "format"
+      ]
+    },
+    "ConfigFormat": {
+      "type": "string",
+      "enum": [
+        "dotenv",
+        "json"
+      ]
+    },
+    "DefaultValue": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Scalar"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Scalar"
+          }
+        }
+      ]
+    },
+    "EnumOption": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "label"
+          ]
+        }
+      ]
+    },
+    "Output": {
+      "type": "object",
+      "properties": {
+        "glob": {
+          "description": "Glob relative to `root`, e.g. `reports/*.md`.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "glob"
+      ]
+    },
+    "Param": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "Matches the type: a string, number, boolean, or an array when `multiple`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefaultValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "flag": {
+          "description": "`boolean` params only: the argument inserted when on, e.g. `--dry-run`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "glob": {
+          "description": "`file` only: glob relative to the tool's `cwd` listing suggested files.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "multiple": {
+          "description": "Accepts several values. Not for booleans.",
+          "type": "boolean",
+          "default": false
+        },
+        "name": {
+          "description": "Placeholder name for params (`{name}`), variable name for env inputs.",
+          "type": "string"
+        },
+        "options": {
+          "description": "`enum` only: the allowed values.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/EnumOption"
+          }
+        },
+        "placeholder": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "type": {
+          "$ref": "#/$defs/ParamType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "ParamType": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "enum"
+          ]
+        },
+        {
+          "description": "One of the names found by the project's `clients` globs.",
+          "type": "string",
+          "const": "client"
+        },
+        {
+          "description": "A file path; `glob` lists suggestions.",
+          "type": "string",
+          "const": "file"
+        }
+      ]
+    },
+    "Scalar": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "Service": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The program and its arguments, run without a shell.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "port": {
+          "description": "How DevSpace picks the port: it sets `env` to a free port from `default`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServicePort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "setEnv": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "urlPattern": {
+          "description": "Regex matched against the service's output to find the URL to open, for\nservers that print a link with a token. Without it, DevSpace opens\n`http://127.0.0.1:<port>/`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "command"
+      ]
+    },
+    "ServicePort": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "env": {
+          "description": "Variable the service reads its port from, e.g. `PORT`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "env",
+        "default"
+      ]
+    },
+    "Tool": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "description": "The program and its arguments, run without a shell. `{name}` is replaced by\nthat param's value. An array inside the command is a group, e.g.\n`[\"--only\", \"{only}\"]`, dropped when a param in it has no value and\nrepeated for each value of a `multiple` param.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandPart"
+          }
+        },
+        "confirm": {
+          "description": "When set, DevSpace shows this warning and asks before every run.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cwd": {
+          "description": "Working directory, relative to `root`. Defaults to `root`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "env": {
+          "description": "Inputs passed as environment variables; `name` is the variable name.\nA boolean is set to `1` when on and left unset when off.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Param"
+          }
+        },
+        "id": {
+          "description": "Unique within the project, lowercase letters, digits and dashes.",
+          "type": "string"
+        },
+        "interactive": {
+          "description": "The tool asks questions while it runs, so it needs the terminal.",
+          "type": "boolean",
+          "default": false
+        },
+        "kind": {
+          "$ref": "#/$defs/ToolKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "description": "Inputs that fill the command's placeholders.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Param"
+          }
+        },
+        "setEnv": {
+          "description": "Fixed environment variables set on every run.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "command"
+      ]
+    },
+    "ToolKind": {
+      "type": "string",
+      "enum": [
+        "script",
+        "agent"
+      ]
+    }
+  }
+}

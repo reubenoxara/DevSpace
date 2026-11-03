@@ -1,4 +1,26 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The user's home folder, from `HOME`.
+pub fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// `path` for display, with the home folder shown as `~`.
+pub fn tilde(path: &Path) -> String {
+    let home = home_dir();
+    match path.strip_prefix(&home) {
+        Ok(rest) if home != Path::new("/") => {
+            if rest.as_os_str().is_empty() {
+                "~".into()
+            } else {
+                format!("~/{}", rest.display())
+            }
+        }
+        _ => path.display().to_string(),
+    }
+}
 
 /// Where DevSpace keeps its own data: `~/Library/Application Support/DevSpace`.
 pub struct AppPaths {

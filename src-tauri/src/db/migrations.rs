@@ -61,4 +61,8 @@ pub const MIGRATIONS: &[&str] = &[
         value_json  TEXT NOT NULL
     );
     "#,
+    // 2: scanned projects are kept in memory, not cached here
+    r#"
+    DROP TABLE tools;
+    "#,
 ];

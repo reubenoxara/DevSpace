@@ -1,8 +1,11 @@
 import { Outlet } from "react-router";
+import { useProjectsChangedListener } from "@/lib/queries";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 
 export function AppShell() {
+  useProjectsChangedListener();
+
   return (
     <div className="flex h-full">
       <Sidebar />

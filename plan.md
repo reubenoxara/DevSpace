@@ -48,12 +48,22 @@ Also done: Rust installed with rustup; `AppInfo` command and Settings › About 
 
 ### Phase 1: Manifests and discovery
 
-- [ ] Write `schemas/devspace.schema.json` (see `AGENTS.md` for fields) and the matching Rust types with validation errors that name the file and field
-- [ ] Scanner: walk workspace folders for `devspace.json`, skip `node_modules`, `.git`, `worktrees` and `private` paths; watch for changes with `notify` and rescan
-- [ ] Settings page: add and remove workspace folders with the native folder picker
-- [ ] Tools page and tool Overview tab; tools with invalid manifests are listed with their error instead of being hidden
-- [ ] Reference manifests in `examples/manifests/` for: `Workflows` (`chill-cms`, `fp-bau`, `fp-wf`, `scripts/jira-lookup.js`), `jira-pickup` (`agent-pickup.sh`, `agent-ticket.sh`), `code-review` (`agent-review.sh`, `review-ui.sh` as a service, `PORT` from 4780), `cardfactory-playwright`. Check each tool's README for its real arguments
-- [ ] Copy those manifests into the tool repos (user reviews and commits them there)
+- [x] Write `schemas/devspace.schema.json` (see `AGENTS.md` for fields) and the matching Rust types with validation errors that name the file and field
+- [x] Scanner: walk workspace folders for `devspace.json`, skip `node_modules`, `.git`, `worktrees` and `private` paths; watch for changes with `notify` and rescan
+- [x] Settings page: add and remove workspace folders with the native folder picker
+- [x] Tools page and tool Overview tab; tools with invalid manifests are listed with their error instead of being hidden
+- [x] Manifests in `manifests/` for: `Workflows` (`chill-cms`, `fp-bau`, `fp-wf`, `scripts/jira-lookup.js`), `jira-pickup` (`agent-pickup.sh`, `agent-ticket.sh`), `code-review` (`agent-review.sh`, `review-ui.sh` as a service, `PORT` from 4780), `cardfactory-playwright`. Check each tool's README for its real arguments
+- [x] ~~Copy those manifests into the tool repos~~ Kept in `DevSpace/manifests/` instead, each with a `root`, so there's one place to edit and the tool repos stay clean
+
+Decisions made while building it:
+
+- One manifest describes a **project** with a `tools` list, since jira-pickup and code-review each have several entry points sharing clients and config.
+- Commands support optional groups (`["--only", "{only}"]`) so flag-style CLIs like chill-cms fit; `confirm` makes destructive tools ask first (`scripts/jira-lookup.js` deletes Jira tickets).
+- Scanned projects are kept in memory, not SQLite (migration 2 drops the `tools` table). Runs keep their own copy of the tool id and inputs.
+- The schema is generated from the Rust types rather than hand-written.
+- Manifests live in `DevSpace/manifests/<id>.devspace.json` with a `root` per tool, not in the tool repos. A `devspace.json` inside a tool folder still works. The scanner walks level by level so central manifests' `private` folders are never listed.
+- code-review's `review-ui.sh` needs a token in its URL, so its service sets `NO_OPEN=1` and declares a `urlPattern` to read the link from its output (used in Phase 5).
+- The Card Factory manifest has no Allure report tool: only the reporter is installed, not the CLI.
 
 **Done when:** pointing DevSpace at `~/Workspace/oxara` lists every tool above with its params.
 

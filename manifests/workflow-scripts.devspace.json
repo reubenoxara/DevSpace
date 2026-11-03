@@ -1,0 +1,24 @@
+{
+  "$schema": "../schemas/devspace.schema.json",
+  "id": "workflow-scripts",
+  "root": "../../Workflows/scripts",
+  "name": "Workflow scripts",
+  "description": "One-off Jira scripts.",
+  "tools": [
+    {
+      "id": "jira-lookup",
+      "name": "Delete chill CMS update tickets",
+      "kind": "script",
+      "description": "scripts/jira-lookup.js: finds every ticket in the chill CMS project whose summary contains \"update\", prints it and deletes it.",
+      "command": ["node", "jira-lookup.js"],
+      "confirm": "This permanently deletes every ticket in the chill CMS project whose summary contains \"update\". It can't be undone."
+    }
+  ],
+  "configFiles": [
+    {
+      "path": "../.env",
+      "label": "Tokens (shared by every workflow)",
+      "format": "dotenv"
+    }
+  ]
+}

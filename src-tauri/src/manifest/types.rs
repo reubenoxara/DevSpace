@@ -1,0 +1,229 @@
+//! The `devspace.json` format. `schemas/devspace.schema.json` is generated from
+//! these types (`pnpm bindings`), and doc comments become its descriptions.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+/// A `devspace.json` file: one project, a folder of related tools that share
+/// clients, config files and outputs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Manifest {
+    /// Path or URL of this schema, for editor completion. Ignored by DevSpace.
+    #[serde(rename = "$schema", default)]
+    pub schema: Option<String>,
+    /// Unique id across every workspace, lowercase letters, digits and dashes, e.g. `jira-pickup`.
+    pub id: String,
+    /// Display name, e.g. `Jira pickup`.
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The tool folder every other path is relative to: relative to this file,
+    /// `~/…` or absolute, e.g. `../../Agents/jira-pickup`. Defaults to this
+    /// file's folder, for a `devspace.json` kept beside its tool.
+    #[serde(default)]
+    pub root: Option<String>,
+    /// The commands this project offers. At least one.
+    pub tools: Vec<Tool>,
+    /// Globs, relative to `root`, whose matching file names (without extension)
+    /// are the client names offered by `client` params, e.g. `clients/*.env`.
+    #[serde(default)]
+    pub clients: Vec<String>,
+    /// Files the Config tab may edit.
+    #[serde(default)]
+    pub config_files: Vec<ConfigFile>,
+    /// Files the tools produce, shown in the Outputs tab.
+    #[serde(default)]
+    pub outputs: Vec<Output>,
+    /// Long-running processes with a web UI, such as a local review server.
+    #[serde(default)]
+    pub services: Vec<Service>,
+    /// Paths, relative to `root`, that DevSpace must never open, list or index,
+    /// e.g. `accounts`.
+    #[serde(default)]
+    pub private: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolKind {
+    Script,
+    Agent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Tool {
+    /// Unique within the project, lowercase letters, digits and dashes.
+    pub id: String,
+    pub name: String,
+    pub kind: ToolKind,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The program and its arguments, run without a shell. `{name}` is replaced by
+    /// that param's value. An array inside the command is a group, e.g.
+    /// `["--only", "{only}"]`, dropped when a param in it has no value and
+    /// repeated for each value of a `multiple` param.
+    pub command: Vec<CommandPart>,
+    /// Working directory, relative to `root`. Defaults to `root`.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Inputs that fill the command's placeholders.
+    #[serde(default)]
+    pub params: Vec<Param>,
+    /// Inputs passed as environment variables; `name` is the variable name.
+    /// A boolean is set to `1` when on and left unset when off.
+    #[serde(default)]
+    pub env: Vec<Param>,
+    /// Fixed environment variables set on every run.
+    #[serde(default)]
+    pub set_env: BTreeMap<String, String>,
+    /// The tool asks questions while it runs, so it needs the terminal.
+    #[serde(default)]
+    pub interactive: bool,
+    /// When set, DevSpace shows this warning and asks before every run.
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+/// One argument, or a group of arguments that stay or go together.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(untagged)]
+pub enum CommandPart {
+    Arg(String),
+    Group(Vec<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ParamType {
+    String,
+    Number,
+    Boolean,
+    Enum,
+    /// One of the names found by the project's `clients` globs.
+    Client,
+    /// A file path; `glob` lists suggestions.
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Param {
+    /// Placeholder name for params (`{name}`), variable name for env inputs.
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: ParamType,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub required: bool,
+    /// Accepts several values. Not for booleans.
+    #[serde(default)]
+    pub multiple: bool,
+    /// Matches the type: a string, number, boolean, or an array when `multiple`.
+    #[serde(default)]
+    pub default: Option<DefaultValue>,
+    /// `enum` only: the allowed values.
+    #[serde(default)]
+    pub options: Vec<EnumOption>,
+    /// `boolean` params only: the argument inserted when on, e.g. `--dry-run`.
+    #[serde(default)]
+    pub flag: Option<String>,
+    /// `file` only: glob relative to the tool's `cwd` listing suggested files.
+    #[serde(default)]
+    pub glob: Option<String>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(untagged)]
+pub enum DefaultValue {
+    One(Scalar),
+    Many(Vec<Scalar>),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(untagged)]
+pub enum Scalar {
+    Bool(bool),
+    Number(f64),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(untagged)]
+pub enum EnumOption {
+    Value(String),
+    Labelled { value: String, label: String },
+}
+
+impl EnumOption {
+    pub fn value(&self) -> &str {
+        match self {
+            EnumOption::Value(v) | EnumOption::Labelled { value: v, .. } => v,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum ConfigFormat {
+    Dotenv,
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfigFile {
+    /// Path or glob relative to `root`, e.g. `clients/*.env`.
+    pub path: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub format: ConfigFormat,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Output {
+    pub label: String,
+    /// Glob relative to `root`, e.g. `reports/*.md`.
+    pub glob: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Service {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The program and its arguments, run without a shell.
+    pub command: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// How DevSpace picks the port: it sets `env` to a free port from `default`.
+    #[serde(default)]
+    pub port: Option<ServicePort>,
+    #[serde(default)]
+    pub set_env: BTreeMap<String, String>,
+    /// Regex matched against the service's output to find the URL to open, for
+    /// servers that print a link with a token. Without it, DevSpace opens
+    /// `http://127.0.0.1:<port>/`.
+    #[serde(default)]
+    pub url_pattern: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServicePort {
+    /// Variable the service reads its port from, e.g. `PORT`.
+    pub env: String,
+    pub default: u16,
+}

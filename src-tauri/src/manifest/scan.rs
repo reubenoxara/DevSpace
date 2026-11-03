@@ -1,0 +1,513 @@
+//! Finding manifests in workspace folders and loading them.
+//!
+//! A manifest is a file named `devspace.json` (beside the tool it describes) or
+//! `<name>.devspace.json` (usually kept together in one folder, with `root`
+//! pointing at each tool).
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use specta::Type;
+
+use super::types::Manifest;
+use super::validate;
+use crate::paths::{home_dir, tilde};
+use crate::workspaces::Workspace;
+
+pub const MANIFEST_FILE: &str = "devspace.json";
+const MANIFEST_SUFFIX: &str = ".devspace.json";
+
+pub fn is_manifest_name(name: &str) -> bool {
+    name == MANIFEST_FILE || (name.ends_with(MANIFEST_SUFFIX) && name.len() > MANIFEST_SUFFIX.len())
+}
+
+/// Folders never descended into. Hidden folders (`.git`, `.claude`…) are skipped too.
+const SKIP_DIRS: &[&str] = &["node_modules", "worktrees", "target", "dist", "build"];
+
+/// How many folders below a workspace a manifest may be, e.g.
+/// `~/Workspace/oxara` → `Agents/jira-pickup/devspace.json` is 2.
+const MAX_DEPTH: usize = 4;
+
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+/// One manifest file as the UI sees it. `errors` is empty when every tool in it
+/// can be run; otherwise the project is listed with the errors and no tools.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    /// The manifest's id, or its path when it couldn't be parsed.
+    pub id: String,
+    pub name: String,
+    pub manifest_path: String,
+    /// `manifest_path` with the home folder shown as `~`.
+    pub display_manifest_path: String,
+    /// The tool folder: the manifest's `root`, or the folder the manifest is in.
+    pub dir: String,
+    /// `dir` with the home folder shown as `~`.
+    pub display_dir: String,
+    pub workspace_id: u32,
+    pub manifest: Option<Manifest>,
+    pub errors: Vec<String>,
+    /// Names matched by the manifest's `clients` globs.
+    pub clients: Vec<String>,
+}
+
+/// Every manifest file under `root`, without following symlinks, skipping
+/// dependency and hidden folders and any folder a manifest marks `private`.
+///
+/// Folders are walked a level at a time, and every manifest on a level is read
+/// before the next level is listed. So a private folder is never listed as long
+/// as the manifest declaring it is shallower than the folder, which holds for a
+/// manifest beside its tool and for a `manifests/` folder next to the tools.
+pub fn find_manifests(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut private: Vec<PathBuf> = Vec::new();
+    // Canonical, so it compares with the canonical private folders.
+    let mut level = vec![fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())];
+
+    for depth in 0..=MAX_DEPTH {
+        let mut next = Vec::new();
+        for dir in &level {
+            if private.iter().any(|p| dir.starts_with(p)) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            let mut manifests = Vec::new();
+            let mut subdirs = Vec::new();
+            for entry in entries.flatten() {
+                // file_type() doesn't follow symlinks, so linked folders are skipped.
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if kind.is_file() && is_manifest_name(&name) {
+                    manifests.push(entry.path());
+                } else if kind.is_dir()
+                    && depth < MAX_DEPTH
+                    && !name.starts_with('.')
+                    && !SKIP_DIRS.contains(&name.as_ref())
+                {
+                    subdirs.push(entry.path());
+                }
+            }
+            manifests.sort();
+            subdirs.sort();
+            for manifest in manifests {
+                private.extend(private_dirs(&manifest));
+                found.push(manifest);
+            }
+            next.extend(subdirs);
+        }
+        level = next;
+    }
+    found
+}
+
+/// The tool folder a manifest describes: its `root` (relative to the manifest,
+/// `~/…` or absolute), or the manifest's own folder. Resolved through symlinks
+/// and `..` when it exists.
+pub fn resolve_root(manifest_path: &Path, root: Option<&str>) -> PathBuf {
+    let dir = manifest_path.parent().unwrap_or(Path::new("/"));
+    let path = match root {
+        None => dir.to_path_buf(),
+        Some("~") => home_dir(),
+        Some(r) => match r.strip_prefix("~/") {
+            Some(rest) => home_dir().join(rest),
+            None => dir.join(r),
+        },
+    };
+    fs::canonicalize(&path).unwrap_or(path)
+}
+
+/// The `private` folders a manifest declares, read leniently so even a manifest
+/// with other errors keeps its private folders out of the scan.
+fn private_dirs(manifest: &Path) -> Vec<PathBuf> {
+    let value: serde_json::Value = fs::read_to_string(manifest)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let root = resolve_root(manifest, value["root"].as_str());
+    value["private"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .filter(|p| !p.is_empty() && !p.starts_with('/') && !p.contains(".."))
+        .map(|p| root.join(p))
+        .collect()
+}
+
+pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
+    let mut errors = Vec::new();
+
+    let manifest = match read_manifest(manifest_path) {
+        Ok(text) => match validate::parse(&text) {
+            Ok(m) => {
+                errors.extend(validate::validate(&m));
+                Some(m)
+            }
+            Err(err) => {
+                errors.push(err);
+                None
+            }
+        },
+        Err(err) => {
+            errors.push(err);
+            None
+        }
+    };
+
+    let root = resolve_root(
+        manifest_path,
+        manifest.as_ref().and_then(|m| m.root.as_deref()),
+    );
+    let mut clients = Vec::new();
+    if let Some(m) = &manifest {
+        if root.is_dir() {
+            errors.extend(validate::check_files(m, &root));
+            clients = validate::resolve_clients(m, &root);
+        } else {
+            errors.push(format!(
+                "root: folder `{}` not found",
+                m.root.as_deref().unwrap_or(".")
+            ));
+        }
+    }
+
+    Project {
+        id: manifest
+            .as_ref()
+            .map(|m| m.id.clone())
+            .unwrap_or_else(|| manifest_path.display().to_string()),
+        name: manifest
+            .as_ref()
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| fallback_name(manifest_path)),
+        manifest_path: manifest_path.display().to_string(),
+        display_manifest_path: tilde(manifest_path),
+        dir: root.display().to_string(),
+        display_dir: tilde(&root),
+        workspace_id,
+        manifest,
+        errors,
+        clients,
+    }
+}
+
+/// `jira-pickup` for `jira-pickup.devspace.json`, the folder name for `devspace.json`.
+fn fallback_name(manifest_path: &Path) -> String {
+    let file = manifest_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    match file.strip_suffix(MANIFEST_SUFFIX) {
+        Some(stem) if !stem.is_empty() => stem.to_string(),
+        _ => manifest_path
+            .parent()
+            .and_then(|d| d.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
+
+fn read_manifest(path: &Path) -> Result<String, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("couldn't read the file: {e}"))?;
+    if meta.len() > MAX_MANIFEST_BYTES {
+        return Err("the file is larger than 1 MB".into());
+    }
+    fs::read_to_string(path).map_err(|e| format!("couldn't read the file: {e}"))
+}
+
+/// Loads every manifest in every workspace. A manifest reachable from two
+/// workspaces is loaded once; two manifests with the same id both get an error.
+pub fn scan_all(workspaces: &[Workspace]) -> Vec<Project> {
+    let mut seen = HashSet::new();
+    let mut projects = Vec::new();
+    for ws in workspaces {
+        for path in find_manifests(Path::new(&ws.path)) {
+            let path = fs::canonicalize(&path).unwrap_or(path);
+            if seen.insert(path.clone()) {
+                projects.push(load_project(&path, ws.id));
+            }
+        }
+    }
+
+    let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, p) in projects.iter().enumerate() {
+        if p.manifest.is_some() {
+            by_id.entry(p.id.clone()).or_default().push(i);
+        }
+    }
+    for (id, indexes) in by_id.into_iter().filter(|(_, v)| v.len() > 1) {
+        let paths: Vec<String> = indexes
+            .iter()
+            .map(|&i| tilde(Path::new(&projects[i].manifest_path)))
+            .collect();
+        for &i in &indexes {
+            let others: Vec<&str> = paths
+                .iter()
+                .filter(|p| **p != tilde(Path::new(&projects[i].manifest_path)))
+                .map(String::as_str)
+                .collect();
+            projects[i]
+                .errors
+                .push(format!("id: `{id}` is also used by {}", others.join(", ")));
+        }
+    }
+
+    projects.sort_by_key(|p| p.name.to_lowercase());
+    projects
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, rel: &str, content: &str) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn manifest_json(id: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","name":"{id}","tools":[{{"id":"run","name":"Run","kind":"script","command":["node"]}}]}}"#
+        )
+    }
+
+    fn rel(root: &Path, paths: Vec<PathBuf>) -> Vec<String> {
+        let root = root.canonicalize().unwrap();
+        paths
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+            .collect()
+    }
+
+    fn workspace(id: u32, path: &Path) -> Workspace {
+        Workspace {
+            id,
+            path: path.display().to_string(),
+            display_path: tilde(path),
+            added_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn finds_manifests_and_skips_dependency_hidden_and_deep_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "Workflows/fp-bau/devspace.json",
+            &manifest_json("fp-bau"),
+        );
+        write(
+            root,
+            "Agents/jira-pickup/devspace.json",
+            &manifest_json("pickup"),
+        );
+        write(
+            root,
+            "app/node_modules/pkg/devspace.json",
+            &manifest_json("dep"),
+        );
+        write(
+            root,
+            "Agents/jira-pickup/worktrees/x/devspace.json",
+            &manifest_json("wt"),
+        );
+        write(root, ".hidden/devspace.json", &manifest_json("hidden"));
+        write(root, "a/b/c/d/devspace.json", &manifest_json("depth4"));
+        write(root, "a/b/c/d/e/devspace.json", &manifest_json("depth5"));
+
+        assert_eq!(
+            rel(root, find_manifests(root)),
+            [
+                "Agents/jira-pickup/devspace.json",
+                "Workflows/fp-bau/devspace.json",
+                "a/b/c/d/devspace.json",
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_private_folders_of_a_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            "tool/devspace.json",
+            r#"{"id":"tool","name":"Tool","tools":[],"private":["accounts","deep/secret"]}"#,
+        );
+        write(root, "tool/accounts/devspace.json", &manifest_json("leak"));
+        write(
+            root,
+            "tool/deep/secret/devspace.json",
+            &manifest_json("leak2"),
+        );
+        write(root, "tool/deep/open/devspace.json", &manifest_json("open"));
+
+        assert_eq!(
+            rel(root, find_manifests(root)),
+            ["tool/devspace.json", "tool/deep/open/devspace.json"]
+        );
+    }
+
+    #[test]
+    fn does_not_follow_symlinked_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "devspace.json", &manifest_json("outside"));
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+
+        assert!(find_manifests(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn lists_broken_manifests_with_their_error() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "broken/devspace.json", "{ not json");
+
+        let projects = scan_all(&[workspace(1, dir.path())]);
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].name, "broken");
+        assert!(projects[0].manifest.is_none());
+        assert!(
+            projects[0].errors[0].contains("key must be a string"),
+            "{:?}",
+            projects[0].errors
+        );
+    }
+
+    #[test]
+    fn flags_duplicate_ids_on_both_manifests() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "one/devspace.json", &manifest_json("same"));
+        write(dir.path(), "two/devspace.json", &manifest_json("same"));
+
+        let projects = scan_all(&[workspace(1, dir.path())]);
+        assert_eq!(projects.len(), 2);
+        for p in &projects {
+            assert_eq!(p.errors.len(), 1);
+            assert!(
+                p.errors[0].starts_with("id: `same` is also used by"),
+                "{:?}",
+                p.errors
+            );
+        }
+        assert!(projects[0].errors[0].ends_with("two/devspace.json"));
+        assert!(projects[1].errors[0].ends_with("one/devspace.json"));
+    }
+
+    #[test]
+    fn loads_a_manifest_reachable_from_two_workspaces_once() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "inner/tool/devspace.json",
+            &manifest_json("tool"),
+        );
+
+        let projects = scan_all(&[
+            workspace(1, dir.path()),
+            workspace(2, &dir.path().join("inner")),
+        ]);
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].workspace_id, 1);
+        assert!(projects[0].errors.is_empty(), "{:?}", projects[0].errors);
+    }
+
+    #[test]
+    fn recognises_both_manifest_names() {
+        assert!(is_manifest_name("devspace.json"));
+        assert!(is_manifest_name("jira-pickup.devspace.json"));
+        assert!(!is_manifest_name(".devspace.json"));
+        assert!(!is_manifest_name("devspace.json.bak"));
+    }
+
+    #[test]
+    fn central_manifests_resolve_paths_against_their_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "tools/pickup/clients/fp.env", "");
+        write(root, "tools/pickup/run.sh", "echo hi");
+        std::fs::set_permissions(
+            root.join("tools/pickup/run.sh"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        write(
+            root,
+            "manifests/pickup.devspace.json",
+            r#"{"id":"pickup","name":"Pickup","root":"../tools/pickup","clients":["clients/*.env"],
+                "tools":[{"id":"run","name":"Run","kind":"agent","command":["./run.sh","{client}"],
+                          "params":[{"name":"client","type":"client"}]}]}"#,
+        );
+
+        let projects = scan_all(&[workspace(1, root)]);
+        assert_eq!(projects.len(), 1);
+        let p = &projects[0];
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert_eq!(
+            p.dir,
+            root.join("tools/pickup")
+                .canonicalize()
+                .unwrap()
+                .display()
+                .to_string()
+        );
+        assert!(p.manifest_path.ends_with("manifests/pickup.devspace.json"));
+        assert_eq!(p.clients, ["fp"]);
+    }
+
+    #[test]
+    fn reports_a_missing_root() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "manifests/gone.devspace.json",
+            r#"{"id":"gone","name":"Gone","root":"../nope",
+                "tools":[{"id":"run","name":"Run","kind":"script","command":["./run.sh"]}]}"#,
+        );
+
+        let projects = scan_all(&[workspace(1, dir.path())]);
+        assert_eq!(projects[0].errors, ["root: folder `../nope` not found"]);
+    }
+
+    #[test]
+    fn skips_private_folders_of_a_central_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "tool/run.sh", "");
+        write(
+            root,
+            "manifests/tool.devspace.json",
+            r#"{"id":"tool","name":"Tool","root":"../tool","tools":[],"private":["accounts"]}"#,
+        );
+        write(root, "tool/accounts/devspace.json", &manifest_json("leak"));
+        write(
+            root,
+            "tool/accounts/x.devspace.json",
+            &manifest_json("leak2"),
+        );
+
+        assert_eq!(
+            rel(root, find_manifests(root)),
+            ["manifests/tool.devspace.json"]
+        );
+    }
+
+    #[test]
+    fn names_a_broken_central_manifest_after_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "manifests/broken.devspace.json", "{");
+
+        let projects = scan_all(&[workspace(1, dir.path())]);
+        assert_eq!(projects[0].name, "broken");
+    }
+}

@@ -76,7 +76,7 @@ mod tests {
         assert_eq!(schema_version(&conn).unwrap() as usize, MIGRATIONS.len());
         assert_eq!(
             tables(&conn),
-            ["runs", "schedules", "settings", "tools", "workspaces"]
+            ["runs", "schedules", "settings", "workspaces"]
         );
     }
 

@@ -40,7 +40,7 @@ pnpm lint               # ESLint
 cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 cargo fmt --manifest-path src-tauri/Cargo.toml
-pnpm bindings           # regenerate src/lib/bindings.ts without starting the app
+pnpm bindings           # regenerate src/lib/bindings.ts and schemas/devspace.schema.json
 pnpm format             # Prettier
 ```
 
@@ -61,31 +61,46 @@ src/                      React app
     services/             long-running services such as code-review's review UI
     settings/             workspace folders and app details
   lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
-  test/                   Vitest setup and renderApp() helper
+  test/                   Vitest setup, renderApp(), ipc-mock.ts (stand-in for lib/ipc) and fixtures.ts
   styles/globals.css      design tokens (the only place colours are defined)
 src-tauri/
   src/lib.rs              app setup, plugin registration, tray
   src/commands/           #[tauri::command] handlers, thin: they call into the modules below
-  src/manifest/           devspace.json parsing, validation and folder scanning
+  src/manifest/           devspace.json types, validation, folder scanning, the in-memory registry and the file watcher
+  src/workspaces.rs       workspace folders (SQLite)
+  src/events.rs           typed events sent to the frontend
   src/runner/             starting, stopping and tracking detached runs
   src/bin/devspace-run.rs the detached runner binary (also what launchd calls)
   src/schedule/           launchd plist generation and launchctl calls
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations
-schemas/devspace.schema.json   JSON Schema for tool manifests
-examples/manifests/            reference manifests for the existing tools
+schemas/devspace.schema.json   JSON Schema for tool manifests (generated, don't edit)
+manifests/                     the manifests for the user's tools, one <id>.devspace.json each
 ```
 
 ## How it works
 
 ### Tool manifests
 
-Each script or agent is described by a `devspace.json` in its own folder. DevSpace scans the workspace folders the user adds in Settings (for example `~/Workspace/oxara`) for these files, up to a few levels deep, skipping `node_modules`, `.git`, `worktrees` and anything under a `private` path.
+A manifest describes one **project**: a folder of related tools that share clients, config files and outputs (for example jira-pickup's `agent-pickup.sh`, `agent-ticket.sh`, `login.sh` and `install.sh`).
 
-A manifest declares: `id`, `name`, `kind` (`script` or `agent`), `description`, `command` (an argv array with `{param}` placeholders), `params` (typed inputs: `string`, `number`, `boolean`, `enum`, `client`, each optionally `multiple`), `env` (typed env-var inputs such as `DRY_RUN`, `MAX`), `clients` (where client names come from, e.g. `clients/*.env`), `configFiles` (files the Config tab may edit), `outputs` (globs the Outputs tab shows), `services` (long-running processes with a URL, e.g. `review-ui.sh` on `PORT`) and `private` (paths DevSpace must never read). `schemas/devspace.schema.json` is the source of truth; keep it, the Rust types in `src-tauri/src/manifest/` and `examples/manifests/` in step.
+The user's manifests live together in this repo's `manifests/` folder as `<id>.devspace.json`, each with a `root` pointing at its tool folder (e.g. `"root": "../../Agents/jira-pickup"`); every other path in the manifest is relative to that root. A `devspace.json` placed inside a tool folder (no `root` needed) also works, for tools that should carry their own manifest.
 
-Manifests are committed in the **tool's** repo (`Workflows`, `Agents/jira-pickup`, …), never in a client repo.
+DevSpace scans the workspace folders the user adds in Settings (for example `~/Workspace/oxara`, which reaches `DevSpace/manifests`) for both names, up to four folders deep, without following symlinks, skipping hidden folders, `node_modules`, `worktrees`, `target`, `dist`, `build` and any `private` path. It walks one level at a time and reads every manifest on a level before listing the next, so a `private` folder is never listed as long as its manifest is shallower than it. The results live in memory (`manifest::Registry`), not SQLite; a file watcher rescans when a manifest or `.env` changes and sends `ProjectsChanged` to the frontend.
+
+A manifest has `id` (unique across workspaces), `name`, `description`, `root` and:
+
+- `tools`: each with `id`, `name`, `kind` (`script` or `agent`), `description`, `command`, `cwd`, `params`, `env`, `setEnv` (fixed variables), `interactive` (needs the terminal) and `confirm` (a warning DevSpace shows and asks about before every run, for destructive tools).
+- `command` is an argv array run without a shell. `{name}` is replaced by a param's value; a plain argument whose placeholder is empty is dropped. A nested array is a group, e.g. `["--only", "{only}"]`, dropped when empty and repeated for each value of a `multiple` param. Booleans insert their `flag` when on.
+- `params` and `env` are typed inputs: `string`, `number`, `boolean`, `enum` (with `options`), `client` (names from the project's `clients` globs, matched case-insensitively) or `file` (with a suggestion `glob`), each optionally `required`, `multiple` and with a `default`. Env inputs set the variable; a boolean sets it to `1`.
+- `clients`, `configFiles`, `outputs`, `services` (long-running processes; `port.env` gets a free port, `urlPattern` finds a tokenised link in their output) and `private`.
+
+Validation reports every problem as `field.path: message` (e.g. `tools[0].params[1].flag: …`), including placeholders that aren't declared, params that aren't used, and programs given as paths (`./run.sh`) that are missing or not executable. A project with any error is listed with its errors and none of its tools can be opened.
+
+The Rust types in `src-tauri/src/manifest/types.rs` are the source of truth: `pnpm bindings` regenerates `schemas/devspace.schema.json` from them (doc comments become descriptions), and a test checks every file in `manifests/` is valid, and that its scripts exist where the tool folders are on this machine.
+
+Manifests are committed here in `manifests/`, so the tool repos stay untouched. Never put one in a client repo.
 
 ### Runs
 
@@ -163,7 +178,7 @@ When in doubt, match what vercel.com's dashboard does and the components on verc
 
 - **Rust:** unit tests for manifest parsing and validation, placeholder expansion into argv, env-file round-trips (comments and order kept, `600` mode), secret redaction, and plist generation for each schedule shape. Put fixtures in `src-tauri/tests/fixtures/`.
 - **Runner:** an integration test that runs `devspace-run` against a fixture script that prints, sleeps and exits non-zero, and checks the log, the exit code, and that stop kills the whole process group.
-- **Frontend:** Vitest + Testing Library for the run form (params from a manifest), the secret field (never shows the value), and status badges. Mock IPC at `src/lib/ipc.ts`.
+- **Frontend:** Vitest + Testing Library for the run form (params from a manifest), the secret field (never shows the value), and status badges. Mock IPC with `vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"))` and `beforeEach(resetIpc)`, and build data with `src/test/fixtures.ts`.
 - To try changes against the real tools without touching Jira, GitHub or client repos, use the tools' own `DRY_RUN=1`, or the fixture manifests in `src-tauri/tests/fixtures/`.
 
 ## Conventions

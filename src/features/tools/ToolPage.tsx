@@ -1,0 +1,277 @@
+import type { ReactNode } from "react";
+import { Link, useParams } from "react-router";
+import { SearchX, TriangleAlert } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Page } from "@/components/ui/page";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { Param, Project, Tool } from "@/lib/ipc";
+import { useTool } from "@/lib/queries";
+import { CommandPreview } from "./CommandPreview";
+import { formatDefault, formatType, optionLabel, optionValue } from "./format";
+import { ToolBadges } from "./ToolBadges";
+
+export function ToolPage() {
+  const { projectId, toolId } = useParams();
+  const { project, tool, isPending } = useTool(projectId, toolId);
+
+  if (isPending) {
+    return (
+      <div className="mx-auto w-full max-w-[1200px] px-8 py-10" aria-busy="true">
+        <Skeleton className="h-10 w-72" />
+        <Skeleton className="mt-3 h-5 w-[480px]" />
+      </div>
+    );
+  }
+
+  if (!project || !tool || project.errors.length) {
+    return (
+      <Page title="Tool not found">
+        <EmptyState
+          icon={SearchX}
+          title="This tool isn't in any manifest"
+          description="It may have been renamed or removed, or its manifest has a problem. The Tools page lists every manifest it found."
+          action={
+            <Button asChild variant="primary">
+              <Link to="/tools">Back to Tools</Link>
+            </Button>
+          }
+        />
+      </Page>
+    );
+  }
+
+  return (
+    <Page title={tool.name} description={tool.description}>
+      <div className="-mt-4 mb-6 flex flex-wrap items-center gap-1.5">
+        <ToolBadges tool={tool} />
+      </div>
+      <Tabs defaultValue="overview">
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+        </TabsList>
+        <TabsContent value="overview">
+          <Overview project={project} tool={tool} />
+        </TabsContent>
+      </Tabs>
+    </Page>
+  );
+}
+
+function Overview({ project, tool }: { project: Project; tool: Tool }) {
+  const cwd =
+    tool.cwd && tool.cwd !== "." ? `${project.displayDir}/${tool.cwd}` : project.displayDir;
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div className="flex min-w-0 flex-col gap-6">
+        {tool.confirm && (
+          <div
+            role="note"
+            className="flex gap-3 rounded-md border border-warning/40 bg-warning/5 px-4 py-3"
+          >
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.5} />
+            <div className="flex flex-col gap-0.5 text-sm">
+              <span className="font-medium text-warning">Asks before every run</span>
+              <span className="text-fg-muted">{tool.confirm}</span>
+            </div>
+          </div>
+        )}
+
+        <Card>
+          <CardHeader className="pb-4">
+            <CardTitle className="text-base">Command</CardTitle>
+            <CardDescription>
+              Runs without a shell in <span className="font-mono text-fg">{cwd}</span>. Bracketed
+              groups are left out when their inputs are empty.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <CommandPreview command={tool.command} />
+          </CardContent>
+        </Card>
+
+        {tool.params.length > 0 && (
+          <InputsCard
+            title="Arguments"
+            description="Fill the command's placeholders."
+            params={tool.params}
+          />
+        )}
+        {tool.env.length > 0 && (
+          <InputsCard
+            title="Environment"
+            description="Passed as environment variables. A switched-on boolean is set to 1."
+            params={tool.env}
+            mono
+          />
+        )}
+      </div>
+
+      <aside aria-label="Details" className="flex flex-col gap-5 text-sm">
+        <Detail label="Project">{project.name}</Detail>
+        <Detail label="Tool folder">
+          <span className="font-mono text-xs break-all text-fg select-text">
+            {project.displayDir}
+          </span>
+        </Detail>
+        <Detail label="Manifest">
+          <span className="font-mono text-xs break-all text-fg select-text">
+            {project.displayManifestPath}
+          </span>
+        </Detail>
+        {project.clients.length > 0 && (
+          <Detail label="Clients">
+            <div className="flex flex-wrap gap-1.5">
+              {project.clients.map((c) => (
+                <Badge key={c} className="font-mono">
+                  {c}
+                </Badge>
+              ))}
+            </div>
+          </Detail>
+        )}
+        {Object.keys(tool.setEnv).length > 0 && (
+          <Detail label="Always sets">
+            <ul className="flex flex-col gap-0.5 font-mono text-xs text-fg">
+              {Object.entries(tool.setEnv).map(([k, v]) => (
+                <li key={k}>
+                  {k}={v}
+                </li>
+              ))}
+            </ul>
+          </Detail>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function InputsCard({
+  title,
+  description,
+  params,
+  mono = false,
+}: {
+  title: string;
+  description: string;
+  params: Param[];
+  mono?: boolean;
+}) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-3">
+      <div>
+        <h3 className="text-base font-semibold tracking-tight">{title}</h3>
+        <p className="text-sm text-fg-muted">{description}</p>
+      </div>
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="w-[30%]">Name</TableHead>
+            <TableHead className="w-24">Type</TableHead>
+            <TableHead className="w-28">Default</TableHead>
+            <TableHead>Description</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {params.map((p) => (
+            <TableRow key={p.name}>
+              <TableCell className="py-2.5 align-top">
+                <div className="flex flex-col">
+                  <span className="flex items-center gap-2 font-medium">
+                    {p.label ?? p.name}
+                    {p.required && <Badge variant="accent">Required</Badge>}
+                  </span>
+                  {(mono || p.label) && (
+                    <span className="font-mono text-xs text-fg-subtle">
+                      {mono ? p.name : `{${p.name}}`}
+                    </span>
+                  )}
+                </div>
+              </TableCell>
+              <TableCell className="py-2.5 align-top font-mono text-xs text-fg-muted">
+                {formatType(p)}
+              </TableCell>
+              <TableCell className="py-2.5 align-top font-mono text-xs">
+                {formatDefault(p.default) ?? <span className="text-fg-subtle">—</span>}
+              </TableCell>
+              <TableCell className="py-2.5 align-top text-fg-muted">
+                <ParamDescription param={p} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </section>
+  );
+}
+
+function ParamDescription({ param }: { param: Param }) {
+  return (
+    <div className="flex flex-col gap-1">
+      {param.description && <span>{param.description}</span>}
+      {param.flag && (
+        <span className="text-xs">
+          Adds <code className="font-mono text-fg">{param.flag}</code> when on.
+        </span>
+      )}
+      {param.glob && (
+        <span className="text-xs">
+          Suggests <code className="font-mono text-fg">{param.glob}</code>
+        </span>
+      )}
+      {param.options.length > 0 && (
+        <ul className="flex flex-col gap-0.5 text-xs">
+          {param.options.map((o) => (
+            <li key={optionValue(o)}>
+              <code className="font-mono text-fg">{optionValue(o)}</code>
+              {optionLabel(o) !== optionValue(o) && <> {optionLabel(o)}</>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!param.description && !param.flag && !param.glob && param.options.length === 0 && (
+        <span className="text-fg-subtle">—</span>
+      )}
+    </div>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-fg-subtle">{label}</span>
+      <div className="text-fg">{children}</div>
+    </div>
+  );
+}
+
+/** Breadcrumb for the tool route: `Project / Tool`, from the scanned projects. */
+export function ToolCrumb() {
+  const { projectId, toolId } = useParams();
+  const { project, tool } = useTool(projectId, toolId);
+  return (
+    <>
+      <span data-tauri-drag-region className="text-fg-muted">
+        {project?.name ?? projectId}
+      </span>
+      <span data-tauri-drag-region className="text-fg-subtle">
+        /
+      </span>
+      <span data-tauri-drag-region className="font-medium text-fg">
+        {tool?.name ?? toolId}
+      </span>
+    </>
+  );
+}

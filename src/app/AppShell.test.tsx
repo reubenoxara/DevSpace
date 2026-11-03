@@ -1,20 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
 
-vi.mock("@/lib/ipc", () => ({
-  ipc: {
-    appInfo: vi.fn().mockResolvedValue({
-      version: "0.1.0",
-      dataDir: "/Users/test/Library/Application Support/DevSpace",
-      dbPath: "/Users/test/Library/Application Support/DevSpace/devspace.db",
-      schemaVersion: 1,
-    }),
-  },
-}));
+vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 
 describe("app shell", () => {
+  beforeEach(resetIpc);
+
   it("opens on Tools", async () => {
     renderApp("/");
     expect(await screen.findByRole("heading", { level: 1, name: "Tools" })).toBeInTheDocument();
@@ -35,6 +29,11 @@ describe("app shell", () => {
   it("shows the app version in the sidebar", async () => {
     renderApp("/tools");
     expect(await screen.findByText("v0.1.0")).toBeInTheDocument();
+  });
+
+  it("listens for manifest changes", () => {
+    renderApp("/tools");
+    expect(ipc.onProjectsChanged).toHaveBeenCalledOnce();
   });
 
   it("shows a not-found page for unknown routes", () => {

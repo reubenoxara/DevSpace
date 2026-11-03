@@ -1,17 +1,9 @@
 import type { ReactNode } from "react";
-import { FolderPlus } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAppInfo } from "@/lib/queries";
+import { WorkspacesCard } from "./WorkspacesCard";
 
 export function SettingsPage() {
   return (
@@ -21,32 +13,6 @@ export function SettingsPage() {
         <AboutCard />
       </div>
     </Page>
-  );
-}
-
-function WorkspacesCard() {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Workspace folders</CardTitle>
-        <CardDescription>
-          Folders DevSpace scans for <code className="font-mono text-fg">devspace.json</code>{" "}
-          manifests.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="rounded-sm border border-dashed border-border px-4 py-6 text-center text-sm text-fg-muted">
-          No folders added.
-        </div>
-      </CardContent>
-      <CardFooter>
-        <span>DevSpace never writes to these folders.</span>
-        <Button size="sm" disabled>
-          <FolderPlus strokeWidth={1.5} />
-          Add folder
-        </Button>
-      </CardFooter>
-    </Card>
   );
 }
 

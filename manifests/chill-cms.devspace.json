@@ -1,0 +1,92 @@
+{
+  "$schema": "../schemas/devspace.schema.json",
+  "id": "chill-cms",
+  "root": "../../Workflows/chill-cms",
+  "name": "Chill CMS",
+  "description": "Turns Figma components marked Ready for dev into Jira tickets, and keeps them in sync with the designs.",
+  "tools": [
+    {
+      "id": "figma-to-jira",
+      "name": "Figma to Jira",
+      "kind": "script",
+      "description": "Builds a ticket for every Figma component marked Ready for dev, and creates, updates and links them in Jira.",
+      "command": [
+        "node",
+        "figma-to-jira.js",
+        "{mode}",
+        "{dryRun}",
+        "{overwrite}",
+        ["--only", "{only}"]
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "type": "enum",
+          "label": "Mode",
+          "required": true,
+          "default": "--print",
+          "options": [
+            {
+              "value": "--print",
+              "label": "Print the tickets, don't touch Jira"
+            },
+            {
+              "value": "--jira",
+              "label": "Sync to Jira"
+            }
+          ]
+        },
+        {
+          "name": "dryRun",
+          "type": "boolean",
+          "label": "Dry run",
+          "flag": "--dry-run",
+          "description": "With Sync to Jira: show what would change, and why, without writing."
+        },
+        {
+          "name": "only",
+          "type": "string",
+          "label": "Only this ticket",
+          "placeholder": "CDC-38",
+          "description": "With Sync to Jira: update just one existing ticket."
+        },
+        {
+          "name": "overwrite",
+          "type": "boolean",
+          "label": "Overwrite",
+          "flag": "--overwrite",
+          "description": "Also replace descriptions edited in Jira before syncing began."
+        }
+      ]
+    },
+    {
+      "id": "audit-update-tickets",
+      "name": "Audit update tickets",
+      "kind": "script",
+      "description": "Reports on the old \"(update …)\" tickets and writes a CSV. With Apply, it also comments \"safe to cancel\" on the ones with no real change.",
+      "command": ["node", "lib/audit-update-tickets.js", "{apply}"],
+      "params": [
+        {
+          "name": "apply",
+          "type": "boolean",
+          "label": "Apply",
+          "flag": "--apply",
+          "description": "Comment on the tickets in Jira."
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "name": "Tests",
+      "kind": "script",
+      "command": ["node", "--test", "test/*.test.js"]
+    }
+  ],
+  "configFiles": [
+    {
+      "path": "../.env",
+      "label": "Tokens (shared by every workflow)",
+      "format": "dotenv"
+    }
+  ]
+}
