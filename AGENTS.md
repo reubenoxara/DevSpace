@@ -71,7 +71,7 @@ src-tauri/
   src/events.rs           typed events sent to the frontend
   src/runs/               run records and filtered listing (mod.rs), the runner (runner.rs), starting/stopping/streaming from the app (launch.rs), the input pipe (pipe.rs), secret masking (redact.rs) and deleting/retention (history.rs)
   src/settings.rs         app settings as JSON values in the `settings` table
-  src/schedule/           launchd plist generation and launchctl calls
+  src/schedule/           schedules (mod.rs), LaunchAgent plists and launchctl (launchd.rs), and `__schedule` firing a run (fire.rs)
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/config/             the Config tab's files: listing configFiles, masked dotenv views, saving, new clients, JSON
   src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
@@ -125,7 +125,12 @@ GUI apps and launchd jobs on macOS do not get the user's shell `PATH`, so `gh`, 
 
 ### Schedules
 
-Schedules are stored in SQLite and written as LaunchAgents at `~/Library/LaunchAgents/com.oxara.devspace.schedule.<id>.plist`, loaded with `launchctl bootstrap gui/$UID` and removed with `launchctl bootout`. They run `devspace-run`, so scheduled runs appear in history like any other. Supported shapes: every N minutes (`StartInterval`), hourly at :MM, daily at HH:MM, weekdays at HH:MM, and specific weekdays (`StartCalendarInterval`). Do not add a cron parser.
+Schedules are stored in SQLite and written as LaunchAgents at `~/Library/LaunchAgents/com.oxara.devspace.schedule.<id>.plist`, loaded with `launchctl bootstrap gui/$UID` and removed with `launchctl bootout`. Supported shapes: every N minutes (`StartInterval`), hourly at :MM, daily at HH:MM, weekdays at HH:MM, and specific weekdays (`StartCalendarInterval`). Do not add a cron parser.
+
+- The plist runs the DevSpace binary as `DevSpace __schedule <id> --db <path>` (`schedule::fire`, entered from `main.rs`) and carries only `HOME`, `PATH` and `SHELL`; never put secrets in it. When it fires it reads the schedule, rescans the workspace folders for the tool, reads the login-shell environment and calls `runs::launch::start` with the `schedule` trigger and the schedule's id, so the run is a normal detached run in history. It logs one line per firing to `schedules/<id>.log` in the data folder.
+- If the schedule can't run (tool gone, inputs no longer valid, manifest errors, the tool became interactive or gained a `confirm` the schedule didn't accept), it records a failed run with the reason instead, so nothing fails silently. With `skip_if_running`, a firing while the schedule's last run is unfinished is skipped and `last_skipped_at` is set.
+- `schedule::launchd::Agents` writes, loads, removes and repairs agents through the `Launchctl` trait; tests use `FakeLaunchctl`, so they never touch the real LaunchAgents. On start-up DevSpace repairs every agent (missing, not loaded, or naming another binary or `PATH`) and removes agents for deleted schedules.
+- Interactive tools can't be scheduled; tools with `confirm` need the warning accepted in the editor (`confirmed`).
 
 ### Config and secrets
 
@@ -197,6 +202,8 @@ When in doubt, match what vercel.com's dashboard does and the components on verc
 - **Rust:** unit tests for manifest parsing and validation, placeholder expansion into argv, env-file round-trips (comments and order kept, `600` mode), secret redaction, and plist generation for each schedule shape. Put fixtures in `src-tauri/tests/fixtures/`.
 - **Runner:** `runs::runner` tests run fixture scripts in a real PTY: output and exit code, masked secrets, a program that can't start, input through the pipe, and a stop that kills a background child too. `runs::launch::e2e` (ignored by default) runs a real tool through the built binary's runner mode: `cargo build && DEVSPACE_E2E_WORKSPACE=~/Workspace/oxara cargo test --manifest-path src-tauri/Cargo.toml e2e -- --ignored --nocapture`.
 - **Outputs and services:** `outputs::tests::real_outputs` and `services::tests::real_review_ui` (both ignored) list the real tools' outputs and worktrees and start/stop the real review UI, printing counts and statuses only: `cargo test --manifest-path src-tauri/Cargo.toml real_ -- --ignored --nocapture`. Service tests use `python3 -m http.server` as a stand-in server.
+- **Schedules:** `schedule::fire::tests::real_launchd` (ignored) loads a temporary agent into launchd (plist in a temp folder, not `~/Library/LaunchAgents`), kickstarts it, checks the run succeeds with the `schedule` trigger, and unloads it: `cargo build --manifest-path src-tauri/Cargo.toml && cargo test --manifest-path src-tauri/Cargo.toml real_launchd -- --ignored --nocapture`.
+- **Migrations:** the dev app applies a new migration as soon as it's compiled, so treat one as shipped once `pnpm tauri dev` has run it; change the schema in a new migration.
 - **Config:** `config` tests check the serialized views never contain a secret. `config::tests::real_config_files_never_expose_secrets` (ignored) does the same for the real tools' files and prints names and counts only: `cargo test --manifest-path src-tauri/Cargo.toml real_config_files -- --ignored --nocapture`. Frontend config tests mock CodeMirror with `vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"))`.
 - **Frontend run screens:** mock the terminal with `vi.mock("@/features/runs/Terminal", () => import("@/test/terminal-mock"))` (jsdom can't render xterm) and push output or status with `emitRunEvent` from `ipc-mock`.
 - **Frontend:** Vitest + Testing Library for the run form (params from a manifest), the secret field (never shows the value), and status badges. Mock IPC with `vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"))` and `beforeEach(resetIpc)`, and build data with `src/test/fixtures.ts`.

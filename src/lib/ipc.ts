@@ -27,6 +27,8 @@ import {
   type Param_Serialize,
   type Project_Serialize,
   type Run_Serialize,
+  type ScheduleInput_Deserialize,
+  type ScheduleView_Serialize,
   type Retention,
   type RunFilter_Deserialize,
   type RunEvent_Deserialize,
@@ -104,6 +106,17 @@ export const ipc = {
   /** Calls `onChange` when any service starts, becomes ready or stops. Returns an unlisten function. */
   onServicesChanged: (onChange: () => void) => events.servicesChanged.listen(() => onChange()),
 
+  listSchedules: (filter: { projectId?: string; toolId?: string } = {}) =>
+    unwrap(commands.listSchedules(filter.projectId ?? null, filter.toolId ?? null)),
+  /** Creates (no `id`) or updates a schedule and its LaunchAgent. */
+  saveSchedule: (input: ScheduleInput) => unwrap(commands.saveSchedule(input)),
+  setScheduleEnabled: (id: string, enabled: boolean) =>
+    unwrap(commands.setScheduleEnabled(id, enabled)),
+  deleteSchedule: (id: string) => unwrap(commands.deleteSchedule(id)),
+  /** Fires the schedule through launchd now; its run shows up a moment later. */
+  runScheduleNow: (id: string) => unwrap(commands.runScheduleNow(id)),
+  scheduleLog: (id: string) => unwrap(commands.scheduleLog(id)),
+
   shellEnvStatus: (refresh: boolean) => commands.shellEnvStatus(refresh),
   previewCommand: (projectId: string, toolId: string, inputs: RunInputs) =>
     unwrap(commands.previewCommand(projectId, toolId, inputs)),
@@ -175,10 +188,14 @@ export type ServiceInfo = ServiceInfo_Serialize;
 export type Run = Run_Serialize;
 export type RunInputs = RunInputs_Serialize;
 export type RunFilter = RunFilter_Deserialize;
+export type ScheduleInput = ScheduleInput_Deserialize;
+export type ScheduleView = ScheduleView_Serialize;
+export type Schedule = ScheduleView_Serialize["schedule"];
 export type CommandPreview = CommandPreview_Serialize;
 export type ShellEnvStatus = ShellEnvStatus_Serialize;
 export type {
   AppError,
+  AgentState,
   AppInfo,
   CleanupReport,
   CommandPart,
@@ -192,6 +209,7 @@ export type {
   OutputKind,
   OutputTarget,
   ServiceStatus,
+  Shape,
   ShowIn,
   Retention,
   RunCursor,

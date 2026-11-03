@@ -1,0 +1,374 @@
+//! Schedules: a tool run with fixed inputs on a timetable. Each enabled
+//! schedule is a LaunchAgent (`launchd.rs`) that starts `DevSpace __schedule
+//! <id>` (`fire.rs`), so schedules fire with DevSpace closed and their runs
+//! show up in history like any other.
+
+pub mod fire;
+pub mod launchd;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::manifest::command::RunInputs;
+use crate::runs::{self, Run};
+
+/// When a schedule fires. Times are local, as launchd reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Shape {
+    /// Every N minutes, counted from when the schedule was loaded.
+    EveryMinutes {
+        minutes: u32,
+    },
+    /// Every hour at :MM.
+    Hourly {
+        minute: u8,
+    },
+    Daily {
+        hour: u8,
+        minute: u8,
+    },
+    /// Monday to Friday.
+    Weekdays {
+        hour: u8,
+        minute: u8,
+    },
+    /// On the given days, 0 for Sunday to 6 for Saturday.
+    Days {
+        days: Vec<u8>,
+        hour: u8,
+        minute: u8,
+    },
+}
+
+impl Shape {
+    pub fn validate(&self) -> Result<(), String> {
+        let time = |hour: u8, minute: u8| {
+            if hour > 23 || minute > 59 {
+                Err("Pick a time between 00:00 and 23:59.".to_string())
+            } else {
+                Ok(())
+            }
+        };
+        match self {
+            Shape::EveryMinutes { minutes } if !(1..=1440).contains(minutes) => {
+                Err("Run it every 1 to 1440 minutes.".into())
+            }
+            Shape::EveryMinutes { .. } => Ok(()),
+            Shape::Hourly { minute } => time(0, *minute),
+            Shape::Daily { hour, minute } | Shape::Weekdays { hour, minute } => {
+                time(*hour, *minute)
+            }
+            Shape::Days { days, hour, minute } => {
+                if days.is_empty() {
+                    return Err("Pick at least one day.".into());
+                }
+                if days.iter().any(|d| *d > 6) {
+                    return Err("Days go from 0 (Sunday) to 6 (Saturday).".into());
+                }
+                time(*hour, *minute)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Schedule {
+    pub id: String,
+    pub project_id: String,
+    pub tool_id: String,
+    pub name: Option<String>,
+    pub shape: Shape,
+    pub inputs: RunInputs,
+    pub enabled: bool,
+    /// Don't start a run while the last one from this schedule is still going.
+    pub skip_if_running: bool,
+    /// The tool's `confirm` warning was accepted for every run.
+    pub confirmed: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    /// When it last didn't run because the previous run was still going.
+    pub last_skipped_at: Option<String>,
+}
+
+/// A new schedule (no `id`) or changes to one.
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleInput {
+    pub id: Option<String>,
+    pub project_id: String,
+    pub tool_id: String,
+    pub name: Option<String>,
+    pub shape: Shape,
+    pub inputs: RunInputs,
+    pub enabled: bool,
+    pub skip_if_running: bool,
+    pub confirmed: bool,
+}
+
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const COLUMNS: &str = "id, project_id, tool_id, name, shape_json, inputs_json, enabled, \
+    skip_if_running, confirmed, created_at, updated_at, last_skipped_at";
+
+fn row_to_schedule(row: &Row) -> rusqlite::Result<Schedule> {
+    let shape: String = row.get(4)?;
+    let inputs: String = row.get(5)?;
+    Ok(Schedule {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        tool_id: row.get(2)?,
+        name: row.get(3)?,
+        // A shape that no longer parses can't fire; daily at midnight is shown
+        // so the schedule can still be opened and fixed.
+        shape: serde_json::from_str(&shape).unwrap_or(Shape::Daily { hour: 0, minute: 0 }),
+        inputs: serde_json::from_str(&inputs).unwrap_or_default(),
+        enabled: row.get(6)?,
+        skip_if_running: row.get(7)?,
+        confirmed: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
+        last_skipped_at: row.get(11)?,
+    })
+}
+
+fn json<T: Serialize>(value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "null".into())
+}
+
+pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Schedule>> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM schedules WHERE id = ?1"),
+        [id],
+        row_to_schedule,
+    )
+    .optional()
+}
+
+/// Oldest first. `tool` narrows to one tool as `(project_id, tool_id)`.
+pub fn list(conn: &Connection, tool: Option<(&str, &str)>) -> rusqlite::Result<Vec<Schedule>> {
+    let (filter, args): (&str, Vec<&str>) = match tool {
+        Some((p, t)) => ("WHERE project_id = ?1 AND tool_id = ?2", vec![p, t]),
+        None => ("", vec![]),
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM schedules {filter} ORDER BY created_at, id"
+    ))?;
+    stmt.query_map(rusqlite::params_from_iter(args), row_to_schedule)?
+        .collect()
+}
+
+/// Inserts or updates; returns the schedule's id.
+pub fn save(conn: &Connection, input: &ScheduleInput) -> rusqlite::Result<String> {
+    let name = input
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    match &input.id {
+        Some(id) => {
+            conn.execute(
+                &format!(
+                    "UPDATE schedules SET name = ?2, shape_json = ?3, inputs_json = ?4, enabled = ?5,
+                     skip_if_running = ?6, confirmed = ?7, updated_at = {NOW} WHERE id = ?1"
+                ),
+                params![
+                    id,
+                    name,
+                    json(&input.shape),
+                    json(&input.inputs),
+                    input.enabled,
+                    input.skip_if_running,
+                    input.confirmed
+                ],
+            )?;
+            Ok(id.clone())
+        }
+        None => {
+            let id = runs::new_id();
+            conn.execute(
+                "INSERT INTO schedules (id, project_id, tool_id, name, shape_json, inputs_json,
+                                        enabled, skip_if_running, confirmed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    id,
+                    input.project_id,
+                    input.tool_id,
+                    name,
+                    json(&input.shape),
+                    json(&input.inputs),
+                    input.enabled,
+                    input.skip_if_running,
+                    input.confirmed
+                ],
+            )?;
+            Ok(id)
+        }
+    }
+}
+
+pub fn set_enabled(conn: &Connection, id: &str, enabled: bool) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        &format!("UPDATE schedules SET enabled = ?2, updated_at = {NOW} WHERE id = ?1"),
+        params![id, enabled],
+    )? > 0)
+}
+
+/// Deletes the schedule. Its runs stay in history.
+pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM schedules WHERE id = ?1", [id])? > 0)
+}
+
+pub fn mark_skipped(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        &format!("UPDATE schedules SET last_skipped_at = {NOW} WHERE id = ?1"),
+        [id],
+    )?;
+    Ok(())
+}
+
+/// The newest run this schedule started.
+pub fn last_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<Run>> {
+    let run_id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM runs WHERE schedule_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match run_id {
+        Some(run_id) => runs::get(conn, &run_id),
+        None => Ok(None),
+    }
+}
+
+/// Whether a run from this schedule hasn't finished. Call `runs::reconcile` first.
+pub fn has_unfinished_run(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE schedule_id = ?1 AND status IN ('queued', 'running'))",
+        [id],
+        |r| r.get(0),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    pub(crate) fn input(shape: Shape) -> ScheduleInput {
+        ScheduleInput {
+            id: None,
+            project_id: "jira-pickup".into(),
+            tool_id: "pickup".into(),
+            name: Some("  Morning pickup ".into()),
+            shape,
+            inputs: serde_json::from_value(serde_json::json!({
+                "params": { "client": "FP_BAU" }, "env": { "DRY_RUN": true }
+            }))
+            .unwrap(),
+            enabled: true,
+            skip_if_running: true,
+            confirmed: false,
+        }
+    }
+
+    #[test]
+    fn validates_shapes() {
+        assert!(
+            Shape::Weekdays {
+                hour: 8,
+                minute: 30
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(Shape::EveryMinutes { minutes: 15 }.validate().is_ok());
+        assert!(Shape::EveryMinutes { minutes: 0 }.validate().is_err());
+        assert!(Shape::Hourly { minute: 60 }.validate().is_err());
+        assert!(
+            Shape::Daily {
+                hour: 24,
+                minute: 0
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Shape::Days {
+                days: vec![],
+                hour: 9,
+                minute: 0
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Shape::Days {
+                days: vec![7],
+                hour: 9,
+                minute: 0
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            Shape::Days {
+                days: vec![1, 3, 5],
+                hour: 9,
+                minute: 0
+            }
+            .validate()
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn saves_updates_and_deletes() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = db::open(&dir.path().join("t.db")).unwrap();
+        let id = save(
+            &conn,
+            &input(Shape::Weekdays {
+                hour: 8,
+                minute: 30,
+            }),
+        )
+        .unwrap();
+        let s = get(&conn, &id).unwrap().unwrap();
+        assert_eq!(s.name.as_deref(), Some("Morning pickup"));
+        assert_eq!(
+            s.shape,
+            Shape::Weekdays {
+                hour: 8,
+                minute: 30
+            }
+        );
+        assert!(s.enabled && s.skip_if_running);
+
+        let mut changed = input(Shape::Daily { hour: 9, minute: 5 });
+        changed.id = Some(id.clone());
+        changed.name = Some(" ".into());
+        save(&conn, &changed).unwrap();
+        let s = get(&conn, &id).unwrap().unwrap();
+        assert_eq!(
+            (s.name, s.shape),
+            (None, Shape::Daily { hour: 9, minute: 5 })
+        );
+
+        assert!(set_enabled(&conn, &id, false).unwrap());
+        assert!(!get(&conn, &id).unwrap().unwrap().enabled);
+        assert_eq!(
+            list(&conn, Some(("jira-pickup", "pickup"))).unwrap().len(),
+            1
+        );
+        assert!(list(&conn, Some(("x", "pickup"))).unwrap().is_empty());
+        assert!(delete(&conn, &id).unwrap());
+        assert!(get(&conn, &id).unwrap().is_none());
+    }
+}

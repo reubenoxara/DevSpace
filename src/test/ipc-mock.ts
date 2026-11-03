@@ -27,6 +27,8 @@ import type {
   RunFacets,
   RunFilter,
   RunInputs,
+  ScheduleInput,
+  ScheduleView,
   RunStreamEvent,
   ShellEnvStatus,
   Workspace,
@@ -76,6 +78,13 @@ export const ipc = {
   restartService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
   serviceLog: vi.fn<(projectId: string, serviceId: string) => Promise<string>>(),
   onServicesChanged: vi.fn<(onChange: () => void) => Promise<() => void>>(),
+  listSchedules:
+    vi.fn<(filter?: { projectId?: string; toolId?: string }) => Promise<ScheduleView[]>>(),
+  saveSchedule: vi.fn<(input: ScheduleInput) => Promise<ScheduleView>>(),
+  setScheduleEnabled: vi.fn<(id: string, enabled: boolean) => Promise<ScheduleView>>(),
+  deleteSchedule: vi.fn<(id: string) => Promise<null>>(),
+  runScheduleNow: vi.fn<(id: string) => Promise<null>>(),
+  scheduleLog: vi.fn<(id: string) => Promise<string>>(),
   shellEnvStatus: vi.fn<(refresh: boolean) => Promise<ShellEnvStatus>>(),
   previewCommand: vi.fn<(p: string, t: string, inputs: RunInputs) => Promise<CommandPreview>>(),
   lastInputs: vi.fn<(p: string, t: string) => Promise<RunInputs | null>>(),
@@ -137,6 +146,12 @@ export function resetIpc() {
   ipc.restartService.mockReset();
   ipc.serviceLog.mockReset().mockResolvedValue("");
   ipc.onServicesChanged.mockReset().mockResolvedValue(() => {});
+  ipc.listSchedules.mockReset().mockResolvedValue([]);
+  ipc.saveSchedule.mockReset();
+  ipc.setScheduleEnabled.mockReset();
+  ipc.deleteSchedule.mockReset().mockResolvedValue(null);
+  ipc.runScheduleNow.mockReset().mockResolvedValue(null);
+  ipc.scheduleLog.mockReset().mockResolvedValue("");
   ipc.shellEnvStatus.mockReset().mockResolvedValue({
     shell: "/bin/zsh",
     path: "/opt/homebrew/bin:/usr/bin:/bin",

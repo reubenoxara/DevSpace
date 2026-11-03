@@ -19,6 +19,7 @@ export function makeRun(overrides: Partial<Run> = {}): Run {
     createdAt: new Date(Date.now() - 65_000).toISOString(),
     startedAt: new Date(Date.now() - 64_000).toISOString(),
     endedAt: null,
+    scheduleId: null,
     ...overrides,
   };
 }

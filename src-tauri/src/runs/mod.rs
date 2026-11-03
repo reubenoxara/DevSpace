@@ -105,6 +105,8 @@ pub struct Run {
     pub created_at: String,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
+    /// The schedule that started it, for runs with the `schedule` trigger.
+    pub schedule_id: Option<String>,
 }
 
 /// What the app records before starting the runner.
@@ -121,6 +123,7 @@ pub struct NewRun<'a> {
     /// Dotenv files whose secret values the runner hides from the output.
     pub redact_files: &'a [PathBuf],
     pub interactive: bool,
+    pub schedule_id: Option<&'a str>,
 }
 
 /// What the runner needs that the UI doesn't.
@@ -135,7 +138,8 @@ pub struct RunSpec {
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 const COLUMNS: &str = "id, project_id, tool_id, tool_name, trigger, status, inputs_json, client, \
-    argv_json, cwd, exit_code, error, interactive, log_path, created_at, started_at, ended_at";
+    argv_json, cwd, exit_code, error, interactive, log_path, created_at, started_at, ended_at, \
+    schedule_id";
 
 /// A short id that sorts by creation time, e.g. `19a4b2c3d4e-7f3a`.
 pub fn new_id() -> String {
@@ -157,8 +161,9 @@ fn json<T: Serialize + ?Sized>(value: &T) -> String {
 pub fn insert(conn: &Connection, id: &str, log_path: &Path, new: &NewRun) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO runs (id, project_id, tool_id, tool_name, trigger, status, inputs_json, client,
-                           argv_json, env_json, cwd, redact_files_json, interactive, log_path)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                           argv_json, env_json, cwd, redact_files_json, interactive, log_path,
+                           schedule_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             id,
             new.project_id,
@@ -173,6 +178,7 @@ pub fn insert(conn: &Connection, id: &str, log_path: &Path, new: &NewRun) -> rus
             json(&new.redact_files),
             new.interactive,
             log_path.display().to_string(),
+            new.schedule_id,
         ],
     )?;
     Ok(())
@@ -199,6 +205,7 @@ fn row_to_run(row: &Row) -> rusqlite::Result<Run> {
         created_at: row.get(14)?,
         started_at: row.get(15)?,
         ended_at: row.get(16)?,
+        schedule_id: row.get(17)?,
     })
 }
 
@@ -539,6 +546,7 @@ mod tests {
             cwd,
             redact_files: &[],
             interactive: false,
+            schedule_id: None,
         }
     }
 

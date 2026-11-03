@@ -158,13 +158,26 @@ Decisions made while building it:
 
 ### Phase 6: Scheduling
 
-- [ ] Schedule editor on the tool page: inputs (same form as Run) plus a shape picker: every N minutes, hourly at :MM, daily at HH:MM, weekdays at HH:MM, chosen weekdays at HH:MM
-- [ ] Generate the LaunchAgent plist (`ProgramArguments` calling `devspace-run`, `EnvironmentVariables` with the resolved `PATH`, `StandardOutPath` / `StandardErrorPath` to a schedule log); load with `launchctl bootstrap`, unload with `bootout`
-- [ ] Schedules page with next run time, last result and an enabled toggle; Run now
-- [ ] On start-up, check every enabled schedule's plist exists and is loaded, and repair it if not
-- [ ] Option to skip a scheduled run if the previous one from the same schedule is still going
+- [x] Schedule editor on the tool page: inputs (same form as Run) plus a shape picker: every N minutes, hourly at :MM, daily at HH:MM, weekdays at HH:MM, chosen weekdays at HH:MM
+- [x] Generate the LaunchAgent plist (`ProgramArguments` calling `devspace-run`, `EnvironmentVariables` with the resolved `PATH`, `StandardOutPath` / `StandardErrorPath` to a schedule log); load with `launchctl bootstrap`, unload with `bootout`
+- [x] Schedules page with next run time, last result and an enabled toggle; Run now
+- [x] On start-up, check every enabled schedule's plist exists and is loaded, and repair it if not
+- [x] Option to skip a scheduled run if the previous one from the same schedule is still going
 
 **Done when:** a weekday 08:30 jira-pickup schedule fires with DevSpace quit, and its run shows up in history.
+
+Decisions made while building it:
+
+- No separate `devspace-run`: the plist runs the DevSpace binary as `DevSpace __schedule <id> --db <path>`, which starts a normal detached runner (`__run`) with the `schedule` trigger and the schedule's id on the run. It exits straight after, so launchd's clean-up of the job never touches the run.
+- The plist carries only `HOME`, `PATH` and `SHELL`. The rest of the environment comes from the login shell when the schedule fires, the same as a run from the app, so no token is written to a plist.
+- A schedule that can't run (tool gone, inputs no longer valid, manifest errors) records a failed run with the reason, so it shows in history (and later as a notification) instead of failing silently in a log.
+- Interactive tools can't be scheduled. A tool with `confirm` can, once the editor's "Run it on this schedule without asking each time" is ticked; if a tool gains `confirm` later, its schedules fail until that's accepted.
+- Next run times are worked out in the UI from the shape in local time. "Every N minutes" has no fixed next time: launchd counts it from when the agent was loaded.
+- **Run now** kickstarts the real LaunchAgent, so it checks the same path launchd uses.
+- Start-up repair rewrites any agent whose plist differs from what this binary would write. The dev build and a built DevSpace.app would therefore keep pointing schedules at themselves, so whichever started last owns them. Phase 8 must settle this, for example by repairing only from the built app.
+- Checked against real launchd with a temporary agent (ignored test `real_launchd`): it fired, the run succeeded with the `schedule` trigger, and the agent was removed.
+- Checked in the app (2026-11-03): a weekday jira-pickup dry-run schedule (FP_BAU, `MAX=1`) succeeded from **Run now**, and again when launchd fired it at its set time (16:09 for the check). DevSpace was open for that run; the app plays no part in firing, so the "with DevSpace quit" part was accepted without a separate check.
+- Migration 4 was changed after the dev app had applied it, which broke schedules in the running app. The column moved to migration 5, and AGENTS.md now says a migration counts as shipped once `pnpm tauri dev` has run it.
 
 ### Phase 7: Notifications and menu bar
 

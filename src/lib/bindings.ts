@@ -40,6 +40,21 @@ export const commands = {
 	restartService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("restart_service", { projectId, serviceId })),
 	/**  What the service has printed, secrets masked. */
 	serviceLog: (projectId: string, serviceId: string) => __TAURI_INVOKE<string>("service_log", { projectId, serviceId }),
+	/**  Every schedule, or one tool's when both ids are given. */
+	listSchedules: (projectId: string | null, toolId: string | null) => typedError<ScheduleView_Serialize[], AppError>(__TAURI_INVOKE("list_schedules", { projectId, toolId })),
+	/**
+	 *  Creates or updates a schedule and writes its LaunchAgent. The inputs are
+	 *  checked like a run's; a tool with `confirm` needs `confirmed`, and tools
+	 *  that ask questions can't be scheduled.
+	 */
+	saveSchedule: (input: ScheduleInput_Deserialize) => typedError<ScheduleView_Serialize, AppError>(__TAURI_INVOKE("save_schedule", { input })),
+	setScheduleEnabled: (id: string, enabled: boolean) => typedError<ScheduleView_Serialize, AppError>(__TAURI_INVOKE("set_schedule_enabled", { id, enabled })),
+	/**  Removes its LaunchAgent, then the schedule. Its runs stay in history. */
+	deleteSchedule: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_schedule", { id })),
+	/**  Fires the schedule's LaunchAgent now, the way launchd would at its time. */
+	runScheduleNow: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("run_schedule_now", { id })),
+	/**  The end of what the schedule printed when it fired (one line each time). */
+	scheduleLog: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("schedule_log", { id })),
 	/**  The resolved login-shell `PATH`, or why it couldn't be read. `refresh` runs the shell again. */
 	shellEnvStatus: (refresh: boolean) => __TAURI_INVOKE<ShellEnvStatus_Serialize>("shell_env_status", { refresh }),
 	/**  What the Run form's inputs would run, checked the same way as a real run. */
@@ -87,6 +102,14 @@ export const events = {
 };
 
 /* Types */
+export type AgentState = 
+/**  Loaded, and its plist is what DevSpace would write now. */
+"loaded" | 
+/**  Disabled, and no agent: as it should be. */
+"off" | 
+/**  Its plist is missing, out of date or not loaded. */
+"needsRepair";
+
 /**
  *  Error returned to the frontend from every command.
  * 
@@ -705,6 +728,8 @@ export type Run_Deserialize = {
 	createdAt: string,
 	startedAt?: string | null,
 	endedAt?: string | null,
+	/**  The schedule that started it, for runs with the `schedule` trigger. */
+	scheduleId?: string | null,
 };
 
 export type Run_Serialize = {
@@ -727,9 +752,100 @@ export type Run_Serialize = {
 	createdAt: string,
 	startedAt: string | null,
 	endedAt: string | null,
+	/**  The schedule that started it, for runs with the `schedule` trigger. */
+	scheduleId: string | null,
 };
 
 export type Scalar = boolean | number | null | string;
+
+export type Schedule = Schedule_Serialize | Schedule_Deserialize;
+
+/**  A new schedule (no `id`) or changes to one. */
+export type ScheduleInput = ScheduleInput_Serialize | ScheduleInput_Deserialize;
+
+/**  A new schedule (no `id`) or changes to one. */
+export type ScheduleInput_Deserialize = {
+	id?: string | null,
+	projectId: string,
+	toolId: string,
+	name?: string | null,
+	shape: Shape,
+	inputs: RunInputs_Deserialize,
+	enabled: boolean,
+	skipIfRunning: boolean,
+	confirmed: boolean,
+};
+
+/**  A new schedule (no `id`) or changes to one. */
+export type ScheduleInput_Serialize = {
+	id: string | null,
+	projectId: string,
+	toolId: string,
+	name: string | null,
+	shape: Shape,
+	inputs: RunInputs_Serialize,
+	enabled: boolean,
+	skipIfRunning: boolean,
+	confirmed: boolean,
+};
+
+export type ScheduleView = ScheduleView_Serialize | ScheduleView_Deserialize;
+
+export type ScheduleView_Deserialize = {
+	schedule: Schedule_Deserialize,
+	/**  The tool's name now, or `None` if no manifest has it any more. */
+	toolName?: string | null,
+	projectName?: string | null,
+	lastRun?: Run_Deserialize | null,
+	/**  Whether its LaunchAgent is in place: `needsRepair` means it won't fire as shown. */
+	agent: AgentState,
+};
+
+export type ScheduleView_Serialize = {
+	schedule: Schedule_Serialize,
+	/**  The tool's name now, or `None` if no manifest has it any more. */
+	toolName: string | null,
+	projectName: string | null,
+	lastRun: Run_Serialize | null,
+	/**  Whether its LaunchAgent is in place: `needsRepair` means it won't fire as shown. */
+	agent: AgentState,
+};
+
+export type Schedule_Deserialize = {
+	id: string,
+	projectId: string,
+	toolId: string,
+	name?: string | null,
+	shape: Shape,
+	inputs: RunInputs_Deserialize,
+	enabled: boolean,
+	/**  Don't start a run while the last one from this schedule is still going. */
+	skipIfRunning: boolean,
+	/**  The tool's `confirm` warning was accepted for every run. */
+	confirmed: boolean,
+	createdAt: string,
+	updatedAt: string,
+	/**  When it last didn't run because the previous run was still going. */
+	lastSkippedAt?: string | null,
+};
+
+export type Schedule_Serialize = {
+	id: string,
+	projectId: string,
+	toolId: string,
+	name: string | null,
+	shape: Shape,
+	inputs: RunInputs_Serialize,
+	enabled: boolean,
+	/**  Don't start a run while the last one from this schedule is still going. */
+	skipIfRunning: boolean,
+	/**  The tool's `confirm` warning was accepted for every run. */
+	confirmed: boolean,
+	createdAt: string,
+	updatedAt: string,
+	/**  When it last didn't run because the previous run was still going. */
+	lastSkippedAt: string | null,
+};
 
 export type Service = Service_Serialize | Service_Deserialize;
 
@@ -829,6 +945,17 @@ export type Service_Serialize = {
 
 /**  A service started, became ready, found its link or stopped: refetch services. */
 export type ServicesChanged = null;
+
+/**  When a schedule fires. Times are local, as launchd reads them. */
+export type Shape = 
+/**  Every N minutes, counted from when the schedule was loaded. */
+{ kind: "everyMinutes"; minutes: number } | 
+/**  Every hour at :MM. */
+{ kind: "hourly"; minute: number } | { kind: "daily"; hour: number; minute: number } | 
+/**  Monday to Friday. */
+{ kind: "weekdays"; hour: number; minute: number } | 
+/**  On the given days, 0 for Sunday to 6 for Saturday. */
+{ kind: "days"; days: number[]; hour: number; minute: number };
 
 export type ShellEnvStatus = ShellEnvStatus_Serialize | ShellEnvStatus_Deserialize;
 

@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { Play, SearchX, TriangleAlert } from "lucide-react";
 import { ConfigTab } from "@/features/config/ConfigTab";
 import { OutputsTab } from "@/features/outputs/OutputsTab";
+import { SchedulesTab } from "@/features/schedules/SchedulesTab";
 import { RunForm } from "@/features/runs/RunForm";
 import { RunHistory } from "@/features/runs/RunHistory";
 import { Badge } from "@/components/ui/badge";
@@ -63,6 +64,7 @@ export function ToolPage() {
     overview: true,
     run: true,
     runs: true,
+    schedules: true,
     config: hasConfig,
     outputs: hasOutputs,
   };
@@ -91,6 +93,7 @@ export function ToolPage() {
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="run">Run</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
+          <TabsTrigger value="schedules">Schedules</TabsTrigger>
           {hasConfig && <TabsTrigger value="config">Config</TabsTrigger>}
           {hasOutputs && <TabsTrigger value="outputs">Outputs</TabsTrigger>}
         </TabsList>
@@ -102,6 +105,9 @@ export function ToolPage() {
         </TabsContent>
         <TabsContent value="runs">
           <ToolRuns projectId={project.id} toolId={tool.id} />
+        </TabsContent>
+        <TabsContent value="schedules">
+          <SchedulesTab project={project} tool={tool} />
         </TabsContent>
         {hasConfig && (
           <TabsContent value="config">
@@ -118,7 +124,7 @@ export function ToolPage() {
   );
 }
 
-const TABS = ["overview", "run", "runs", "config", "outputs"] as const;
+const TABS = ["overview", "run", "runs", "schedules", "config", "outputs"] as const;
 type TabName = (typeof TABS)[number];
 
 function ToolRuns({ projectId, toolId }: { projectId: string; toolId: string }) {

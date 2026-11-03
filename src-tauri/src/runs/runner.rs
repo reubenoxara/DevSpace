@@ -299,6 +299,7 @@ mod tests {
                 cwd: &f.root,
                 redact_files: redact,
                 interactive: false,
+                schedule_id: None,
             },
         )
         .unwrap();

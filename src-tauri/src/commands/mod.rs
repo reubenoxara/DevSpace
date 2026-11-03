@@ -4,6 +4,7 @@
 pub mod config;
 pub mod outputs;
 pub mod runs;
+pub mod schedules;
 pub mod services;
 
 use std::path::PathBuf;

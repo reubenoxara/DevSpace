@@ -251,6 +251,7 @@ mod tests {
                 cwd: &f.runs_dir,
                 redact_files: &[],
                 interactive: false,
+                schedule_id: None,
             },
         )
         .unwrap();

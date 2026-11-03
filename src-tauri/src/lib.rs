@@ -8,6 +8,7 @@ mod manifest;
 mod outputs;
 mod paths;
 mod runs;
+mod schedule;
 mod services;
 mod settings;
 mod shell_env;
@@ -43,6 +44,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::services::stop_service,
             commands::services::restart_service,
             commands::services::service_log,
+            commands::schedules::list_schedules,
+            commands::schedules::save_schedule,
+            commands::schedules::set_schedule_enabled,
+            commands::schedules::delete_schedule,
+            commands::schedules::run_schedule_now,
+            commands::schedules::schedule_log,
             commands::runs::shell_env_status,
             commands::runs::preview_command,
             commands::runs::last_inputs,
@@ -98,6 +105,12 @@ pub fn run_runner(args: &[String]) -> i32 {
 }
 
 pub use runs::runner::RUNNER_ARG;
+pub use schedule::launchd::SCHEDULE_ARG;
+
+/// `DevSpace __schedule <id> --db <path>`, run by a schedule's LaunchAgent.
+pub fn run_schedule(args: &[String]) -> i32 {
+    schedule::fire::main(args)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -118,6 +131,13 @@ pub fn run() {
             let conn = db::open(&paths.db_path())?;
             app.manage(db::Db::new(conn));
             let service_records = paths.data_dir.join("services");
+            app.manage(schedule::launchd::Agents {
+                dir: paths::home_dir().join("Library/LaunchAgents"),
+                logs_dir: paths.data_dir.join("schedules"),
+                exe: std::env::current_exe()?,
+                db_path: paths.db_path(),
+                launchctl: Box::new(schedule::launchd::System),
+            });
             app.manage(paths);
             app.manage(manifest::Registry::default());
             app.manage(manifest::watch::Watcher::default());
@@ -139,6 +159,17 @@ pub fn run() {
                     eprintln!("DevSpace: stopped {stopped} service(s) left from the last session");
                 }
                 handle.state::<shell_env::ShellEnv>().get();
+                // Schedules' LaunchAgents: written, loaded and pointing at this binary.
+                match commands::schedules::repair_agents(&handle) {
+                    Ok(r) if !r.errors.is_empty() => {
+                        eprintln!(
+                            "DevSpace: some schedules couldn't be repaired: {}",
+                            r.errors.join("; ")
+                        )
+                    }
+                    Err(e) => eprintln!("DevSpace: couldn't check schedules: {e}"),
+                    _ => {}
+                }
                 if let Err(e) = clean_up_history(&handle) {
                     eprintln!("DevSpace: run history cleanup failed: {e}");
                 }

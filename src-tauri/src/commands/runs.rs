@@ -139,7 +139,15 @@ pub async fn start_run(
     };
     let db = app.state::<Db>();
     let conn = db.lock()?;
-    launch::start(&conn, &setup, &project, &tool, inputs, Trigger::Manual)
+    launch::start(
+        &conn,
+        &setup,
+        &project,
+        &tool,
+        inputs,
+        Trigger::Manual,
+        None,
+    )
 }
 
 #[tauri::command]

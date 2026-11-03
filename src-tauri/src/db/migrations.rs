@@ -81,4 +81,14 @@ pub const MIGRATIONS: &[&str] = &[
     DROP INDEX runs_by_tool;
     CREATE INDEX runs_by_tool ON runs (project_id, tool_id, created_at DESC);
     "#,
+    // 4: schedules belong to a project's tool, and remember when one was skipped
+    r#"
+    ALTER TABLE schedules ADD COLUMN project_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE schedules ADD COLUMN last_skipped_at TEXT;
+    CREATE INDEX runs_by_schedule ON runs (schedule_id, created_at DESC);
+    "#,
+    // 5: the user accepted the tool's `confirm` warning for every run of this schedule
+    r#"
+    ALTER TABLE schedules ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];

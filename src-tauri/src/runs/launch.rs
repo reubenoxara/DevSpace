@@ -47,6 +47,7 @@ pub fn start(
     tool: &Tool,
     inputs: RunInputs,
     trigger: Trigger,
+    schedule_id: Option<&str>,
 ) -> AppResult<Run> {
     let manifest = project
         .manifest
@@ -94,6 +95,7 @@ pub fn start(
             cwd: &cwd,
             redact_files: &redact_files,
             interactive: tool.interactive,
+            schedule_id,
         },
     )?;
 
@@ -366,6 +368,7 @@ mod e2e {
             &tool,
             RunInputs::default(),
             Trigger::Manual,
+            None,
         )
         .unwrap();
         let runner_pid: i32 = conn
