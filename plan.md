@@ -282,7 +282,7 @@ Anything the estimate can't place is shown as unattributed, never hidden. Cached
 
 Tasks:
 
-- [ ] **Gate first.** Parse logs (below) and add an ignored test, `agentlogs::tests::real_attribution`, that prints for each of the 10 most recent real runs only the estimate's error against the reported totals (no content). Go on if the median is within 10% and no run is worse than 25%. If not, show exact totals and growth only, without the breakdown, and say so in the view
+- [x] **Gate first.** Parse logs (below) and add an ignored test, `agentlogs::tests::real_attribution`, that prints for each of the 10 most recent real runs only the estimate's error against the reported totals (no content). Go on if the median is within 10% and no run is worse than 25%. If not, show exact totals and growth only, without the breakdown, and say so in the view. **Passed on 2026-11-04** (see below)
 - [ ] Manifest field `agentLogs` (e.g. `"logs/*.jsonl"`) on a project, validated like `outputs` and never matching a `private` path
 - [ ] `src-tauri/src/agentlogs/`: parse a log leniently into a session (agents, spawns, handoffs, model calls, tool calls, refusals, rate-limit events, the result line); skip unknown lines and fields and keep `claude_code_version`. Parsed sessions are kept in memory and reparsed when the file's size or modification time changes; no new tables, and no snapshots, at 80–380 lines a run (add snapshots only if seeking gets slow)
 - [ ] Match logs to runs by the ticket key and time in the file name and the run's start and end. Logs from runs started outside DevSpace (terminal, review UI) are listed as sessions of the tool without a run
@@ -299,7 +299,7 @@ Tasks:
 - [ ] **Spend** view: cost by project, client, ticket and week, and refused permissions grouped by tool across sessions
 - [ ] Fixture logs in `src-tauri/tests/fixtures/`, written by hand with no client data: one with sub-agents, one with refusals and a rate-limit event, one cut off mid-run; tests for the parser, the role grouping, the log-to-run matching and the masking
 
-Left out of the first pass until runs need them (today's runs have at most three agents and no human waits): collapsing a lead's subtree into one node ("+9 agents · 3 active"), ELK layout for hierarchies deeper than three levels, 1×/2×/4× replay speeds, and skipping through waits.
+Left out of the first pass until runs need them (no human waits yet, and most runs have one to four agents, though one of the 10 newest had ten): collapsing a lead's subtree into one node ("+9 agents · 3 active"), ELK layout for hierarchies deeper than three levels, 1×/2×/4× replay speeds, and skipping through waits.
 
 Choices settled with the user (2026-11-03):
 
@@ -307,6 +307,12 @@ Choices settled with the user (2026-11-03):
 - Graph and timeline are both built now, sharing the selection and the playhead.
 - The estimate gate is a median error within 10% with no run worse than 25%, else exact totals only.
 - Spend is part of Phase 9.
+
+Decisions made while building it:
+
+- The gate passed (2026-11-04). `src-tauri/src/agentlogs/` parses a log into its agents (sub-agents by `parent_tool_use_id`, each message's usage counted once although Claude Code repeats it on every content block), handoffs, model calls, refusals (reported as they happen and again in the result, kept once), rate-limit events and the result. Of 39 finished runs with more than one model call, the ratio was fitted on the 29 older ones, giving 2.2 characters per token (`CHARS_PER_TOKEN`), and judged on the 10 newest: median error 2.4%, worst run 6.7%. At the 2.5 first tried, the same 10 runs gave 7.4% and 11.7%.
+- The breakdown gets a sixth part, `own`: the agent's own text and tool calls, which stay in its context and would otherwise be unattributed. Text passed into an agent before its first model call counts as its task; after that, as `data`. Earlier turns' thinking isn't counted.
+- The fixtures are synthetic logs in `src-tauri/tests/fixtures/agentlogs/` (one agent, sub-agents, refusals with a rate-limit warning, and a log cut off mid-line).
 
 **Done when:** the attribution gate is passed (or the breakdown is dropped and the view says why); a code-review run that spawned sub-agents replays with its orchestrator, its helpers, the tokens on each edge and its cost; a running review can be followed live; seeking on the longest real log is instant and nothing moves while scrubbing; and every existing log appears in Spend.
 
