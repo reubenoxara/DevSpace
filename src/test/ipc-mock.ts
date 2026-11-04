@@ -5,6 +5,7 @@
 // output or status with `emitRunEvent(…)`.
 import { vi } from "vitest";
 import type {
+  AgentSession,
   AppInfo,
   CleanupReport,
   CommandPreview,
@@ -74,6 +75,7 @@ export const ipc = {
   showOutput:
     vi.fn<(projectId: string, target: OutputTarget, id: string, showIn: ShowIn) => Promise<null>>(),
   openUrl: vi.fn<(url: string) => Promise<null>>(),
+  listAgentSessions: vi.fn<(projectId: string, runId?: string) => Promise<AgentSession[]>>(),
   listServices: vi.fn<(projectId: string) => Promise<ServiceInfo[]>>(),
   startService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
   stopService: vi.fn<(projectId: string, serviceId: string) => Promise<null>>(),
@@ -160,6 +162,7 @@ export function resetIpc() {
   ipc.worktreeDiff.mockReset();
   ipc.showOutput.mockReset().mockResolvedValue(null);
   ipc.openUrl.mockReset().mockResolvedValue(null);
+  ipc.listAgentSessions.mockReset().mockResolvedValue([]);
   ipc.listServices.mockReset().mockResolvedValue([]);
   ipc.startService.mockReset();
   ipc.stopService.mockReset().mockResolvedValue(null);

@@ -13,6 +13,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
+import { RunSessions } from "@/features/agents/RunSessions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -113,6 +114,7 @@ function RunView({ run }: { run: Run }) {
   return (
     <div className="flex h-full flex-col">
       <RunHeader run={run} now={now} />
+      <AgentSessions run={run} />
       <Toolbar
         runId={run.id}
         terminal={terminal}
@@ -137,6 +139,13 @@ function RunView({ run }: { run: Run }) {
       </div>
     </div>
   );
+}
+
+/** The run's agent sessions, for tools whose project names its agent logs. */
+function AgentSessions({ run }: { run: Run }) {
+  const { project } = useTool(run.projectId, run.toolId);
+  if (!project?.manifest?.agentLogs) return null;
+  return <RunSessions projectId={run.projectId} runId={run.id} active={isActive(run)} />;
 }
 
 function RunHeader({ run, now }: { run: Run; now: number }) {

@@ -28,14 +28,18 @@ const STATUS: Record<Status, { label: string; dot: string }> = {
 /** Coloured dot plus label, like a Vercel deployment status. */
 export function StatusDot({
   status,
+  label: labelOverride,
   showLabel = true,
   className,
 }: {
   status: Status;
+  /** Replaces the status's own label, keeping its colour. */
+  label?: string;
   showLabel?: boolean;
   className?: string;
 }) {
-  const { label, dot } = STATUS[status];
+  const dot = STATUS[status].dot;
+  const label = labelOverride ?? STATUS[status].label;
   return (
     <span
       className={cn("inline-flex items-center gap-2 text-sm text-fg", className)}

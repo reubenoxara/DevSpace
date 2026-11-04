@@ -1,4 +1,4 @@
-import type { Manifest, Param, Project, Run, Tool, Workspace } from "@/lib/ipc";
+import type { AgentSession, Manifest, Param, Project, Run, Tool, Workspace } from "@/lib/ipc";
 
 export function makeRun(overrides: Partial<Run> = {}): Run {
   return {
@@ -102,5 +102,26 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     clients: ["FP_BAU", "CHILL_FE_CMS"],
     ...overrides,
     manifest,
+  };
+}
+
+/** A finished session with sub-agents, from a pickup run an hour ago. */
+export function makeAgentSession(overrides: Partial<AgentSession> = {}): AgentSession {
+  return {
+    id: "logs/acme__shop-PXM-1817-20261104-0910.jsonl",
+    ticket: "PXM-1817",
+    startedAt: new Date(Date.now() - 3_600_000).toISOString(),
+    endedAt: new Date(Date.now() - 3_600_000 + 134_000).toISOString(),
+    runId: "19a4b2c3d4e-7f3a",
+    finished: true,
+    isError: false,
+    costUsd: 2.3104,
+    turns: 41,
+    agents: 3,
+    modelCalls: 57,
+    peakContext: 84_210,
+    refusals: 0,
+    rateLimited: false,
+    ...overrides,
   };
 }
