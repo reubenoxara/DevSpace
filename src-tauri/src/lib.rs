@@ -44,6 +44,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::outputs::show_output,
             commands::outputs::open_url,
             commands::agentlogs::list_agent_sessions,
+            commands::agentlogs::agent_session,
             commands::services::list_services,
             commands::services::start_service,
             commands::services::stop_service,

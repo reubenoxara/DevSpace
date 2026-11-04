@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { StatusDot } from "@/components/ui/status-dot";
 import {
@@ -12,11 +12,29 @@ import {
 import { formatDateTime, formatRelative } from "@/features/runs/format";
 import { useNow } from "@/features/runs/useNow";
 import type { AgentSession } from "@/lib/ipc";
-import { formatCost, formatTokens, isLive, plural, sessionDuration, sessionStatus } from "./format";
+import type { SessionRow } from "./queries";
+import {
+  formatCost,
+  formatTokens,
+  isLive,
+  plural,
+  sessionDuration,
+  sessionPath,
+  sessionStatus,
+} from "./format";
 
-/** Agent sessions, newest first: one row per log. */
-export function SessionsTable({ sessions }: { sessions: AgentSession[] }) {
-  const now = useNow(sessions.some((s) => isLive(s)));
+/** Agent sessions, newest first: one row per log, under its project's name. */
+export function SessionsTable({
+  rows,
+  projectName = (id) => id,
+  onProjectClick,
+}: {
+  rows: SessionRow[];
+  projectName?: (projectId: string) => string;
+  onProjectClick?: (projectId: string) => void;
+}) {
+  const navigate = useNavigate();
+  const now = useNow(rows.some((r) => isLive(r.session)));
 
   return (
     <Table aria-label="Agent sessions">
@@ -33,19 +51,45 @@ export function SessionsTable({ sessions }: { sessions: AgentSession[] }) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {sessions.map((s) => {
+        {rows.map(({ projectId, session: s }) => {
           const { status, label } = sessionStatus(s, now);
           return (
-            <TableRow key={s.id}>
+            <TableRow
+              key={`${projectId}/${s.id}`}
+              onClick={() => navigate(sessionPath(projectId, s.id))}
+              className="cursor-pointer"
+            >
               <TableCell>
                 <StatusDot status={status} label={label} />
               </TableCell>
               <TableCell className="max-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="truncate font-mono text-xs" title={s.id}>
+                  <Link
+                    to={sessionPath(projectId, s.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    className="focus-ring truncate rounded-sm font-mono text-xs hover:underline"
+                    title={s.id}
+                  >
                     {s.ticket ?? s.id}
-                  </span>
+                  </Link>
                   <SessionFlags session={s} />
+                  {onProjectClick ? (
+                    <button
+                      type="button"
+                      title={`Only ${projectName(projectId)} sessions`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onProjectClick(projectId);
+                      }}
+                      className="focus-ring shrink-0 rounded-sm text-xs text-fg-subtle transition-colors hover:text-fg hover:underline"
+                    >
+                      {projectName(projectId)}
+                    </button>
+                  ) : (
+                    <span className="shrink-0 text-xs text-fg-subtle">
+                      {projectName(projectId)}
+                    </span>
+                  )}
                 </div>
               </TableCell>
               <TableCell
@@ -73,6 +117,7 @@ export function SessionsTable({ sessions }: { sessions: AgentSession[] }) {
                 {s.runId ? (
                   <Link
                     to={`/runs/${s.runId}`}
+                    onClick={(e) => e.stopPropagation()}
                     className="focus-ring rounded-sm text-accent hover:underline"
                   >
                     Open

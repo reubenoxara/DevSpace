@@ -22,6 +22,17 @@
   --success: #00ac3a;
   --warning: #f5a623;
   --error: #e5484d;
+
+  /* Agent view: what a context is made of, and the handoffs between agents. */
+  --ctx-sys: #8f8f8f;
+  --ctx-task: #a371f7;
+  --ctx-data: #12a594;
+  --ctx-tool: #f2795c;
+  --ctx-own: #52a8ff;
+  --ctx-human: #e66eb2;
+  --strand-task: var(--ctx-task);
+  --strand-result: var(--ctx-data);
+  --strand-human: var(--ctx-human);
 }
 
 @theme inline {
@@ -39,6 +50,15 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-error: var(--error);
+  --color-ctx-sys: var(--ctx-sys);
+  --color-ctx-task: var(--ctx-task);
+  --color-ctx-data: var(--ctx-data);
+  --color-ctx-tool: var(--ctx-tool);
+  --color-ctx-own: var(--ctx-own);
+  --color-ctx-human: var(--ctx-human);
+  --color-strand-task: var(--strand-task);
+  --color-strand-result: var(--strand-result);
+  --color-strand-human: var(--strand-human);
 
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", monospace;

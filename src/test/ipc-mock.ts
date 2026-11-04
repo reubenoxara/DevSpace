@@ -7,6 +7,7 @@ import { vi } from "vitest";
 import type {
   AgentSession,
   AppInfo,
+  SessionView,
   CleanupReport,
   CommandPreview,
   ConfigFileInfo,
@@ -76,6 +77,7 @@ export const ipc = {
     vi.fn<(projectId: string, target: OutputTarget, id: string, showIn: ShowIn) => Promise<null>>(),
   openUrl: vi.fn<(url: string) => Promise<null>>(),
   listAgentSessions: vi.fn<(projectId: string, runId?: string) => Promise<AgentSession[]>>(),
+  agentSession: vi.fn<(projectId: string, id: string) => Promise<SessionView>>(),
   listServices: vi.fn<(projectId: string) => Promise<ServiceInfo[]>>(),
   startService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
   stopService: vi.fn<(projectId: string, serviceId: string) => Promise<null>>(),
@@ -163,6 +165,7 @@ export function resetIpc() {
   ipc.showOutput.mockReset().mockResolvedValue(null);
   ipc.openUrl.mockReset().mockResolvedValue(null);
   ipc.listAgentSessions.mockReset().mockResolvedValue([]);
+  ipc.agentSession.mockReset();
   ipc.listServices.mockReset().mockResolvedValue([]);
   ipc.startService.mockReset();
   ipc.stopService.mockReset().mockResolvedValue(null);

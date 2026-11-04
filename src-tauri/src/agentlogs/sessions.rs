@@ -113,6 +113,23 @@ pub fn list(
     sessions
 }
 
+/// One session by its id, if the project's `agentLogs` lists it: an id from
+/// anywhere else is never opened.
+pub fn find(
+    logs: &AgentLogs,
+    project: &Project,
+    manifest: &Manifest,
+    runs: &[RunWindow],
+    id: &str,
+) -> Option<(AgentSession, Arc<Session>)> {
+    let pattern = manifest.agent_logs.as_ref()?;
+    let root = Path::new(&project.dir);
+    let (ids, _) = walk(root, pattern, &private_dirs(root, manifest));
+    let id = ids.into_iter().find(|i| i == id)?;
+    let session = logs.session(&root.join(&id)).ok()?;
+    Some((summary(id, &session, runs), session))
+}
+
 fn summary(id: String, s: &Session, runs: &[RunWindow]) -> AgentSession {
     let name = id.rsplit('/').next().unwrap_or(&id);
     let ticket = ticket_key(name);

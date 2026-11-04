@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { RunFilter, RunStatus, ToolFacet, Trigger } from "@/lib/ipc";
+import { useAllAgentSessions } from "@/features/agents/queries";
 import { useProjects } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { useRunFacets, useRunHistory } from "./queries";
@@ -110,6 +111,7 @@ export function RunHistory({
   const projects = useProjects();
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
   const loaded = runs.data?.pages.flat() ?? [];
+  const agentSessions = useAllAgentSessions();
 
   return (
     <div className="flex flex-col gap-4">
@@ -194,6 +196,7 @@ export function RunHistory({
             showTool={!tool}
             projectName={projectName}
             onProjectClick={tool ? undefined : (id) => update({ tool: id })}
+            sessions={agentSessions.rows.map((r) => r.session)}
           />
           <div className="flex items-center justify-between text-xs text-fg-subtle">
             <span>

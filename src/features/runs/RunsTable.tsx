@@ -10,7 +10,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { Run } from "@/lib/ipc";
+import { formatCost, plural } from "@/features/agents/format";
+import type { AgentSession, Run } from "@/lib/ipc";
 import { formatDateTime, formatRelative, runDuration } from "./format";
 import { isActive } from "./queries";
 import { useNow } from "./useNow";
@@ -24,14 +25,21 @@ export function RunsTable({
   showTool = true,
   projectName = (id) => id,
   onProjectClick,
+  sessions = [],
 }: {
   runs: Run[];
   showTool?: boolean;
   projectName?: (projectId: string) => string;
   onProjectClick?: (projectId: string) => void;
+  /** Agent sessions, to show the agents and cost of the runs that wrote them. */
+  sessions?: AgentSession[];
 }) {
   const navigate = useNavigate();
   const now = useNow(runs.some(isActive));
+  const byRun = new Map<string, AgentSession[]>();
+  for (const s of sessions) {
+    if (s.runId) byRun.set(s.runId, [...(byRun.get(s.runId) ?? []), s]);
+  }
 
   return (
     <Table aria-label="Runs">
@@ -89,6 +97,7 @@ export function RunsTable({
                 <span className="truncate font-mono text-xs text-fg-muted">
                   {run.argv.slice(1).join(" ")}
                 </span>
+                <AgentsBadge sessions={byRun.get(run.id)} />
               </div>
             </TableCell>
             <TableCell className="text-fg-muted" title={formatDateTime(run.createdAt)}>
@@ -101,5 +110,22 @@ export function RunsTable({
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+/** A run's agent sessions in brief: `3 agents · $2.31`. */
+function AgentsBadge({ sessions }: { sessions: AgentSession[] | undefined }) {
+  if (!sessions?.length) return null;
+  const agents = sessions.reduce((n, s) => n + s.agents, 0);
+  const priced = sessions.filter((s) => s.costUsd !== null);
+  const cost = priced.reduce((sum, s) => sum + (s.costUsd ?? 0), 0);
+  return (
+    <Badge
+      className="ml-auto shrink-0 font-mono"
+      title={`${plural(sessions.length, "agent session")}: ${plural(agents, "agent")}`}
+    >
+      {plural(agents, "agent")}
+      {priced.length > 0 && ` · ${formatCost(cost)}`}
+    </Badge>
   );
 }

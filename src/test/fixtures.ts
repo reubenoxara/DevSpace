@@ -1,4 +1,15 @@
-import type { AgentSession, Manifest, Param, Project, Run, Tool, Workspace } from "@/lib/ipc";
+import type {
+  AgentSession,
+  AgentView,
+  CallView,
+  Manifest,
+  Param,
+  Project,
+  Run,
+  SessionView,
+  Tool,
+  Workspace,
+} from "@/lib/ipc";
 
 export function makeRun(overrides: Partial<Run> = {}): Run {
   return {
@@ -122,6 +133,136 @@ export function makeAgentSession(overrides: Partial<AgentSession> = {}): AgentSe
     peakContext: 84_210,
     refusals: 0,
     rateLimited: false,
+    ...overrides,
+  };
+}
+
+const T0 = Date.parse("2026-11-04T09:00:00.000Z");
+/** `seconds` after the fixture session's start, as Claude Code writes times. */
+export const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+
+function makeCall(seconds: number, context: number): CallView {
+  return {
+    at: at(seconds),
+    context,
+    input: 10,
+    cacheRead: context - 10,
+    cacheCreation: 0,
+    output: 200,
+    breakdown: {
+      sys: context * 0.6,
+      task: context * 0.2,
+      data: 0,
+      tool: context * 0.1,
+      own: 0,
+      unattributed: context * 0.1,
+    },
+  };
+}
+
+function makeAgentView(overrides: Partial<AgentView> & Pick<AgentView, "index">): AgentView {
+  return {
+    parent: 0,
+    depth: 1,
+    role: "general-purpose",
+    description: null,
+    spawnedAt: null,
+    lastAt: null,
+    resultAt: null,
+    outcome: null,
+    task: null,
+    taskTokens: 0,
+    result: null,
+    resultTokens: null,
+    calls: [],
+    tools: [],
+    ...overrides,
+  };
+}
+
+/**
+ * A finished review: the orchestrator spawns a spec reviewer at 10 s (back at
+ * 60 s) and a quality reviewer at 20 s (back at 90 s), and ends at 120 s.
+ */
+export function makeSessionView(overrides: Partial<SessionView> = {}): SessionView {
+  return {
+    summary: makeAgentSession({
+      startedAt: at(0),
+      endedAt: at(120),
+      agents: 3,
+      modelCalls: 5,
+      peakContext: 84_210,
+    }),
+    claudeCodeVersion: "2.1.0",
+    unreadableLines: 0,
+    charsPerToken: 2.2,
+    agents: [
+      makeAgentView({
+        index: 0,
+        parent: null,
+        depth: 0,
+        role: "main",
+        lastAt: at(120),
+        task: "/review-ticket PXM-1817",
+        taskTokens: 8,
+        calls: [makeCall(5, 30_000), makeCall(110, 84_210)],
+        tools: [
+          {
+            name: "Agent",
+            summary: "Spec review",
+            startedAt: at(10),
+            endedAt: at(11),
+            isError: false,
+            refused: false,
+          },
+          {
+            name: "Bash",
+            summary: "rm -rf build",
+            startedAt: at(100),
+            endedAt: at(101),
+            isError: true,
+            refused: true,
+          },
+        ],
+      }),
+      makeAgentView({
+        index: 1,
+        description: "Spec review",
+        spawnedAt: at(10),
+        lastAt: at(58),
+        resultAt: at(60),
+        outcome: "completed",
+        task: "Check the change against the ticket.",
+        taskTokens: 2_300,
+        result: "Two gaps against the acceptance criteria.",
+        resultTokens: 1_200,
+        calls: [makeCall(15, 20_000), makeCall(50, 46_000)],
+        tools: [
+          {
+            name: "Read",
+            summary: "src/cart.ts",
+            startedAt: at(20),
+            endedAt: at(22),
+            isError: false,
+            refused: false,
+          },
+        ],
+      }),
+      makeAgentView({
+        index: 2,
+        description: "Quality review",
+        spawnedAt: at(20),
+        lastAt: at(88),
+        resultAt: at(90),
+        outcome: "completed",
+        task: "Review the code quality.",
+        taskTokens: 1_800,
+        result: "Looks fine.",
+        resultTokens: 300,
+        calls: [makeCall(30, 25_000)],
+      }),
+    ],
+    refusals: [{ toolName: "Bash", agent: 0 }],
     ...overrides,
   };
 }

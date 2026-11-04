@@ -1,7 +1,16 @@
+import { Link } from "react-router";
 import { StatusDot } from "@/components/ui/status-dot";
 import { useNow } from "@/features/runs/useNow";
 import type { AgentSession } from "@/lib/ipc";
-import { formatCost, formatTokens, isLive, plural, sessionDuration, sessionStatus } from "./format";
+import {
+  formatCost,
+  formatTokens,
+  isLive,
+  plural,
+  sessionDuration,
+  sessionPath,
+  sessionStatus,
+} from "./format";
 import { useAgentSessions } from "./queries";
 import { SessionFlags } from "./SessionsTable";
 
@@ -28,13 +37,21 @@ export function RunSessions({
       className="flex flex-col gap-1.5 border-b border-border px-8 py-2.5"
     >
       {data.map((s) => (
-        <SessionLine key={s.id} session={s} now={now} />
+        <SessionLine key={s.id} projectId={projectId} session={s} now={now} />
       ))}
     </section>
   );
 }
 
-function SessionLine({ session: s, now }: { session: AgentSession; now: number }) {
+function SessionLine({
+  projectId,
+  session: s,
+  now,
+}: {
+  projectId: string;
+  session: AgentSession;
+  now: number;
+}) {
   const { status, label } = sessionStatus(s, now);
   const duration = sessionDuration(s, now);
   return (
@@ -54,6 +71,12 @@ function SessionLine({ session: s, now }: { session: AgentSession; now: number }
       {duration && <span className="font-mono text-xs text-fg-muted">{duration}</span>}
       <span className="font-mono text-xs">{formatCost(s.costUsd)}</span>
       <SessionFlags session={s} />
+      <Link
+        to={sessionPath(projectId, s.id)}
+        className="focus-ring ml-auto rounded-sm text-accent hover:underline"
+      >
+        View agents
+      </Link>
     </div>
   );
 }

@@ -10,34 +10,67 @@ vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 vi.mock("@/features/runs/Terminal", () => import("@/test/terminal-mock"));
 
 const withLogs = () => makeProject({ manifest: makeManifest({ agentLogs: "logs/*.jsonl" }) });
+const review = () =>
+  makeProject({
+    manifest: makeManifest({ id: "code-review", name: "Code review", agentLogs: "logs/*.jsonl" }),
+  });
 
-describe("Sessions tab", () => {
+describe("Agent sessions on the Runs page", () => {
   beforeEach(resetIpc);
 
-  it("lists the project's sessions with their cost, flags and run", async () => {
-    ipc.listProjects.mockResolvedValue([withLogs()]);
-    ipc.listAgentSessions.mockResolvedValue([
-      makeAgentSession({ ticket: "PXM-1820", refusals: 2, rateLimited: true, runId: null }),
-      makeAgentSession(),
-      makeAgentSession({
-        id: "logs/acme__shop-PXM-1700-20261101-1000.jsonl",
-        ticket: "PXM-1700",
-        finished: false,
-        costUsd: null,
-      }),
-    ]);
-    renderApp("/tools/jira-pickup/pickup?tab=sessions");
+  it("lists every project's sessions with their cost, flags and run", async () => {
+    ipc.listProjects.mockResolvedValue([withLogs(), review()]);
+    ipc.listAgentSessions.mockImplementation(async (projectId) =>
+      projectId === "code-review"
+        ? [
+            makeAgentSession({
+              id: "logs/r.jsonl",
+              ticket: "DE-3215",
+              runId: null,
+              refusals: 2,
+              rateLimited: true,
+              startedAt: new Date(Date.now() - 60_000).toISOString(),
+            }),
+          ]
+        : [
+            makeAgentSession(),
+            makeAgentSession({
+              id: "logs/acme__shop-PXM-1700-20261101-1000.jsonl",
+              ticket: "PXM-1700",
+              finished: false,
+              costUsd: null,
+              startedAt: new Date(Date.now() - 7_200_000).toISOString(),
+              endedAt: new Date(Date.now() - 7_000_000).toISOString(),
+            }),
+          ],
+    );
+    renderApp("/runs?view=sessions");
 
     const table = await screen.findByRole("table", { name: "Agent sessions" });
-    expect(ipc.listAgentSessions).toHaveBeenCalledWith("jira-pickup", undefined);
+    expect(screen.getByRole("tab", { name: "Agent sessions" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(screen.getByText(/3 sessions, \$4\.62 in all/)).toBeInTheDocument();
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => within(r).getByRole("link", { name: /-/ }).textContent)).toEqual([
+      "DE-3215",
+      "PXM-1817",
+      "PXM-1700",
+    ]);
 
-    const refused = within(table).getByRole("row", { name: /PXM-1820/ });
-    expect(refused).toHaveTextContent("2 refused");
-    expect(refused).toHaveTextContent("Rate-limited");
-    expect(within(refused).queryByRole("link", { name: "Open" })).not.toBeInTheDocument();
+    const outside = rows[0];
+    expect(outside).toHaveTextContent("Code review");
+    expect(outside).toHaveTextContent("2 refused");
+    expect(outside).toHaveTextContent("Rate-limited");
+    expect(within(outside).queryByRole("link", { name: "Open" })).not.toBeInTheDocument();
+    expect(within(outside).getByRole("link", { name: "DE-3215" })).toHaveAttribute(
+      "href",
+      "/runs/sessions/code-review/logs/r.jsonl",
+    );
 
-    const done = within(table).getByRole("row", { name: /PXM-1817/ });
+    const done = rows[1];
+    expect(done).toHaveTextContent("Jira pickup");
     expect(done).toHaveTextContent("Finished");
     expect(done).toHaveTextContent("84.2k");
     expect(done).toHaveTextContent("$2.31");
@@ -47,42 +80,68 @@ describe("Sessions tab", () => {
       "/runs/19a4b2c3d4e-7f3a",
     );
 
-    // Written an hour ago with no closing result: cut off, not running.
-    expect(within(table).getByRole("row", { name: /PXM-1700/ })).toHaveTextContent("Cut off");
+    // Written two hours ago with no closing result: cut off, not running.
+    expect(rows[2]).toHaveTextContent("Cut off");
   });
 
-  it("filters by ticket", async () => {
+  it("filters by ticket and by project", async () => {
     const user = userEvent.setup();
-    ipc.listProjects.mockResolvedValue([withLogs()]);
-    ipc.listAgentSessions.mockResolvedValue([
-      makeAgentSession({ id: "a", ticket: "PXM-1820" }),
-      makeAgentSession({ id: "b", ticket: "DE-3215" }),
-    ]);
-    renderApp("/tools/jira-pickup/pickup?tab=sessions");
+    ipc.listProjects.mockResolvedValue([withLogs(), review()]);
+    ipc.listAgentSessions.mockImplementation(async (projectId) =>
+      projectId === "code-review"
+        ? [makeAgentSession({ id: "b", ticket: "DE-3215" })]
+        : [makeAgentSession({ id: "a", ticket: "PXM-1820" })],
+    );
+    renderApp("/runs?view=sessions");
 
     await user.type(await screen.findByRole("searchbox", { name: "Filter by ticket" }), "de-32");
-
-    const table = screen.getByRole("table", { name: "Agent sessions" });
+    let table = screen.getByRole("table", { name: "Agent sessions" });
     expect(within(table).getByText("DE-3215")).toBeInTheDocument();
     expect(within(table).queryByText("PXM-1820")).not.toBeInTheDocument();
     expect(screen.getByText(/1 session, \$2\.31 in all/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(within(table).getByRole("button", { name: "Jira pickup" }));
+    table = screen.getByRole("table", { name: "Agent sessions" });
+    expect(within(table).getByText("PXM-1820")).toBeInTheDocument();
+    expect(within(table).queryByText("DE-3215")).not.toBeInTheDocument();
   });
 
-  it("says where sessions come from when there are none", async () => {
+  it("switches between runs and sessions", async () => {
+    const user = userEvent.setup();
     ipc.listProjects.mockResolvedValue([withLogs()]);
-    renderApp("/tools/jira-pickup/pickup?tab=sessions");
+    ipc.listAgentSessions.mockResolvedValue([makeAgentSession()]);
+    renderApp("/runs");
 
-    expect(await screen.findByText("No agent sessions yet")).toBeInTheDocument();
-    expect(screen.getByText("logs/*.jsonl")).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: "Agent sessions" }));
+
+    expect(await screen.findByRole("table", { name: "Agent sessions" })).toBeInTheDocument();
   });
 
-  it("has no tab for projects without agent logs", async () => {
+  it("says how to add agent logs when no project names any", async () => {
     ipc.listProjects.mockResolvedValue([makeProject()]);
-    renderApp("/tools/jira-pickup/pickup?tab=sessions");
+    renderApp("/runs?view=sessions");
+
+    expect(await screen.findByText("No agent logs to read")).toBeInTheDocument();
+    expect(ipc.listAgentSessions).not.toHaveBeenCalled();
+  });
+
+  it("shows a run's agents and cost in the runs list", async () => {
+    ipc.listProjects.mockResolvedValue([withLogs()]);
+    ipc.listRuns.mockResolvedValue([makeRun({ status: "succeeded" })]);
+    ipc.listAgentSessions.mockResolvedValue([makeAgentSession()]);
+    renderApp("/runs");
+
+    const runs = await screen.findByRole("table", { name: "Runs" });
+    expect(await within(runs).findByText("3 agents · $2.31")).toBeInTheDocument();
+  });
+
+  it("has no Sessions tab on a tool's page", async () => {
+    ipc.listProjects.mockResolvedValue([withLogs()]);
+    renderApp("/tools/jira-pickup/pickup");
 
     await screen.findByRole("heading", { level: 1, name: "Pick up tickets" });
     expect(screen.queryByRole("tab", { name: "Sessions" })).not.toBeInTheDocument();
-    expect(ipc.listAgentSessions).not.toHaveBeenCalled();
   });
 });
 

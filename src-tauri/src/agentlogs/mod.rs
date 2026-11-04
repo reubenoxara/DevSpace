@@ -9,10 +9,8 @@
 //! instructions and task, and everything added to its conversation after that
 //! is counted at [`CHARS_PER_TOKEN`].
 
-// The Agent view uses the breakdown next; until then only the tests do.
-#![cfg_attr(not(test), allow(dead_code))]
-
 pub mod sessions;
+pub mod view;
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,6 +24,12 @@ pub const CHARS_PER_TOKEN: f64 = 2.2;
 
 /// Claude Code's role for a sub-agent spawned without a `subagent_type`.
 const DEFAULT_ROLE: &str = "general-purpose";
+
+/// The most of a task or result kept for the view, in bytes.
+const TEXT_CAP: usize = 20_000;
+
+/// The most of a tool call's input kept as its summary, in characters.
+const SUMMARY_CAP: usize = 160;
 
 #[derive(Debug)]
 pub struct Session {
@@ -48,6 +52,7 @@ pub struct Session {
 #[derive(Debug, Default)]
 pub struct Agent {
     /// The `Agent` tool call that spawned it; `None` for the main agent.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub spawned_by: Option<String>,
     /// Index in `Session::agents` of the agent that spawned it, when known.
     pub parent: Option<usize>,
@@ -57,12 +62,36 @@ pub struct Agent {
     pub spawned_at: Option<String>,
     /// Characters in the task it was given.
     pub task_chars: usize,
+    /// The task's text, cut at [`TEXT_CAP`].
+    pub task: Option<String>,
     /// Characters in the result it handed back, once it has.
     pub result_chars: Option<usize>,
+    /// The result's text, cut at [`TEXT_CAP`], and when it was handed back.
+    pub result: Option<String>,
+    pub result_at: Option<String>,
+    /// How a background agent ended (`completed`, `failed`, `killed`).
+    pub outcome: Option<String>,
+    /// Its last line's timestamp.
+    pub last_at: Option<String>,
     pub calls: Vec<ModelCall>,
     pub tool_calls: usize,
+    pub tools: Vec<ToolCall>,
     /// Characters added to its conversation so far.
     pub added: Added,
+}
+
+/// One tool call, from its `tool_use` to its `tool_result`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    /// What it was called on: a file, a command, a pattern; cut at [`SUMMARY_CAP`].
+    pub summary: String,
+    pub started_at: Option<String>,
+    /// `None` until its result arrives.
+    pub ended_at: Option<String>,
+    pub is_error: bool,
+    pub refused: bool,
 }
 
 /// Characters added to an agent's conversation, by where they came from.
@@ -98,6 +127,8 @@ impl ModelCall {
 pub struct Refusal {
     pub tool_name: String,
     pub tool_use_id: Option<String>,
+    /// The agent that made the call, when the log names it.
+    pub agent: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +162,7 @@ pub struct Breakdown {
     pub unattributed: f64,
 }
 
+#[cfg(test)]
 impl Breakdown {
     pub fn estimated(&self) -> f64 {
         self.sys + self.task + self.data + self.tool + self.own
@@ -173,6 +205,7 @@ impl Agent {
 
 /// The estimate's error for every model call after an agent's first, across
 /// all of a session's agents.
+#[cfg(test)]
 pub fn estimate_errors(session: &Session, chars_per_token: f64) -> Vec<f64> {
     session
         .agents
@@ -196,6 +229,8 @@ struct Parser {
     session: Session,
     /// Sub-agents by the id of the `Agent` call that spawned them.
     agent_by_call: HashMap<String, usize>,
+    /// Tool calls by id, as (agent, index in its `tools`).
+    tool_by_id: HashMap<String, (usize, usize)>,
     /// Message ids already counted: each content block repeats its usage.
     seen_messages: HashSet<String>,
     seen_refusals: HashSet<String>,
@@ -220,6 +255,7 @@ impl Parser {
                 unreadable_lines: 0,
             },
             agent_by_call: HashMap::new(),
+            tool_by_id: HashMap::new(),
             seen_messages: HashSet::new(),
             seen_refusals: HashSet::new(),
         }
@@ -267,11 +303,28 @@ impl Parser {
                 if let Some(call) = v["tool_use_id"].as_str()
                     && !self.agent_by_call.contains_key(call)
                 {
-                    self.add_agent(call, None, v, chars(&v["prompt"]));
+                    let n = self.add_agent(call, None, v, chars(&v["prompt"]));
+                    self.session.agents[n].task = v["prompt"].as_str().map(|p| cap(p, TEXT_CAP));
                 }
             }
             Some("permission_denied") => {
                 self.refusal(&v["tool_name"], &v["tool_use_id"]);
+            }
+            // A background agent's result arrives here, not as a tool result.
+            Some("task_notification") => {
+                if let Some(&i) = v["tool_use_id"]
+                    .as_str()
+                    .and_then(|c| self.agent_by_call.get(c))
+                {
+                    let at = self.session.ended_at.clone();
+                    let agent = &mut self.session.agents[i];
+                    if let Some(summary) = v["summary"].as_str() {
+                        agent.result_chars = Some(summary.len());
+                        agent.result = Some(cap(summary, TEXT_CAP));
+                    }
+                    agent.result_at = at;
+                    agent.outcome = text(&v["status"]);
+                }
             }
             _ => {}
         }
@@ -279,6 +332,7 @@ impl Parser {
 
     fn assistant(&mut self, v: &Value) {
         let i = self.agent_index(v);
+        self.touch(i, v);
         let message = &v["message"];
         if let Some(id) = message["id"].as_str()
             && self.seen_messages.insert(id.to_string())
@@ -303,9 +357,23 @@ impl Parser {
                 Some("text") => self.session.agents[i].added.own += chars(&block["text"]),
                 Some("tool_use") => {
                     let input = &block["input"];
+                    let name = block["name"].as_str().unwrap_or_default();
                     let agent = &mut self.session.agents[i];
                     agent.added.own += input.to_string().len();
                     agent.tool_calls += 1;
+                    if let Some(id) = block["id"].as_str() {
+                        agent.tools.push(ToolCall {
+                            id: id.to_string(),
+                            name: name.to_string(),
+                            summary: summarise(name, input),
+                            started_at: text(&v["timestamp"]),
+                            ended_at: None,
+                            is_error: false,
+                            refused: false,
+                        });
+                        self.tool_by_id
+                            .insert(id.to_string(), (i, agent.tools.len() - 1));
+                    }
                     let spawns = matches!(block["name"].as_str(), Some("Agent" | "Task"));
                     if spawns
                         && let Some(call) = block["id"].as_str()
@@ -314,6 +382,8 @@ impl Parser {
                         let at = text(&v["timestamp"]);
                         let n = self.add_agent(call, Some(i), input, chars(&input["prompt"]));
                         self.session.agents[n].spawned_at = at;
+                        self.session.agents[n].task =
+                            input["prompt"].as_str().map(|p| cap(p, TEXT_CAP));
                     }
                 }
                 // Earlier turns' thinking isn't kept in the context.
@@ -324,23 +394,34 @@ impl Parser {
 
     fn user(&mut self, v: &Value) {
         let i = self.agent_index(v);
+        self.touch(i, v);
         let content = &v["message"]["content"];
         if let Some(s) = content.as_str() {
-            self.passed_in(i, s.len());
+            self.passed_in(i, s);
             return;
         }
         for block in content.as_array().into_iter().flatten() {
             match block["type"].as_str() {
-                Some("text") => self.passed_in(i, chars(&block["text"])),
+                Some("text") => self.passed_in(i, block["text"].as_str().unwrap_or_default()),
                 Some("tool_result") => {
                     let n = result_chars(&block["content"]);
-                    let sub = block["tool_use_id"]
-                        .as_str()
-                        .and_then(|id| self.agent_by_call.get(id))
-                        .copied();
+                    let id = block["tool_use_id"].as_str();
+                    if let Some(&(a, t)) = id.and_then(|id| self.tool_by_id.get(id)) {
+                        let call = &mut self.session.agents[a].tools[t];
+                        call.ended_at = text(&v["timestamp"]);
+                        call.is_error = block["is_error"].as_bool().unwrap_or(false);
+                    }
+                    let sub = id.and_then(|id| self.agent_by_call.get(id)).copied();
                     match sub {
                         Some(sub) if sub != i => {
-                            self.session.agents[sub].result_chars = Some(n);
+                            let agent = &mut self.session.agents[sub];
+                            // A background agent's real result comes later,
+                            // in its task notification.
+                            if agent.outcome.is_none() {
+                                agent.result_chars = Some(n);
+                                agent.result = Some(cap(&result_text(&block["content"]), TEXT_CAP));
+                                agent.result_at = text(&v["timestamp"]);
+                            }
                             self.session.agents[i].added.data += n;
                         }
                         _ => self.session.agents[i].added.tool += n,
@@ -376,6 +457,13 @@ impl Parser {
         }
     }
 
+    /// Notes the time of an agent's latest line.
+    fn touch(&mut self, i: usize, v: &Value) {
+        if let Some(at) = text(&v["timestamp"]) {
+            self.session.agents[i].last_at = Some(at);
+        }
+    }
+
     /// Adds a sub-agent from whichever line names it first: its `Agent` call's
     /// input, its `task_started` event, or one of its own lines.
     fn add_agent(
@@ -401,15 +489,18 @@ impl Parser {
 
     /// Text passed into an agent's conversation: its task before its first
     /// model call, else data handed to it.
-    fn passed_in(&mut self, i: usize, n: usize) {
+    fn passed_in(&mut self, i: usize, passed: &str) {
         let agent = &mut self.session.agents[i];
         if agent.calls.is_empty() {
             // A sub-agent's task is already counted from the call that spawned it.
             if agent.task_chars == 0 {
-                agent.task_chars = n;
+                agent.task_chars = passed.len();
+            }
+            if agent.task.is_none() && !passed.is_empty() {
+                agent.task = Some(cap(passed, TEXT_CAP));
             }
         } else {
-            agent.added.data += n;
+            agent.added.data += passed.len();
         }
     }
 
@@ -422,9 +513,17 @@ impl Parser {
         {
             return;
         }
+        let call = tool_use_id
+            .as_deref()
+            .and_then(|id| self.tool_by_id.get(id))
+            .copied();
+        if let Some((a, t)) = call {
+            self.session.agents[a].tools[t].refused = true;
+        }
         self.session.refusals.push(Refusal {
             tool_name: text(tool_name).unwrap_or_default(),
             tool_use_id,
+            agent: call.map(|(a, _)| a),
         });
     }
 }
@@ -444,6 +543,61 @@ fn result_chars(content: &Value) -> usize {
         Value::String(s) => s.len(),
         Value::Array(blocks) => blocks.iter().map(|b| chars(&b["text"])).sum(),
         _ => 0,
+    }
+}
+
+fn result_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// `text` cut to at most `max` bytes, on a character boundary.
+fn cap(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+/// What a tool call was made on, on one line: the file it read or edited,
+/// the command it ran, the pattern it searched for.
+fn summarise(name: &str, input: &Value) -> String {
+    let field = |key: &str| input[key].as_str().map(str::to_string);
+    let summary = match name {
+        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => field("file_path"),
+        "Bash" => field("command"),
+        "Grep" | "Glob" => field("pattern").map(|p| match field("path") {
+            Some(path) => format!("{p}  in {path}"),
+            None => p,
+        }),
+        "Agent" | "Task" => field("description"),
+        "Skill" => field("skill").or_else(|| field("command")),
+        "WebFetch" => field("url"),
+        "WebSearch" => field("query"),
+        _ => None,
+    }
+    .or_else(|| {
+        input
+            .as_object()
+            .and_then(|o| o.values().find_map(|v| v.as_str().map(str::to_string)))
+    })
+    .unwrap_or_default();
+    let line = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= SUMMARY_CAP {
+        line
+    } else {
+        format!("{}…", line.chars().take(SUMMARY_CAP).collect::<String>())
     }
 }
 

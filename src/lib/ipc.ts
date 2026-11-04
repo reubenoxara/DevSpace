@@ -6,6 +6,10 @@ import {
   commands,
   events,
   type AgentSession_Serialize,
+  type AgentView_Serialize,
+  type CallView_Serialize,
+  type SessionView_Serialize,
+  type ToolView_Serialize,
   type AppError,
   type CommandPreview_Serialize,
   type ConfigEntry_Serialize,
@@ -100,6 +104,8 @@ export const ipc = {
   /** The project's agent sessions, newest first; only `runId`'s when given. Summaries only, no log text. */
   listAgentSessions: (projectId: string, runId?: string) =>
     unwrap(commands.listAgentSessions(projectId, runId ?? null)),
+  /** One session for the Agent view, its log's text with secrets masked. */
+  agentSession: (projectId: string, id: string) => unwrap(commands.agentSession(projectId, id)),
 
   listServices: (projectId: string) => unwrap(commands.listServices(projectId)),
   startService: (projectId: string, serviceId: string) =>
@@ -210,6 +216,10 @@ export type WorktreeDiff = WorktreeDiff_Serialize;
 export type DiffStat = DiffStat_Serialize;
 export type ServiceInfo = ServiceInfo_Serialize;
 export type AgentSession = AgentSession_Serialize;
+export type SessionView = SessionView_Serialize;
+export type AgentView = AgentView_Serialize;
+export type CallView = CallView_Serialize;
+export type ToolView = ToolView_Serialize;
 export type Run = Run_Serialize;
 export type RunInputs = RunInputs_Serialize;
 export type RunFilter = RunFilter_Deserialize;
@@ -222,6 +232,7 @@ export type {
   AppError,
   AgentState,
   AppInfo,
+  BreakdownView,
   CleanupReport,
   CommandPart,
   EnvChange,

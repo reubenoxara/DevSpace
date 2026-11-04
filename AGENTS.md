@@ -59,6 +59,7 @@ src/                      React app
     config/               .env and settings.json editors
     outputs/              agent output browser (reports, PR drafts, diffs)
     services/             the service page (code-review's review UI) and its status hooks
+    agents/               agent sessions: the Runs page's Agent sessions view, a run's sessions, and the session page (graph, timeline, inspector, playhead)
     settings/             workspace folders and app details
   lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
   test/                   Vitest setup, renderApp(), ipc-mock.ts (stand-in for lib/ipc) and fixtures.ts
@@ -78,7 +79,7 @@ src-tauri/
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/config/             the Config tab's files: listing configFiles, masked dotenv views, saving, new clients, JSON
   src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
-  src/agentlogs/          Claude Code's stream-json agent logs: parsing and the context estimate (mod.rs), listing, caching and matching sessions to runs (sessions.rs)
+  src/agentlogs/          Claude Code's stream-json agent logs: parsing and the context estimate (mod.rs), listing, caching and matching sessions to runs (sessions.rs), one session for the Agent view with its text masked (view.rs)
   src/services/           manifest services: free port, process group, ready check, link from output, stop on quit
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations

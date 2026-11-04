@@ -37,6 +37,12 @@ export const commands = {
 	 *  wrote it. With `run_id`, only that run's sessions.
 	 */
 	listAgentSessions: (projectId: string, runId: string | null) => typedError<AgentSession_Serialize[], AppError>(__TAURI_INVOKE("list_agent_sessions", { projectId, runId })),
+	/**
+	 *  One session for the Agent view: its agents, handoffs, model calls and tool
+	 *  calls. `id` must be one of the project's agent logs; their text has the
+	 *  login-shell environment's and the project's dotenv secrets masked.
+	 */
+	agentSession: (projectId: string, id: string) => typedError<SessionView_Serialize, AppError>(__TAURI_INVOKE("agent_session", { projectId, id })),
 	/**  The project's services and whether each is running. */
 	listServices: (projectId: string) => typedError<ServiceInfo_Serialize[], AppError>(__TAURI_INVOKE("list_services", { projectId })),
 	startService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("start_service", { projectId, serviceId })),
@@ -192,6 +198,64 @@ export type AgentState =
 /**  Its plist is missing, out of date or not loaded. */
 "needsRepair";
 
+export type AgentView = AgentView_Serialize | AgentView_Deserialize;
+
+export type AgentView_Deserialize = {
+	/**  Its index in `agents`. */
+	index: number,
+	/**  The agent that spawned it; `None` for the main agent. */
+	parent?: number | null,
+	/**  0 for the main agent, 1 for the agents it spawned, and so on. */
+	depth: number,
+	/**  `main`, or the sub-agent's `subagent_type`. */
+	role: string,
+	description?: string | null,
+	spawnedAt?: string | null,
+	/**  Its last line's timestamp. */
+	lastAt?: string | null,
+	/**  When it handed its result back. */
+	resultAt?: string | null,
+	/**  How a background agent ended (`completed`, `failed`, `killed`). */
+	outcome?: string | null,
+	/**  What it was asked, secrets masked. */
+	task?: string | null,
+	/**  The task's size in tokens, estimated from its characters. */
+	taskTokens: number,
+	/**  What it handed back, secrets masked. */
+	result?: string | null,
+	resultTokens?: number | null,
+	calls: CallView_Deserialize[],
+	tools: ToolView_Deserialize[],
+};
+
+export type AgentView_Serialize = {
+	/**  Its index in `agents`. */
+	index: number,
+	/**  The agent that spawned it; `None` for the main agent. */
+	parent: number | null,
+	/**  0 for the main agent, 1 for the agents it spawned, and so on. */
+	depth: number,
+	/**  `main`, or the sub-agent's `subagent_type`. */
+	role: string,
+	description: string | null,
+	spawnedAt: string | null,
+	/**  Its last line's timestamp. */
+	lastAt: string | null,
+	/**  When it handed its result back. */
+	resultAt: string | null,
+	/**  How a background agent ended (`completed`, `failed`, `killed`). */
+	outcome: string | null,
+	/**  What it was asked, secrets masked. */
+	task: string | null,
+	/**  The task's size in tokens, estimated from its characters. */
+	taskTokens: number,
+	/**  What it handed back, secrets masked. */
+	result: string | null,
+	resultTokens: number | null,
+	calls: CallView_Serialize[],
+	tools: ToolView_Serialize[],
+};
+
 /**
  *  Error returned to the frontend from every command.
  * 
@@ -211,6 +275,55 @@ export type AppInfo = {
 	dataDir: string,
 	dbPath: string,
 	schemaVersion: number,
+};
+
+/**
+ *  Estimated tokens of a call's context by where they came from.
+ *  `unattributed` is the exact context minus the estimate, and can be negative.
+ */
+export type BreakdownView = {
+	sys: number | null,
+	task: number | null,
+	data: number | null,
+	tool: number | null,
+	own: number | null,
+	unattributed: number | null,
+};
+
+/**
+ *  One model call: its exact context and output, and the estimated make-up
+ *  of the context.
+ */
+export type CallView = CallView_Serialize | CallView_Deserialize;
+
+/**
+ *  One model call: its exact context and output, and the estimated make-up
+ *  of the context.
+ */
+export type CallView_Deserialize = {
+	at?: string | null,
+	/**  Input, cache read and cache creation together. */
+	context: number,
+	input: number,
+	cacheRead: number,
+	cacheCreation: number,
+	output: number,
+	breakdown?: BreakdownView | null,
+};
+
+/**
+ *  One model call: its exact context and output, and the estimated make-up
+ *  of the context.
+ */
+export type CallView_Serialize = {
+	at: string | null,
+	/**  Input, cache read and cache creation together. */
+	context: number,
+	input: number,
+	cacheRead: number,
+	cacheCreation: number,
+	output: number,
+	breakdown: BreakdownView | null,
 };
 
 export type CleanupReport = {
@@ -725,6 +838,18 @@ export type Project_Serialize = {
 /**  The scanned projects changed: refetch them. */
 export type ProjectsChanged = null;
 
+export type RefusalView = RefusalView_Serialize | RefusalView_Deserialize;
+
+export type RefusalView_Deserialize = {
+	toolName: string,
+	agent?: number | null,
+};
+
+export type RefusalView_Serialize = {
+	toolName: string,
+	agent: number | null,
+};
+
 export type Retention = {
 	/**  Finished runs older than this many days are deleted. */
 	keepDays: number,
@@ -1060,6 +1185,32 @@ export type Service_Serialize = {
 /**  A service started, became ready, found its link or stopped: refetch services. */
 export type ServicesChanged = null;
 
+export type SessionView = SessionView_Serialize | SessionView_Deserialize;
+
+export type SessionView_Deserialize = {
+	summary: AgentSession_Deserialize,
+	claudeCodeVersion?: string | null,
+	/**  Lines that weren't JSON, such as a last line still being written. */
+	unreadableLines: number,
+	/**  The ratio the breakdown's estimates use. */
+	charsPerToken: number | null,
+	/**  The main agent first, then sub-agents in the order they were spawned. */
+	agents: AgentView_Deserialize[],
+	refusals: RefusalView_Deserialize[],
+};
+
+export type SessionView_Serialize = {
+	summary: AgentSession_Serialize,
+	claudeCodeVersion: string | null,
+	/**  Lines that weren't JSON, such as a last line still being written. */
+	unreadableLines: number,
+	/**  The ratio the breakdown's estimates use. */
+	charsPerToken: number | null,
+	/**  The main agent first, then sub-agents in the order they were spawned. */
+	agents: AgentView_Serialize[],
+	refusals: RefusalView_Serialize[],
+};
+
 /**  When a schedule fires. Times are local, as launchd reads them. */
 export type Shape = 
 /**  Every N minutes, counted from when the schedule was loaded. */
@@ -1106,6 +1257,30 @@ export type ToolFacet = {
 };
 
 export type ToolKind = "script" | "agent";
+
+export type ToolView = ToolView_Serialize | ToolView_Deserialize;
+
+export type ToolView_Deserialize = {
+	name: string,
+	/**  What it was called on, secrets masked. */
+	summary: string,
+	startedAt?: string | null,
+	/**  `None` while it's going (or when the log was cut off). */
+	endedAt?: string | null,
+	isError: boolean,
+	refused: boolean,
+};
+
+export type ToolView_Serialize = {
+	name: string,
+	/**  What it was called on, secrets masked. */
+	summary: string,
+	startedAt: string | null,
+	/**  `None` while it's going (or when the log was cut off). */
+	endedAt: string | null,
+	isError: boolean,
+	refused: boolean,
+};
 
 export type Tool_Deserialize = {
 	/**  Unique within the project, lowercase letters, digits and dashes. */

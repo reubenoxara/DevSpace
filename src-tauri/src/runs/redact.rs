@@ -80,6 +80,11 @@ impl Redactor {
         std::mem::take(&mut self.pending)
     }
 
+    /// A whole text with its secrets masked, for text that isn't a stream.
+    pub fn mask_text(&self, text: &str) -> String {
+        String::from_utf8_lossy(&self.mask(text.as_bytes())).into_owned()
+    }
+
     fn mask(&self, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(data.len());
         let mut i = 0;

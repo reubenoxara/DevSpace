@@ -9,6 +9,7 @@ import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { ServiceCrumb, ServicePage } from "@/features/services/ServicePage";
+import { SessionCrumb, SessionPage } from "@/features/agents/SessionPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 
 /**
@@ -40,6 +41,14 @@ export const routes: RouteObject[] = [
         handle: { crumb: "Runs" },
         children: [
           { index: true, element: <RunsPage /> },
+          {
+            path: "sessions",
+            handle: { crumb: "Agent sessions" },
+            children: [
+              { index: true, element: <Navigate to="/runs?view=sessions" replace /> },
+              { path: ":projectId/*", element: <SessionPage />, handle: { crumb: SessionCrumb } },
+            ],
+          },
           { path: ":runId", element: <RunPage />, handle: { crumb: RunCrumb } },
         ],
       },

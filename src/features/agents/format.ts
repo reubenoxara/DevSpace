@@ -57,3 +57,9 @@ export function sessionDuration(s: AgentSession, now = Date.now()): string | nul
   const end = isLive(s, now) ? now : s.endedAt ? Date.parse(s.endedAt) : null;
   return end === null ? null : formatDuration(end - Date.parse(s.startedAt));
 }
+
+/** The URL of a session's page. Log ids are paths (`logs/x.jsonl`). */
+export function sessionPath(projectId: string, id: string): string {
+  const path = id.split("/").map(encodeURIComponent).join("/");
+  return `/runs/sessions/${encodeURIComponent(projectId)}/${path}`;
+}
