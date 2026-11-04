@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeAgentFiles } from "@/test/fixtures";
-import { checkDef, formatAgentJson, slugify, unifiedDiff } from "./model";
+import { checkDef, formatAgentJson, slugify, toggleConnector, unifiedDiff } from "./model";
 import bugTriage from "../../../agents/bug-triage/agent.json?raw";
 
 describe("agent.json", () => {
@@ -15,6 +15,16 @@ describe("agent.json", () => {
     expect(text).toContain('  "extraTools": ["Bash(composer:*)"],\n  "model": "opus",\n');
     expect(text).not.toContain("effort");
     expect(JSON.parse(text)).toMatchObject({ model: "opus", maxTurns: 40 });
+  });
+
+  it("keeps connectors in one order, and leaves them out when there are none", () => {
+    expect(toggleConnector(["figmaImage"], "jiraIssue", true)).toEqual(["jiraIssue", "figmaImage"]);
+    expect(toggleConnector(["jiraIssue", "figmaImage"], "jiraIssue", false)).toEqual([
+      "figmaImage",
+    ]);
+    expect(formatAgentJson({ ...makeAgentFiles().def!, connectors: [] })).not.toContain(
+      "connectors",
+    );
   });
 
   it("checks the name and max turns", () => {

@@ -1,4 +1,4 @@
-import type { AgentDef, Project } from "@/lib/ipc";
+import type { AgentConnector, AgentDef, Project } from "@/lib/ipc";
 
 /** The only `agents` glob New agent adds folders to (as the runner checks). */
 export const NEW_AGENT_PATTERN = "*/agent.json";
@@ -44,6 +44,7 @@ export function formatAgentJson(def: AgentDef): string {
     ["permissions", def.permissions ?? "readOnly"],
   );
   if (def.extraTools?.length) fields.push(["extraTools", def.extraTools]);
+  if (def.connectors?.length) fields.push(["connectors", def.connectors]);
   if (def.model) fields.push(["model", def.model]);
   if (def.effort) fields.push(["effort", def.effort]);
   if (def.account) fields.push(["account", def.account]);
@@ -57,6 +58,56 @@ export function sameDef(a: AgentDef, b: AgentDef): boolean {
   return formatAgentJson(a) === formatAgentJson(b);
 }
 
+/** The connectors' reads, by service, in the order `agent.json` lists them. */
+export const CONNECTOR_GROUPS: {
+  service: string;
+  hint: string;
+  reads: { id: AgentConnector; label: string }[];
+}[] = [
+  {
+    service: "Jira",
+    hint: "With the client's Jira login.",
+    reads: [
+      { id: "jiraIssue", label: "Issues" },
+      { id: "jiraSearch", label: "Search" },
+      { id: "jiraAttachment", label: "Attachments" },
+    ],
+  },
+  {
+    service: "GitHub",
+    hint: "With your gh login, inside the client's repository (REPO_DIR).",
+    reads: [
+      { id: "githubPr", label: "Pull requests" },
+      { id: "githubIssue", label: "Issues" },
+      { id: "githubFile", label: "Files" },
+      { id: "githubSearch", label: "Code search" },
+    ],
+  },
+  {
+    service: "Figma",
+    hint: "With the client's FIGMA_TOKEN.",
+    reads: [
+      { id: "figmaFile", label: "Files" },
+      { id: "figmaNode", label: "Frames" },
+      { id: "figmaImage", label: "Frame images" },
+    ],
+  },
+];
+
+const CONNECTOR_ORDER = CONNECTOR_GROUPS.flatMap((g) => g.reads.map((r) => r.id));
+
+/** `connectors` with `id` turned on or off, kept in the canonical order. */
+export function toggleConnector(
+  connectors: AgentConnector[],
+  id: AgentConnector,
+  on: boolean,
+): AgentConnector[] {
+  const next = new Set(connectors);
+  if (on) next.add(id);
+  else next.delete(id);
+  return CONNECTOR_ORDER.filter((c) => next.has(c));
+}
+
 /** Problems with the form, by field. */
 export function checkDef(def: AgentDef): Record<string, string> {
   const errors: Record<string, string> = {};
@@ -68,14 +119,14 @@ export function checkDef(def: AgentDef): Record<string, string> {
   return errors;
 }
 
-export function helperTemplate(name: string): string {
+export function subagentTemplate(name: string): string {
   return `---
 name: ${name}
-description: What this helper does, so the agent knows when to hand work to it.
+description: What this sub-agent does, so the agent knows when to hand work to it.
 tools: Read, Grep, Glob
 ---
 
-You are a helper of a larger agent. …
+You are a sub-agent of a larger agent. …
 `;
 }
 

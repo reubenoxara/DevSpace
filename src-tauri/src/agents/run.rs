@@ -15,8 +15,9 @@
 //!   `settings.json` or Claude logins, writing only to its worktree and the
 //!   npm cache, reaching only the package registries (none for read-only
 //!   agents).
-//! - No MCP servers or claude.ai connectors, no web, wakeup or cron tools, the
-//!   agent's tools only, and its max turns.
+//! - No MCP servers or claude.ai connectors but DevSpace's own read-only
+//!   connectors (`connect.rs`), and only the reads ticked on the agent; no
+//!   web, wakeup or cron tools; the agent's tools only, and its max turns.
 //! - A lock per agent and ticket, so two runs never share a worktree.
 //! - The session is logged as `stream-json` (the Agent view reads it), and the
 //!   report is checked for its fields and for Claude/AI mentions.
@@ -33,7 +34,7 @@ use std::time::Instant;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::{AgentDef, Found, Permissions, Workspace, find};
+use super::{AgentDef, Found, Permissions, Service, Workspace, find};
 use crate::manifest::scan::load_project;
 use crate::manifest::types::Manifest;
 
@@ -97,6 +98,8 @@ pub(super) const DENIED_TOOLS: &[&str] = &[
 /// The programs and folders a run uses; tests swap in stand-ins.
 pub struct Setup {
     pub claude: PathBuf,
+    /// DevSpace's own binary, which serves the connectors (`__connector`).
+    pub devspace: PathBuf,
     pub gh: PathBuf,
     pub curl: PathBuf,
     pub git: PathBuf,
@@ -116,9 +119,10 @@ pub const RUN_DIR_ENV: &str = "DEVSPACE_RUN_DIR";
 pub const RUN_REPORT: &str = "report.md";
 
 impl Setup {
-    fn from_env() -> Self {
+    pub(super) fn from_env() -> Self {
         Setup {
             claude: "claude".into(),
+            devspace: std::env::current_exe().unwrap_or_else(|_| "DevSpace".into()),
             gh: "gh".into(),
             curl: "curl".into(),
             git: "git".into(),
@@ -308,8 +312,33 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     let pid = std::process::id();
     let plugin = work.join(format!(".plugin-{pid}"));
     let settings_file = work.join(format!(".settings-{pid}.json"));
-    let _cleanup = Cleanup(vec![plugin.clone(), settings_file.clone()]);
+    let mcp_file = work.join(format!(".mcp-{pid}.json"));
+    let _cleanup = Cleanup(vec![
+        plugin.clone(),
+        settings_file.clone(),
+        mcp_file.clone(),
+    ]);
     write_plugin(&agent, &plugin)?;
+    let mcp = if def.connectors.is_empty() {
+        None
+    } else {
+        let slug = connector_repo(setup, def, &client, repo.as_ref())?;
+        let config = mcp_config(setup, def, &args.manifest, &args.client, slug.as_deref());
+        crate::envfile::write_atomic(&mcp_file, &config.to_string(), 0o600)
+            .map_err(|e| e.to_string())?;
+        say(
+            out,
+            format!(
+                "Connectors: {}",
+                def.connectors
+                    .iter()
+                    .map(|c| c.tool())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+        Some(mcp_file.as_path())
+    };
     let deny = deny_paths(m, &root);
     let settings = settings(def, &deny, &cwd, &client.sandbox_domains);
     fs::write(
@@ -342,6 +371,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         &prompt,
         &plugin,
         &settings_file,
+        mcp,
         &work,
         &allowed_tools(def, &client.extra_tools),
         &disallowed_tools(&deny),
@@ -527,7 +557,7 @@ impl Client {
         })
     }
 
-    fn var(&self, key: &str) -> Result<&str, String> {
+    pub(super) fn var(&self, key: &str) -> Result<&str, String> {
         self.vars
             .get(key)
             .map(String::as_str)
@@ -535,36 +565,50 @@ impl Client {
             .ok_or_else(|| format!("Set {key} in the client's settings."))
     }
 
+    /// The client's secret values, to mask in what the connectors return.
+    pub(super) fn secrets(&self) -> Vec<String> {
+        crate::runs::redact::secrets_from_env(self.vars.clone())
+    }
+
     /// curl with the Jira login passed on stdin, so it's never in argv.
-    fn curl(&self, setup: &Setup, args: &[&str]) -> Result<Vec<u8>, String> {
+    pub(super) fn curl(&self, setup: &Setup, args: &[&str]) -> Result<Vec<u8>, String> {
         let user = format!(
             "{}:{}",
             self.var("JIRA_EMAIL")?,
             self.var("JIRA_API_TOKEN")?
         );
-        let config = format!(
-            "user = \"{}\"\n",
-            user.replace('\\', "\\\\").replace('"', "\\\"")
-        );
-        let mut child = Command::new(&setup.curl)
-            .args(["-sSf", "--config", "-"])
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Couldn't run curl: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(config.as_bytes());
-        }
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
-        if output.status.success() {
-            Ok(output.stdout)
-        } else {
-            Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
-        }
+        curl(setup, &format!("user = {}\n", curl_quote(&user)), args)
     }
+}
 
+/// A value quoted for a curl config file.
+pub(super) fn curl_quote(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// curl with `config` (a login or a header) passed on stdin, so it's never in
+/// argv. Fails on an HTTP error status.
+pub(super) fn curl(setup: &Setup, config: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut child = Command::new(&setup.curl)
+        .args(["-sSf", "--config", "-"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Couldn't run curl: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(config.as_bytes());
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+impl Client {
     fn fetch_ticket(&self, setup: &Setup, key: &str, file: &Path) -> Result<(), String> {
         let url = format!(
             "{}/rest/api/2/issue/{key}?fields=summary,description,comment,issuetype,status,priority,labels,components,attachment,subtasks,parent,issuelinks",
@@ -839,6 +883,7 @@ pub fn allowed_tools(def: &AgentDef, client_extra: &[String]) -> String {
     if def.permissions == Permissions::Edit {
         tools.extend(EDIT_TOOLS.iter().map(|t| t.to_string()));
     }
+    tools.extend(def.connectors.iter().map(|c| c.allowed_tool()));
     for t in def.extra_tools.iter().chain(client_extra) {
         // The web and timers stay off whatever an agent asks for.
         if !tools.contains(t) && !DENIED_TOOLS.contains(&t.as_str()) {
@@ -861,7 +906,7 @@ pub fn disallowed_tools(deny: &[String]) -> String {
     tools.join(",")
 }
 
-/// The skill as a one-off plugin: `devspace-agent:<id>`, with its helpers
+/// The skill as a one-off plugin: `devspace-agent:<id>`, with its sub-agents
 /// as named agents.
 fn write_plugin(agent: &Found, dir: &Path) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
@@ -909,8 +954,8 @@ fn write_plugin(agent: &Found, dir: &Path) -> Result<(), String> {
             }
         }
     }
-    let helpers = agent.dir.join("helpers");
-    if let Ok(entries) = fs::read_dir(&helpers) {
+    let subagents = agent.dir.join("subagents");
+    if let Ok(entries) = fs::read_dir(&subagents) {
         fs::create_dir_all(dir.join("agents")).map_err(io)?;
         for e in entries.flatten() {
             let p = e.path();
@@ -945,12 +990,82 @@ pub fn prompt(
     p
 }
 
+/// Checks the client has what the agent's connectors read with, and finds the
+/// repository GitHub reads stay inside.
+fn connector_repo(
+    setup: &Setup,
+    def: &AgentDef,
+    client: &Client,
+    repo: Option<&Repo>,
+) -> Result<Option<String>, String> {
+    let uses = |s: Service| def.connectors.iter().any(|c| c.service() == s);
+    if uses(Service::Jira) {
+        for key in ["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"] {
+            client.var(key)?;
+        }
+    }
+    if uses(Service::Figma) {
+        client
+            .var("FIGMA_TOKEN")
+            .map_err(|_| "Set FIGMA_TOKEN in the client's settings for the Figma reads.")?;
+    }
+    if !uses(Service::Github) {
+        return Ok(None);
+    }
+    match (repo, &client.repo_dir) {
+        (Some(r), _) => Ok(Some(r.slug.clone())),
+        (None, Some(dir)) => Ok(Some(Repo::open(setup, dir)?.slug)),
+        (None, None) => Err("Set REPO_DIR in the client's settings for the GitHub reads.".into()),
+    }
+}
+
+/// Claude Code's MCP config: DevSpace's connector server and nothing else.
+pub fn mcp_config(
+    setup: &Setup,
+    def: &AgentDef,
+    manifest: &Path,
+    client: &str,
+    repo: Option<&str>,
+) -> Value {
+    let reads: Vec<String> = def.connectors.iter().map(|c| c.id()).collect();
+    let mut args = vec![
+        super::connect::CONNECTOR_ARG.to_string(),
+        "--manifest".into(),
+        manifest.to_string_lossy().into_owned(),
+        "--client".into(),
+        client.into(),
+        "--reads".into(),
+        reads.join(","),
+    ];
+    if let Some(r) = repo {
+        args.extend(["--repo".into(), r.into()]);
+    }
+    // Only what curl and gh need to start; never a token.
+    let mut env = serde_json::Map::new();
+    for key in ["PATH", "HOME"] {
+        if let Ok(v) = std::env::var(key) {
+            env.insert(key.into(), v.into());
+        }
+    }
+    json!({
+        "mcpServers": {
+            super::connect::SERVER: {
+                "type": "stdio",
+                "command": setup.devspace,
+                "args": args,
+                "env": env,
+            }
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn claude_args(
     def: &AgentDef,
     prompt: &str,
     plugin: &Path,
     settings: &Path,
+    mcp: Option<&Path>,
     work: &Path,
     allowed: &str,
     disallowed: &str,
@@ -962,12 +1077,16 @@ fn claude_args(
     if let Some(e) = &def.effort {
         a.extend(["--effort".into(), e.clone()]);
     }
+    if let Some(m) = mcp {
+        a.extend(["--mcp-config".into(), m.to_string_lossy().into_owned()]);
+    }
     a.extend([
         "--plugin-dir".into(),
         plugin.to_string_lossy().into_owned(),
         "--settings".into(),
         settings.to_string_lossy().into_owned(),
-        // No --mcp-config: no MCP servers or claude.ai connectors at all.
+        // Only the connectors' --mcp-config, if any: no other MCP servers, and
+        // no claude.ai connectors.
         "--strict-mcp-config".into(),
         "--permission-mode".into(),
         "acceptEdits".into(),
@@ -1128,7 +1247,7 @@ fn keep_earlier_round(report: &Path) {
     let _ = fs::rename(report, format!("{}.round{n}.md", stem.display()));
 }
 
-/// Removes plugin and settings folders left by runs that were killed.
+/// Removes plugin, settings and MCP files left by runs that were killed.
 fn clean_leftovers(work: &Path) {
     let Ok(entries) = fs::read_dir(work) else {
         return;
@@ -1139,6 +1258,7 @@ fn clean_leftovers(work: &Path) {
             .strip_prefix(".plugin-")
             .or_else(|| {
                 name.strip_prefix(".settings-")
+                    .or_else(|| name.strip_prefix(".mcp-"))
                     .and_then(|n| n.strip_suffix(".json"))
             })
             .and_then(|p| p.parse::<i32>().ok());
@@ -1262,11 +1382,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().canonicalize().unwrap();
         let agent = dir.join("agents/triage");
-        fs::create_dir_all(agent.join("helpers")).unwrap();
+        fs::create_dir_all(agent.join("subagents")).unwrap();
         fs::write(agent.join("agent.json"), agent_json).unwrap();
         fs::write(agent.join("SKILL.md"), "Find the cause.\n").unwrap();
         fs::write(
-            agent.join("helpers/code-reader.md"),
+            agent.join("subagents/code-reader.md"),
             "---\nname: code-reader\n---\nRead code.\n",
         )
         .unwrap();
@@ -1347,6 +1467,7 @@ esac"#,
             &bin.join("claude"),
             &format!(
                 r#"for a in "$@"; do echo "$a"; done > "{rec}/claude-args"
+prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "{rec}/mcp.json"; prev="$a"; done
 echo "$ENABLE_CLAUDEAI_MCP_SERVERS $CLAUDE_CONFIG_DIR" > "{rec}/claude-env"
 pwd > "{rec}/claude-cwd"
 report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
@@ -1358,6 +1479,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         );
         let setup = Setup {
             claude: bin.join("claude"),
+            devspace: bin.join("DevSpace"),
             gh: bin.join("gh"),
             curl: bin.join("curl"),
             git: "git".into(),
@@ -1499,14 +1621,14 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
     }
 
     #[test]
-    fn the_plugin_carries_the_skill_helpers_and_extra_skills() {
+    fn the_plugin_carries_the_skill_subagents_and_extra_skills() {
         let tmp = tempfile::tempdir().unwrap();
         let a = tmp.path().join("agents/triage");
-        fs::create_dir_all(a.join("helpers")).unwrap();
+        fs::create_dir_all(a.join("subagents")).unwrap();
         fs::create_dir_all(a.join("skills")).unwrap();
         fs::write(a.join("agent.json"), r#"{"name":"Triage"}"#).unwrap();
         fs::write(a.join("SKILL.md"), "# Triage\n").unwrap();
-        fs::write(a.join("helpers/checker.md"), "---\nname: checker\n---\n").unwrap();
+        fs::write(a.join("subagents/checker.md"), "---\nname: checker\n---\n").unwrap();
         fs::write(a.join("skills/house-style.md"), "# Style\n").unwrap();
         fs::write(a.join("skills/Not Slug.md"), "x").unwrap();
         fs::write(a.join("skills/triage.md"), "would replace the main skill").unwrap();
@@ -1560,6 +1682,64 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         );
         let claude = read(&w, "claude-args");
         assert!(claude.contains("Edit") && claude.contains("Bash(npm:*)"));
+    }
+
+    #[test]
+    fn gives_the_agent_its_connectors_and_nothing_else() {
+        let w = world(r#"{"name":"Triage","connectors":["jiraIssue","githubPr"]}"#);
+        let mut out = Vec::new();
+        let code = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+
+        let claude = read(&w, "claude-args");
+        let lines: Vec<&str> = claude.lines().collect();
+        assert!(lines.contains(&"--mcp-config") && lines.contains(&"--strict-mcp-config"));
+        let allowed = lines[lines.iter().position(|l| *l == "--allowedTools").unwrap() + 1];
+        assert!(allowed.contains("mcp__devspace__jira_issue"));
+        assert!(allowed.contains("mcp__devspace__github_pr"));
+        assert!(!allowed.contains("figma"));
+
+        let mcp: Value = serde_json::from_str(&read(&w, "mcp.json")).unwrap();
+        let servers = mcp["mcpServers"].as_object().unwrap();
+        assert_eq!(servers.keys().collect::<Vec<_>>(), ["devspace"]);
+        let server = &servers["devspace"];
+        assert_eq!(
+            server["command"],
+            w.setup.devspace.to_string_lossy().as_ref()
+        );
+        let a: Vec<&str> = server["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(a[0], "__connector");
+        assert!(a.windows(2).any(|p| p == ["--reads", "jiraIssue,githubPr"]));
+        assert!(a.windows(2).any(|p| p == ["--repo", "acme/shop"]));
+        assert!(a.windows(2).any(|p| p == ["--client", "ACME"]));
+        // The config names the client; the connector reads its tokens itself.
+        assert!(!mcp.to_string().contains(TOKEN));
+        // Nothing left behind once the run ends.
+        let left: Vec<_> = fs::read_dir(w.dir.join("agents/triage/out"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".mcp-"))
+            .collect();
+        assert!(left.is_empty());
+    }
+
+    #[test]
+    fn says_what_a_connector_needs_before_starting() {
+        let w = world(r#"{"name":"Designer","connectors":["figmaImage"]}"#);
+        let mut out = Vec::new();
+        let err = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap_err();
+        assert!(err.contains("FIGMA_TOKEN"), "{err}");
+        assert!(!w.dir.join("rec/claude-args").exists());
+
+        let w = world(r#"{"name":"Plain"}"#);
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        assert!(!read(&w, "claude-args").contains("--mcp-config"));
     }
 
     #[test]

@@ -127,6 +127,7 @@ pub fn run_runner(args: &[String]) -> i32 {
 }
 
 pub use agents::AGENT_ARG;
+pub use agents::connect::CONNECTOR_ARG;
 pub use notify::NOTIFY_ARG;
 pub use runs::runner::RUNNER_ARG;
 pub use schedule::launchd::SCHEDULE_ARG;
@@ -136,12 +137,18 @@ pub fn run_notify(args: &[String]) -> i32 {
     notify::main(args)
 }
 
-/// `DevSpace __schedule <id> --db <path>`, run by a schedule's LaunchAgent.
 /// Runs a runner agent: `DevSpace __agent <id> --manifest <path> --client <name> [--target <KEY>]`.
 pub fn run_agent(args: &[String]) -> i32 {
     agents::run::main(args)
 }
 
+/// Serves a runner agent's connectors to Claude Code over stdio:
+/// `DevSpace __connector --manifest <path> --client <name> --reads <ids> [--repo <owner/name>]`.
+pub fn run_connector(args: &[String]) -> i32 {
+    agents::connect::main(args)
+}
+
+/// `DevSpace __schedule <id> --db <path>`, run by a schedule's LaunchAgent.
 pub fn run_schedule(args: &[String]) -> i32 {
     schedule::fire::main(args)
 }

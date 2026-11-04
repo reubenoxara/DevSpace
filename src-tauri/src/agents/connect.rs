@@ -1,0 +1,1356 @@
+//! Connector mode: `DevSpace __connector --manifest <path> --client <name>
+//! --reads <ids> [--repo <owner/name>]`, started by Claude Code during a
+//! runner agent's run as its only MCP server (JSON-RPC over stdio).
+//!
+//! It offers only the reads ticked on the agent (`agent.json`'s
+//! `connectors`), and none of them can write:
+//!
+//! - Jira through curl with the client's login on stdin, only on the client's
+//!   Jira (`JIRA_URL`).
+//! - GitHub through `gh api -X GET` with the user's own gh login, only inside
+//!   the client's repository.
+//! - Figma through curl with the client's `FIGMA_TOKEN` on stdin.
+//!
+//! The agent gets results, never a token, and the client's secret values are
+//! masked in every result.
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::OnceLock;
+
+use base64::Engine;
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+use super::Connector;
+use super::run::{Client, Setup, curl, curl_quote};
+use crate::runs::redact::Redactor;
+
+/// The binary argument for connector mode.
+pub const CONNECTOR_ARG: &str = "__connector";
+
+/// The MCP server's name, so its tools are `mcp__devspace__<tool>`.
+pub const SERVER: &str = "devspace";
+
+/// Most text one read returns; Claude Code warns past about 25k tokens.
+const MAX_TEXT: usize = 80_000;
+/// Largest image handed to the model.
+const MAX_IMAGE: usize = 5 * 1024 * 1024;
+/// Largest Jira attachment downloaded.
+const MAX_ATTACHMENT: u64 = 10 * 1024 * 1024;
+/// Most of one file's patch shown in a pull request.
+const MAX_PATCH: usize = 4_000;
+
+const ISSUE_FIELDS: &str = "summary,description,comment,issuetype,status,priority,labels,components,attachment,subtasks,parent,issuelinks,assignee,reporter,created,updated";
+
+/// Where the reads come from; tests swap in a fake.
+pub trait Fetch {
+    /// A GET on the client's Jira, e.g. `/rest/api/2/issue/DE-1`.
+    fn jira(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
+    /// An attachment's content, only from the client's Jira.
+    fn jira_download(&self, url: &str) -> Result<Vec<u8>, String>;
+    /// `gh api -X GET <endpoint>` with `params` as the query.
+    fn github(
+        &self,
+        endpoint: &str,
+        params: &[(&str, String)],
+        accept: Option<&str>,
+    ) -> Result<Vec<u8>, String>;
+    /// A GET on Figma's API, e.g. `/v1/files/<key>`.
+    fn figma(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
+    /// A download with no login (Figma's rendered images).
+    fn download(&self, url: &str) -> Result<Vec<u8>, String>;
+}
+
+/// Entry point for `DevSpace __connector …`; returns the exit status.
+pub fn main(args: &[String]) -> i32 {
+    match start(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Args {
+    manifest: PathBuf,
+    client: String,
+    reads: Vec<Connector>,
+    repo: Option<String>,
+}
+
+impl Args {
+    fn parse(args: &[String]) -> Result<Args, String> {
+        let usage = "usage: DevSpace __connector --manifest <path> --client <name> --reads <ids> [--repo <owner/name>]";
+        let mut it = args.iter();
+        let (mut manifest, mut client, mut reads, mut repo) = (None, None, None, None);
+        while let Some(flag) = it.next() {
+            let value = it.next().ok_or(usage)?.clone();
+            match flag.as_str() {
+                "--manifest" => manifest = Some(PathBuf::from(value)),
+                "--client" => client = Some(value),
+                "--reads" => {
+                    let list = value
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(|id| Connector::from_id(id).ok_or(format!("Unknown read `{id}`.")))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    reads = Some(list);
+                }
+                "--repo" => {
+                    if !is_repo_slug(&value) {
+                        return Err(format!("`{value}` isn't a repository like owner/name."));
+                    }
+                    repo = Some(value);
+                }
+                _ => return Err(usage.into()),
+            }
+        }
+        Ok(Args {
+            manifest: manifest.ok_or(usage)?,
+            client: client.ok_or(usage)?,
+            reads: reads.ok_or(usage)?,
+            repo,
+        })
+    }
+}
+
+fn start(args: &[String]) -> Result<(), String> {
+    let args = Args::parse(args)?;
+    let project = crate::manifest::scan::load_project(&args.manifest, 0);
+    let m = project
+        .manifest
+        .as_ref()
+        .ok_or_else(|| format!("The manifest has problems: {}", project.errors.join("; ")))?;
+    let client = Client::load(m, &PathBuf::from(&project.dir), &args.client)?;
+    let secrets = client.secrets();
+    let live = Live {
+        setup: Setup::from_env(),
+        client,
+    };
+    let server = Connectors::new(args.reads, args.repo, &live, secrets);
+    let stdin = std::io::stdin();
+    server.serve(stdin.lock(), &mut std::io::stdout());
+    Ok(())
+}
+
+/// The real reads: curl and gh.
+struct Live {
+    setup: Setup,
+    client: Client,
+}
+
+fn query_args(query: &[(&str, String)]) -> Vec<String> {
+    let mut args = vec!["-G".to_string()];
+    for (k, v) in query {
+        args.push("--data-urlencode".into());
+        args.push(format!("{k}={v}"));
+    }
+    args
+}
+
+fn refs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+/// Whether `url` is on the Jira at `base`, so the login is never sent
+/// anywhere else.
+fn on_jira(url: &str, base: &str) -> bool {
+    let base = base.trim_end_matches('/');
+    url.strip_prefix(base)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+impl Fetch for Live {
+    fn jira(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+        let base = self.client.var("JIRA_URL")?.trim_end_matches('/');
+        let mut args = query_args(query);
+        args.extend(["-H".into(), "Accept: application/json".into()]);
+        args.push(format!("{base}{path}"));
+        self.client.curl(&self.setup, &refs(&args))
+    }
+
+    fn jira_download(&self, url: &str) -> Result<Vec<u8>, String> {
+        if !on_jira(url, self.client.var("JIRA_URL")?) {
+            return Err("That attachment isn't on the client's Jira.".into());
+        }
+        let max = MAX_ATTACHMENT.to_string();
+        self.client
+            .curl(&self.setup, &["-L", "--max-filesize", &max, url])
+    }
+
+    fn github(
+        &self,
+        endpoint: &str,
+        params: &[(&str, String)],
+        accept: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
+        let mut cmd = Command::new(&self.setup.gh);
+        // -X GET turns every -f into the query: nothing is ever sent as a body.
+        cmd.args(["api", "-X", "GET", endpoint]);
+        if let Some(a) = accept {
+            cmd.arg("-H").arg(format!("Accept: {a}"));
+        }
+        for (k, v) in params {
+            cmd.arg("-f").arg(format!("{k}={v}"));
+        }
+        let o = cmd.output().map_err(|e| format!("Couldn't run gh: {e}"))?;
+        if o.status.success() {
+            Ok(o.stdout)
+        } else {
+            Err(format!(
+                "GitHub: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ))
+        }
+    }
+
+    fn figma(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+        let token = self.client.var("FIGMA_TOKEN")?;
+        let config = format!(
+            "header = {}\n",
+            curl_quote(&format!("X-Figma-Token: {token}"))
+        );
+        let mut args = query_args(query);
+        args.push(format!("https://api.figma.com{path}"));
+        curl(&self.setup, &config, &refs(&args)).map_err(|e| format!("Figma: {e}"))
+    }
+
+    fn download(&self, url: &str) -> Result<Vec<u8>, String> {
+        if !url.starts_with("https://") {
+            return Err("Only https downloads.".into());
+        }
+        let max = MAX_IMAGE.to_string();
+        curl(&self.setup, "", &["-L", "--max-filesize", &max, url])
+    }
+}
+
+/// What a read returns.
+enum Out {
+    Text(String),
+    Image {
+        note: String,
+        png: Vec<u8>,
+        mime: String,
+    },
+}
+
+/// The MCP server: the ticked reads over a `Fetch`.
+pub struct Connectors<'a> {
+    reads: Vec<Connector>,
+    repo: Option<String>,
+    fetch: &'a dyn Fetch,
+    redactor: Redactor,
+}
+
+impl<'a> Connectors<'a> {
+    pub fn new(
+        reads: Vec<Connector>,
+        repo: Option<String>,
+        fetch: &'a dyn Fetch,
+        secrets: Vec<String>,
+    ) -> Self {
+        Connectors {
+            reads,
+            repo,
+            fetch,
+            redactor: Redactor::new(secrets),
+        }
+    }
+
+    /// Answers JSON-RPC requests, one per line, until stdin closes.
+    pub fn serve(&self, input: impl BufRead, out: &mut dyn Write) {
+        for line in input.lines().map_while(Result::ok) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(reply) = self.handle(&line) {
+                let _ = writeln!(out, "{reply}");
+                let _ = out.flush();
+            }
+        }
+    }
+
+    /// The reply to one message; notifications get none.
+    fn handle(&self, line: &str) -> Option<Value> {
+        let Ok(msg) = serde_json::from_str::<Value>(line) else {
+            return Some(json!({
+                "jsonrpc": "2.0", "id": null,
+                "error": { "code": -32700, "message": "Parse error" },
+            }));
+        };
+        let id = msg.get("id").filter(|id| !id.is_null())?.clone();
+        let result = match msg["method"].as_str().unwrap_or_default() {
+            "initialize" => json!({
+                "protocolVersion": msg["params"]["protocolVersion"]
+                    .as_str()
+                    .unwrap_or("2025-06-18"),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "Read-only reads of the client's Jira, GitHub repository and Figma, made by DevSpace with the client's logins. Nothing here can write.",
+            }),
+            "ping" => json!({}),
+            "tools/list" => json!({ "tools": self.tools() }),
+            "tools/call" => self.call(&msg["params"]),
+            _ => {
+                return Some(json!({
+                    "jsonrpc": "2.0", "id": id,
+                    "error": { "code": -32601, "message": "Method not found" },
+                }));
+            }
+        };
+        Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    }
+
+    fn tools(&self) -> Vec<Value> {
+        self.reads.iter().map(|c| tool_definition(*c)).collect()
+    }
+
+    fn call(&self, params: &Value) -> Value {
+        let name = params["name"].as_str().unwrap_or_default();
+        let args = &params["arguments"];
+        let result = match self.reads.iter().find(|c| c.tool() == name) {
+            Some(c) => self.read(*c, args),
+            None => Err(format!("This agent has no read called `{name}`.")),
+        };
+        match result {
+            Ok(Out::Text(text)) => json!({
+                "content": [{ "type": "text", "text": self.redactor.mask_text(&cap(&text, MAX_TEXT)) }],
+                "isError": false,
+            }),
+            Ok(Out::Image { note, png, mime }) => json!({
+                "content": [
+                    { "type": "text", "text": self.redactor.mask_text(&note) },
+                    { "type": "image", "mimeType": mime,
+                      "data": base64::engine::general_purpose::STANDARD.encode(png) },
+                ],
+                "isError": false,
+            }),
+            Err(e) => json!({
+                "content": [{ "type": "text", "text": self.redactor.mask_text(&e) }],
+                "isError": true,
+            }),
+        }
+    }
+
+    fn read(&self, c: Connector, args: &Value) -> Result<Out, String> {
+        match c {
+            Connector::JiraIssue => self.jira_issue(args),
+            Connector::JiraSearch => self.jira_search(args),
+            Connector::JiraAttachment => self.jira_attachment(args),
+            Connector::GithubPr => self.github_pr(args),
+            Connector::GithubIssue => self.github_issue(args),
+            Connector::GithubFile => self.github_file(args),
+            Connector::GithubSearch => self.github_search(args),
+            Connector::FigmaFile => self.figma_file(args),
+            Connector::FigmaNode => self.figma_node(args),
+            Connector::FigmaImage => self.figma_image(args),
+        }
+    }
+
+    fn jira_issue(&self, args: &Value) -> Result<Out, String> {
+        let key = issue_key(args)?;
+        let issue = parse(self.fetch.jira(
+            &format!("/rest/api/2/issue/{key}"),
+            &[("fields", ISSUE_FIELDS.into())],
+        )?)?;
+        Ok(Out::Text(pretty(&trim_issue(&issue))))
+    }
+
+    fn jira_search(&self, args: &Value) -> Result<Out, String> {
+        let jql = text_arg(args, "jql", 2_000)?;
+        let limit = args["limit"].as_u64().unwrap_or(20).clamp(1, 50);
+        let query = [
+            ("jql", jql.to_string()),
+            ("maxResults", limit.to_string()),
+            (
+                "fields",
+                "summary,status,issuetype,priority,updated,assignee".into(),
+            ),
+        ];
+        // Jira Cloud moved search to /search/jql; older servers only have /search.
+        let body = self
+            .fetch
+            .jira("/rest/api/2/search/jql", &query)
+            .or_else(|e| {
+                if e.contains("404") || e.contains("410") {
+                    self.fetch.jira("/rest/api/2/search", &query)
+                } else {
+                    Err(e)
+                }
+            })?;
+        let found = parse(body)?;
+        let issues: Vec<Value> = list(&found["issues"])
+            .map(|i| {
+                let f = &i["fields"];
+                prune(json!({
+                    "key": i["key"],
+                    "summary": f["summary"],
+                    "type": f["issuetype"]["name"],
+                    "status": f["status"]["name"],
+                    "priority": f["priority"]["name"],
+                    "assignee": f["assignee"]["displayName"],
+                    "updated": f["updated"],
+                }))
+            })
+            .collect();
+        Ok(Out::Text(pretty(&json!({ "issues": issues }))))
+    }
+
+    fn jira_attachment(&self, args: &Value) -> Result<Out, String> {
+        let key = issue_key(args)?;
+        let filename = text_arg(args, "filename", 500)?;
+        let issue = parse(self.fetch.jira(
+            &format!("/rest/api/2/issue/{key}"),
+            &[("fields", "attachment".into())],
+        )?)?;
+        let a = list(&issue["fields"]["attachment"])
+            .find(|a| a["filename"].as_str() == Some(filename))
+            .ok_or_else(|| format!("{key} has no attachment called `{filename}`."))?;
+        let size = a["size"].as_u64().unwrap_or(0);
+        if size > MAX_ATTACHMENT {
+            return Err(format!("{filename} is larger than 10 MB."));
+        }
+        let mime = a["mimeType"].as_str().unwrap_or_default().to_string();
+        let url = a["content"]
+            .as_str()
+            .ok_or("Jira gave no link for that attachment.")?;
+        if mime.starts_with("image/") {
+            let bytes = self.fetch.jira_download(url)?;
+            if bytes.len() > MAX_IMAGE {
+                return Err(format!("{filename} is too large to show (over 5 MB)."));
+            }
+            Ok(Out::Image {
+                note: format!("{filename} from {key}"),
+                png: bytes,
+                mime,
+            })
+        } else if is_text_mime(&mime) {
+            let bytes = self.fetch.jira_download(url)?;
+            Ok(Out::Text(String::from_utf8_lossy(&bytes).into_owned()))
+        } else {
+            Err(format!(
+                "{filename} is {mime}: only images and text attachments can be read."
+            ))
+        }
+    }
+
+    fn repo(&self) -> Result<&str, String> {
+        self.repo
+            .as_deref()
+            .ok_or_else(|| "GitHub reads need the client's REPO_DIR.".into())
+    }
+
+    fn gh(&self, endpoint: &str, params: &[(&str, String)]) -> Result<Value, String> {
+        parse(self.fetch.github(endpoint, params, None)?)
+    }
+
+    fn github_pr(&self, args: &Value) -> Result<Out, String> {
+        let repo = self.repo()?;
+        let n = number_arg(args)?;
+        let base = format!("repos/{repo}/pulls/{n}");
+        let page = [("per_page", "100".to_string())];
+        let pr = self.gh(&base, &[])?;
+        let files = self.gh(&format!("{base}/files"), &page)?;
+        let reviews = self.gh(&format!("{base}/reviews"), &page)?;
+        let threads = self.gh(&format!("{base}/comments"), &page)?;
+        let comments = self.gh(&format!("repos/{repo}/issues/{n}/comments"), &page)?;
+        let out = json!({
+            "number": pr["number"],
+            "title": pr["title"],
+            "state": pr["state"],
+            "merged": pr["merged"],
+            "draft": pr["draft"],
+            "author": pr["user"]["login"],
+            "branch": pr["head"]["ref"],
+            "base": pr["base"]["ref"],
+            "created_at": pr["created_at"],
+            "updated_at": pr["updated_at"],
+            "body": pr["body"],
+            "files": list(&files).map(|f| prune(json!({
+                "path": f["filename"],
+                "status": f["status"],
+                "additions": f["additions"],
+                "deletions": f["deletions"],
+                "patch": f["patch"].as_str().map(|p| cap(p, MAX_PATCH)),
+            }))).collect::<Vec<_>>(),
+            "reviews": list(&reviews).map(|r| prune(json!({
+                "author": r["user"]["login"],
+                "state": r["state"],
+                "body": r["body"].as_str().filter(|b| !b.is_empty()),
+                "submitted_at": r["submitted_at"],
+            }))).collect::<Vec<_>>(),
+            "review_comments": list(&threads).map(|c| prune(json!({
+                "id": c["id"],
+                "in_reply_to": c["in_reply_to_id"],
+                "author": c["user"]["login"],
+                "path": c["path"],
+                "line": c["line"],
+                "body": c["body"],
+                "created_at": c["created_at"],
+            }))).collect::<Vec<_>>(),
+            "comments": list(&comments).map(comment).collect::<Vec<_>>(),
+        });
+        Ok(Out::Text(pretty(&prune(out))))
+    }
+
+    fn github_issue(&self, args: &Value) -> Result<Out, String> {
+        let repo = self.repo()?;
+        let n = number_arg(args)?;
+        let issue = self.gh(&format!("repos/{repo}/issues/{n}"), &[])?;
+        let comments = self.gh(
+            &format!("repos/{repo}/issues/{n}/comments"),
+            &[("per_page", "100".into())],
+        )?;
+        let out = json!({
+            "number": issue["number"],
+            "title": issue["title"],
+            "state": issue["state"],
+            "author": issue["user"]["login"],
+            "labels": list(&issue["labels"]).map(|l| l["name"].clone()).collect::<Vec<_>>(),
+            "created_at": issue["created_at"],
+            "body": issue["body"],
+            "comments": list(&comments).map(comment).collect::<Vec<_>>(),
+        });
+        Ok(Out::Text(pretty(&prune(out))))
+    }
+
+    fn github_file(&self, args: &Value) -> Result<Out, String> {
+        let repo = self.repo()?;
+        let path = text_arg(args, "path", 1_000)?.trim_matches('/');
+        let segments: Vec<&str> = path.split('/').collect();
+        if segments
+            .iter()
+            .any(|s| s.is_empty() || *s == "." || *s == "..")
+        {
+            return Err(format!("`{path}` isn't a path in the repository."));
+        }
+        let encoded: Vec<String> = segments.iter().map(|s| encode(s)).collect();
+        let mut params = Vec::new();
+        if let Some(r) = args["ref"].as_str().filter(|r| !r.is_empty()) {
+            if !is_git_ref(r) {
+                return Err(format!("`{r}` isn't a branch, tag or commit."));
+            }
+            params.push(("ref", r.to_string()));
+        }
+        let bytes = self.fetch.github(
+            &format!("repos/{repo}/contents/{}", encoded.join("/")),
+            &params,
+            Some("application/vnd.github.raw"),
+        )?;
+        String::from_utf8(bytes)
+            .map(Out::Text)
+            .map_err(|_| format!("{path} isn't a text file."))
+    }
+
+    fn github_search(&self, args: &Value) -> Result<Out, String> {
+        let repo = self.repo()?;
+        let query = text_arg(args, "query", 256)?;
+        let q = format!("{} repo:{repo}", search_terms(query));
+        let found = parse(self.fetch.github(
+            "search/code",
+            &[("q", q), ("per_page", "20".into())],
+            Some("application/vnd.github.text-match+json"),
+        )?)?;
+        let items: Vec<Value> = list(&found["items"])
+            .map(|i| {
+                json!({
+                    "path": i["path"],
+                    "matches": list(&i["text_matches"]).map(|m| m["fragment"].clone()).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        Ok(Out::Text(pretty(
+            &json!({ "total": found["total_count"], "items": items }),
+        )))
+    }
+
+    fn figma_file(&self, args: &Value) -> Result<Out, String> {
+        let (key, _) = figma_target(args)?;
+        let file = parse(
+            self.fetch
+                .figma(&format!("/v1/files/{key}"), &[("depth", "2".into())])?,
+        )?;
+        let pages: Vec<Value> = list(&file["document"]["children"])
+            .map(|p| {
+                json!({
+                    "id": p["id"],
+                    "name": p["name"],
+                    "frames": list(&p["children"]).map(|f| json!({
+                        "id": f["id"], "name": f["name"], "type": f["type"],
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        Ok(Out::Text(pretty(&json!({
+            "name": file["name"],
+            "lastModified": file["lastModified"],
+            "pages": pages,
+        }))))
+    }
+
+    fn figma_node(&self, args: &Value) -> Result<Out, String> {
+        let (key, node) = figma_target(args)?;
+        let node = node.ok_or("Name a frame: a link with node-id, or `node`.")?;
+        let found = parse(self.fetch.figma(
+            &format!("/v1/files/{key}/nodes"),
+            &[("ids", node.clone()), ("depth", "8".into())],
+        )?)?;
+        let doc = &found["nodes"][&node]["document"];
+        if doc.is_null() {
+            return Err(format!("No frame {node} in that file."));
+        }
+        Ok(Out::Text(pretty(&slim_figma(doc))))
+    }
+
+    fn figma_image(&self, args: &Value) -> Result<Out, String> {
+        let (key, node) = figma_target(args)?;
+        let node = node.ok_or("Name a frame: a link with node-id, or `node`.")?;
+        let scale = args["scale"].as_f64().unwrap_or(2.0).clamp(0.5, 4.0);
+        let found = parse(self.fetch.figma(
+            &format!("/v1/images/{key}"),
+            &[
+                ("ids", node.clone()),
+                ("format", "png".into()),
+                ("scale", scale.to_string()),
+            ],
+        )?)?;
+        let url = found["images"][&node]
+            .as_str()
+            .ok_or_else(|| format!("Figma couldn't draw {node}."))?;
+        let png = self.fetch.download(url)?;
+        if png.len() > MAX_IMAGE {
+            return Err("The image is over 5 MB: try a smaller scale.".into());
+        }
+        Ok(Out::Image {
+            note: format!("Frame {node} at {scale}×"),
+            png,
+            mime: "image/png".into(),
+        })
+    }
+}
+
+fn tool_definition(c: Connector) -> Value {
+    let s = |d: &str| json!({ "type": "string", "description": d });
+    let key = s("An issue key like DE-3215.");
+    let figma = s("A Figma link (figma.com/design/… with node-id) or a file key.");
+    let node = s("A frame or layer id like 12:34, if the link doesn't name one.");
+    let (description, properties, required): (&str, Value, &[&str]) = match c {
+        Connector::JiraIssue => (
+            "Read a Jira issue on the client's Jira: summary, type, status, description, comments, attachments (names only), links and subtasks.",
+            json!({ "key": key }),
+            &["key"],
+        ),
+        Connector::JiraSearch => (
+            "Search the client's Jira with JQL, e.g. `project = DE AND text ~ \"reminder\" ORDER BY updated DESC`. Returns keys, summaries and statuses.",
+            json!({
+                "jql": s("A JQL query."),
+                "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "At most this many issues (20 when left out)." },
+            }),
+            &["jql"],
+        ),
+        Connector::JiraAttachment => (
+            "Read one attachment of a Jira issue: images are shown, text files returned as text.",
+            json!({ "key": key, "filename": s("The attachment's file name, as jira_issue lists it.") }),
+            &["key", "filename"],
+        ),
+        Connector::GithubPr => (
+            "Read a pull request in the client's repository: description, changed files with their patches, reviews, review threads and comments.",
+            json!({ "number": { "type": "integer", "description": "The pull request's number." } }),
+            &["number"],
+        ),
+        Connector::GithubIssue => (
+            "Read a GitHub issue in the client's repository with its comments.",
+            json!({ "number": { "type": "integer", "description": "The issue's number." } }),
+            &["number"],
+        ),
+        Connector::GithubFile => (
+            "Read a file from the client's repository at any branch, tag or commit (the default branch when `ref` is left out).",
+            json!({ "path": s("The file's path in the repository."), "ref": s("A branch, tag or commit.") }),
+            &["path"],
+        ),
+        Connector::GithubSearch => (
+            "Search the code of the client's repository on GitHub. Returns paths and matching fragments.",
+            json!({ "query": s("Words or a phrase to find.") }),
+            &["query"],
+        ),
+        Connector::FigmaFile => (
+            "List a Figma file's pages and their top-level frames, with their ids.",
+            json!({ "file": figma }),
+            &["file"],
+        ),
+        Connector::FigmaNode => (
+            "Read one Figma frame or layer: its layers, text, layout, colours and fonts.",
+            json!({ "file": figma, "node": node }),
+            &["file"],
+        ),
+        Connector::FigmaImage => (
+            "See a Figma frame drawn as a PNG.",
+            json!({
+                "file": figma,
+                "node": node,
+                "scale": { "type": "number", "minimum": 0.5, "maximum": 4, "description": "1 to 4; 2 when left out." },
+            }),
+            &["file"],
+        ),
+    };
+    json!({
+        "name": c.tool(),
+        "description": description,
+        "inputSchema": { "type": "object", "properties": properties, "required": required },
+        "annotations": { "readOnlyHint": true, "openWorldHint": true },
+    })
+}
+
+fn parse(body: Vec<u8>) -> Result<Value, String> {
+    serde_json::from_slice(&body).map_err(|_| "The answer wasn't JSON.".to_string())
+}
+
+fn pretty(v: &Value) -> String {
+    serde_json::to_string_pretty(v).unwrap_or_default()
+}
+
+fn list(v: &Value) -> impl Iterator<Item = &Value> {
+    v.as_array().into_iter().flatten()
+}
+
+/// Drops nulls, so results stay short.
+fn prune(v: Value) -> Value {
+    match v {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, prune(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(prune).collect()),
+        v => v,
+    }
+}
+
+/// `text` cut to `max` bytes at a character boundary, saying so.
+fn cap(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}\n… (cut: {} more characters)",
+        &text[..end],
+        text.len() - end
+    )
+}
+
+fn comment(c: &Value) -> Value {
+    prune(json!({
+        "author": c["user"]["login"],
+        "body": c["body"],
+        "created_at": c["created_at"],
+    }))
+}
+
+fn trim_issue(v: &Value) -> Value {
+    let f = &v["fields"];
+    let names = |v: &Value| list(v).map(|c| c["name"].clone()).collect::<Vec<_>>();
+    prune(json!({
+        "key": v["key"],
+        "summary": f["summary"],
+        "type": f["issuetype"]["name"],
+        "status": f["status"]["name"],
+        "priority": f["priority"]["name"],
+        "labels": f["labels"],
+        "components": names(&f["components"]),
+        "assignee": f["assignee"]["displayName"],
+        "reporter": f["reporter"]["displayName"],
+        "created": f["created"],
+        "updated": f["updated"],
+        "parent": f["parent"]["key"],
+        "description": f["description"],
+        "comments": list(&f["comment"]["comments"]).map(|c| json!({
+            "author": c["author"]["displayName"],
+            "created": c["created"],
+            "body": c["body"],
+        })).collect::<Vec<_>>(),
+        "attachments": list(&f["attachment"]).map(|a| json!({
+            "filename": a["filename"],
+            "mimeType": a["mimeType"],
+            "size": a["size"],
+        })).collect::<Vec<_>>(),
+        "links": list(&f["issuelinks"]).map(|l| {
+            let other = if l["outwardIssue"].is_object() { &l["outwardIssue"] } else { &l["inwardIssue"] };
+            json!({
+                "type": l["type"]["name"],
+                "direction": if l["outwardIssue"].is_object() { "outward" } else { "inward" },
+                "key": other["key"],
+                "summary": other["fields"]["summary"],
+            })
+        }).collect::<Vec<_>>(),
+        "subtasks": list(&f["subtasks"]).map(|s| json!({
+            "key": s["key"],
+            "summary": s["fields"]["summary"],
+            "status": s["fields"]["status"]["name"],
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Figma's node JSON without vector geometry, prototyping and plugin data.
+fn slim_figma(v: &Value) -> Value {
+    const DROP: &[&str] = &[
+        "fillGeometry",
+        "strokeGeometry",
+        "vectorNetwork",
+        "vectorPaths",
+        "exportSettings",
+        "interactions",
+        "reactions",
+        "transitionNodeID",
+        "transitionDuration",
+        "transitionEasing",
+        "prototypeStartNodeID",
+        "prototypeDevice",
+        "flowStartingPoints",
+        "relativeTransform",
+        "absoluteRenderBounds",
+        "pluginData",
+        "sharedPluginData",
+        "boundVariables",
+        "componentPropertyReferences",
+        "styleOverrideTable",
+        "characterStyleOverrides",
+        "lineTypes",
+        "lineIndentations",
+        "scrollBehavior",
+        "blendMode",
+        "constraints",
+    ];
+    match v {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(k, _)| !DROP.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), slim_figma(v)))
+                .collect::<Map<_, _>>(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(slim_figma).collect()),
+        v => v.clone(),
+    }
+}
+
+fn text_arg<'v>(args: &'v Value, name: &str, max: usize) -> Result<&'v str, String> {
+    let v = args[name]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Give `{name}`."))?;
+    if v.len() > max {
+        return Err(format!("`{name}` is too long."));
+    }
+    Ok(v)
+}
+
+fn issue_key(args: &Value) -> Result<String, String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"^[A-Z][A-Z0-9]+-[0-9]+$").expect("valid regex"));
+    let key = text_arg(args, "key", 40)?.to_uppercase();
+    if re.is_match(&key) {
+        Ok(key)
+    } else {
+        Err(format!("`{key}` isn't an issue key like DE-3215."))
+    }
+}
+
+fn number_arg(args: &Value) -> Result<u64, String> {
+    args["number"]
+        .as_u64()
+        .or_else(|| {
+            args["number"]
+                .as_str()
+                .and_then(|s| s.trim_start_matches('#').parse().ok())
+        })
+        .filter(|n| (1..=1_000_000_000).contains(n))
+        .ok_or_else(|| "Give `number`, e.g. 123.".to_string())
+}
+
+fn is_repo_slug(s: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$").expect("valid regex"))
+        .is_match(s)
+        && !s.contains("..")
+}
+
+fn is_git_ref(s: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9._/-]{1,200}$").expect("valid regex"))
+        .is_match(s)
+        && !s.contains("..")
+}
+
+fn is_text_mime(mime: &str) -> bool {
+    mime.starts_with("text/")
+        || ["application/json", "application/xml", "application/x-yaml"].contains(&mime)
+}
+
+/// Percent-encodes one path segment.
+fn encode(segment: &str) -> String {
+    segment
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// A search query without qualifiers that would leave the client's
+/// repository (`repo:`, `org:`, `user:`).
+fn search_terms(query: &str) -> String {
+    query
+        .split_whitespace()
+        .filter(|w| {
+            let w = w.to_ascii_lowercase();
+            !["repo:", "org:", "user:"].iter().any(|q| w.starts_with(q))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The file key and frame id from `file` (a link or a key) and `node`.
+fn figma_target(args: &Value) -> Result<(String, Option<String>), String> {
+    static KEY: OnceLock<Regex> = OnceLock::new();
+    static NODE: OnceLock<Regex> = OnceLock::new();
+    let key_re = KEY.get_or_init(|| Regex::new(r"^[A-Za-z0-9]{8,64}$").expect("valid regex"));
+    let node_re = NODE
+        .get_or_init(|| Regex::new(r"^I?[0-9]+:[0-9]+(;[0-9]+:[0-9]+)*$").expect("valid regex"));
+    let file = text_arg(args, "file", 2_000)?;
+    let (mut key, mut node) = (file.to_string(), None);
+    if let Some(rest) = file.split("figma.com/").nth(1) {
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let parts: Vec<&str> = path.split('/').collect();
+        let at = |name: &str| {
+            parts
+                .iter()
+                .position(|p| *p == name)
+                .and_then(|i| parts.get(i + 1))
+                .map(|s| s.to_string())
+        };
+        key = at("branch")
+            .or_else(|| at("design"))
+            .or_else(|| at("file"))
+            .or_else(|| at("proto"))
+            .or_else(|| at("board"))
+            .unwrap_or_default();
+        node = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("node-id="))
+            .map(|v| v.replace("%3A", ":").replace("%3a", ":").replace('-', ":"));
+    }
+    if let Some(n) = args["node"].as_str().filter(|n| !n.is_empty()) {
+        node = Some(n.trim().replace('-', ":"));
+    }
+    if !key_re.is_match(&key) {
+        return Err("That isn't a Figma link or file key.".into());
+    }
+    if let Some(n) = &node
+        && !node_re.is_match(n)
+    {
+        return Err(format!("`{n}` isn't a frame id like 12:34."));
+    }
+    Ok((key, node))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Canned answers by the start of the request, recording every request.
+    #[derive(Default)]
+    struct Fake {
+        answers: Vec<(String, Result<Vec<u8>, String>)>,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn with(mut self, prefix: &str, body: Value) -> Self {
+            self.answers
+                .push((prefix.into(), Ok(body.to_string().into_bytes())));
+            self
+        }
+        fn answer(&self, call: String) -> Result<Vec<u8>, String> {
+            let found = self
+                .answers
+                .iter()
+                .find(|(p, _)| call.starts_with(p))
+                .map(|(_, a)| a.clone())
+                .unwrap_or_else(|| Err(format!("404 for {call}")));
+            self.calls.borrow_mut().push(call);
+            found
+        }
+    }
+
+    fn q(query: &[(&str, String)]) -> String {
+        query
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+
+    impl Fetch for Fake {
+        fn jira(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+            self.answer(format!("jira {path}?{}", q(query)))
+        }
+        fn jira_download(&self, url: &str) -> Result<Vec<u8>, String> {
+            self.answer(format!("jira-download {url}"))
+        }
+        fn github(
+            &self,
+            endpoint: &str,
+            params: &[(&str, String)],
+            accept: Option<&str>,
+        ) -> Result<Vec<u8>, String> {
+            self.answer(format!(
+                "gh {endpoint}?{} {}",
+                q(params),
+                accept.unwrap_or("")
+            ))
+        }
+        fn figma(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+            self.answer(format!("figma {path}?{}", q(query)))
+        }
+        fn download(&self, url: &str) -> Result<Vec<u8>, String> {
+            self.answer(format!("download {url}"))
+        }
+    }
+
+    fn server<'a>(reads: &[Connector], fake: &'a Fake) -> Connectors<'a> {
+        Connectors::new(
+            reads.to_vec(),
+            Some("acme/shop".into()),
+            fake,
+            vec!["s3cret-token-value".into()],
+        )
+    }
+
+    fn call(s: &Connectors, tool: &str, args: Value) -> Value {
+        s.handle(
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": { "name": tool, "arguments": args } })
+            .to_string(),
+        )
+        .unwrap()["result"]
+            .clone()
+    }
+
+    fn text(result: &Value) -> String {
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    #[test]
+    fn speaks_mcp_and_lists_only_the_ticked_reads() {
+        let fake = Fake::default();
+        let s = server(&[Connector::JiraIssue, Connector::FigmaImage], &fake);
+        let mut out = Vec::new();
+        let input = [
+            json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"resources/list"}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        s.serve(input.as_bytes(), &mut out);
+        let replies: Vec<Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        // The notification gets no reply.
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(replies[0]["result"]["serverInfo"]["name"], "devspace");
+        let names: Vec<&str> = list(&replies[1]["result"]["tools"])
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["jira_issue", "figma_image"]);
+        assert!(
+            list(&replies[1]["result"]["tools"]).all(|t| t["annotations"]["readOnlyHint"] == true)
+        );
+        assert_eq!(replies[2]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn refuses_reads_that_arent_ticked() {
+        let fake = Fake::default();
+        let s = server(&[Connector::JiraIssue], &fake);
+        let r = call(&s, "github_pr", json!({ "number": 1 }));
+        assert_eq!(r["isError"], true);
+        assert!(fake.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn reads_a_jira_issue_trimmed_and_masked() {
+        let fake = Fake::default().with(
+            "jira /rest/api/2/issue/DE-7?",
+            json!({
+                "key": "DE-7",
+                "fields": {
+                    "summary": "Wrong weekday",
+                    "description": "Token in the logs: s3cret-token-value",
+                    "status": { "name": "To Do" },
+                    "issuetype": { "name": "Bug" },
+                    "priority": null,
+                    "comment": { "comments": [{ "author": { "displayName": "Ann" }, "created": "2026-11-01", "body": "Seen on iOS" }] },
+                    "attachment": [{ "filename": "shot.png", "mimeType": "image/png", "size": 10, "content": "https://acme.atlassian.net/a/1" }],
+                    "issuelinks": [{ "type": { "name": "Blocks" }, "outwardIssue": { "key": "DE-8", "fields": { "summary": "Other" } } }],
+                }
+            }),
+        );
+        let s = server(&[Connector::JiraIssue], &fake);
+        let r = call(&s, "jira_issue", json!({ "key": "de-7" }));
+        assert_eq!(r["isError"], false);
+        let v: Value = serde_json::from_str(&text(&r)).unwrap();
+        assert_eq!(v["summary"], "Wrong weekday");
+        assert_eq!(v["status"], "To Do");
+        assert!(v.get("priority").is_none());
+        assert_eq!(v["comments"][0]["author"], "Ann");
+        assert_eq!(v["attachments"][0]["filename"], "shot.png");
+        assert_eq!(v["links"][0]["key"], "DE-8");
+        assert!(!text(&r).contains("s3cret-token-value"));
+        assert!(text(&r).contains("••••"));
+
+        let bad = call(&s, "jira_issue", json!({ "key": "../secrets" }));
+        assert_eq!(bad["isError"], true);
+    }
+
+    #[test]
+    fn shows_an_image_attachment_and_refuses_other_files() {
+        let fake = Fake::default()
+            .with(
+                "jira /rest/api/2/issue/DE-7?fields=attachment",
+                json!({ "fields": { "attachment": [
+                    { "filename": "shot.png", "mimeType": "image/png", "size": 3, "content": "https://acme.atlassian.net/a/1" },
+                    { "filename": "build.zip", "mimeType": "application/zip", "size": 3, "content": "https://acme.atlassian.net/a/2" },
+                ] } }),
+            )
+            .with("jira-download https://acme.atlassian.net/a/1", json!("png"));
+        let s = server(&[Connector::JiraAttachment], &fake);
+        let r = call(
+            &s,
+            "jira_attachment",
+            json!({ "key": "DE-7", "filename": "shot.png" }),
+        );
+        assert_eq!(r["content"][1]["type"], "image");
+        assert_eq!(r["content"][1]["mimeType"], "image/png");
+        let zip = call(
+            &s,
+            "jira_attachment",
+            json!({ "key": "DE-7", "filename": "build.zip" }),
+        );
+        assert_eq!(zip["isError"], true);
+    }
+
+    #[test]
+    fn falls_back_to_the_old_jira_search() {
+        let fake = Fake::default().with(
+            "jira /rest/api/2/search?",
+            json!({ "issues": [{ "key": "DE-1", "fields": { "summary": "A", "status": { "name": "Done" } } }] }),
+        );
+        let s = server(&[Connector::JiraSearch], &fake);
+        let r = call(
+            &s,
+            "jira_search",
+            json!({ "jql": "text ~ \"a\"", "limit": 500 }),
+        );
+        assert_eq!(r["isError"], false, "{}", text(&r));
+        assert!(text(&r).contains("DE-1"));
+        let calls = fake.calls.borrow();
+        assert!(calls[0].starts_with("jira /rest/api/2/search/jql?"));
+        assert!(calls[0].contains("maxResults=50"));
+    }
+
+    #[test]
+    fn github_reads_stay_in_the_clients_repository() {
+        let fake = Fake::default()
+            .with("gh search/code", json!({ "total_count": 1, "items": [{ "path": "src/a.ts", "text_matches": [{ "fragment": "weekday" }] }] }))
+            .with("gh repos/acme/shop/contents/src/a%20b.ts", json!("x"));
+        let s = server(&[Connector::GithubSearch, Connector::GithubFile], &fake);
+
+        let r = call(
+            &s,
+            "github_search",
+            json!({ "query": "weekday repo:other/secret ORG:other" }),
+        );
+        assert!(text(&r).contains("src/a.ts"));
+        assert!(fake.calls.borrow()[0].contains("q=weekday repo:acme/shop&"));
+
+        let r = call(
+            &s,
+            "github_file",
+            json!({ "path": "src/a b.ts", "ref": "main" }),
+        );
+        assert_eq!(r["isError"], false, "{}", text(&r));
+        for (path, r#ref) in [
+            ("../x", ""),
+            ("src//a", ""),
+            ("a", "main..dev"),
+            ("a", "$(x)"),
+        ] {
+            let r = call(&s, "github_file", json!({ "path": path, "ref": r#ref }));
+            assert_eq!(r["isError"], true, "{path} {ref}");
+        }
+
+        let no_repo = Connectors::new(vec![Connector::GithubPr], None, &fake, vec![]);
+        let r = call(&no_repo, "github_pr", json!({ "number": 4 }));
+        assert!(text(&r).contains("REPO_DIR"));
+    }
+
+    #[test]
+    fn reads_a_pull_request_with_its_threads() {
+        let fake = Fake::default()
+            .with("gh repos/acme/shop/pulls/4/files", json!([{ "filename": "a.ts", "status": "modified", "additions": 1, "deletions": 0, "patch": "x".repeat(10_000) }]))
+            .with("gh repos/acme/shop/pulls/4/reviews", json!([{ "user": { "login": "bo" }, "state": "CHANGES_REQUESTED", "body": "" }]))
+            .with("gh repos/acme/shop/pulls/4/comments", json!([{ "id": 9, "user": { "login": "bo" }, "path": "a.ts", "line": 3, "body": "Why?" }]))
+            .with("gh repos/acme/shop/issues/4/comments", json!([]))
+            .with("gh repos/acme/shop/pulls/4", json!({ "number": 4, "title": "Fix", "user": { "login": "al" }, "head": { "ref": "fix" }, "base": { "ref": "main" } }));
+        let s = server(&[Connector::GithubPr], &fake);
+        let r = call(&s, "github_pr", json!({ "number": "#4" }));
+        let v: Value = serde_json::from_str(&text(&r)).unwrap();
+        assert_eq!(v["title"], "Fix");
+        assert_eq!(v["review_comments"][0]["body"], "Why?");
+        assert!(v["reviews"][0].get("body").is_none());
+        assert!(v["files"][0]["patch"].as_str().unwrap().len() < 4_100);
+    }
+
+    #[test]
+    fn finds_figma_files_and_frames_from_links() {
+        let t = |file: &str, node: Option<&str>| {
+            let mut a = json!({ "file": file });
+            if let Some(n) = node {
+                a["node"] = json!(n);
+            }
+            figma_target(&a)
+        };
+        assert_eq!(
+            t(
+                "https://www.figma.com/design/AbCdEf123456/Shop?node-id=12-34&t=x",
+                None
+            )
+            .unwrap(),
+            ("AbCdEf123456".into(), Some("12:34".into()))
+        );
+        assert_eq!(
+            t(
+                "https://www.figma.com/design/AbCdEf123456/branch/BrAnCh654321/Shop",
+                Some("5:6")
+            )
+            .unwrap(),
+            ("BrAnCh654321".into(), Some("5:6".into()))
+        );
+        assert_eq!(
+            t("AbCdEf123456", None).unwrap(),
+            ("AbCdEf123456".into(), None)
+        );
+        assert!(t("https://example.com/x", None).is_err());
+        assert!(t("AbCdEf123456", Some("1:2&x=3")).is_err());
+    }
+
+    #[test]
+    fn draws_a_figma_frame_without_sending_the_token_to_the_image_host() {
+        let fake = Fake::default()
+            .with(
+                "figma /v1/images/AbCdEf123456?ids=1:2",
+                json!({ "images": { "1:2": "https://figma-alpha-api.s3.amazonaws.com/images/x" } }),
+            )
+            .with(
+                "download https://figma-alpha-api.s3.amazonaws.com/images/x",
+                json!("png"),
+            );
+        let s = server(&[Connector::FigmaImage], &fake);
+        let r = call(
+            &s,
+            "figma_image",
+            json!({ "file": "AbCdEf123456", "node": "1:2", "scale": 9 }),
+        );
+        assert_eq!(r["content"][1]["type"], "image", "{}", text(&r));
+        assert!(fake.calls.borrow()[0].contains("scale=4"));
+        let r = call(&s, "figma_image", json!({ "file": "AbCdEf123456" }));
+        assert_eq!(r["isError"], true);
+    }
+
+    #[test]
+    fn slims_figma_nodes() {
+        let v = slim_figma(&json!({
+            "id": "1:2", "name": "Card", "fillGeometry": [1, 2],
+            "children": [{ "id": "1:3", "characters": "Buy", "vectorNetwork": {} }],
+        }));
+        assert_eq!(
+            v,
+            json!({ "id": "1:2", "name": "Card", "children": [{ "id": "1:3", "characters": "Buy" }] })
+        );
+    }
+
+    #[test]
+    fn sends_the_jira_login_only_to_the_clients_jira() {
+        assert!(on_jira(
+            "https://acme.atlassian.net/rest/api/2/attachment/content/1",
+            "https://acme.atlassian.net/"
+        ));
+        assert!(!on_jira(
+            "https://acme.atlassian.net.evil.com/x",
+            "https://acme.atlassian.net"
+        ));
+        assert!(!on_jira("https://evil.com/x", "https://acme.atlassian.net"));
+    }
+
+    #[test]
+    fn parses_its_arguments() {
+        let a = |s: &[&str]| Args::parse(&s.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let ok = a(&[
+            "--manifest",
+            "m.json",
+            "--client",
+            "acme",
+            "--reads",
+            "jiraIssue,githubPr",
+            "--repo",
+            "acme/shop",
+        ])
+        .unwrap();
+        assert_eq!(ok.reads, [Connector::JiraIssue, Connector::GithubPr]);
+        assert!(a(&["--manifest", "m", "--client", "c", "--reads", "jiraWrite"]).is_err());
+        assert!(
+            a(&[
+                "--manifest",
+                "m",
+                "--client",
+                "c",
+                "--reads",
+                "",
+                "--repo",
+                "a/../b"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn caps_long_text() {
+        let long = "é".repeat(50_000);
+        let c = cap(&long, MAX_TEXT);
+        assert!(c.len() < MAX_TEXT + 100);
+        assert!(c.contains("cut:"));
+    }
+}

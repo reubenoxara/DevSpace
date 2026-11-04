@@ -295,6 +295,7 @@ export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles 
       context: { ticket: true, images: true },
       permissions: "readOnly",
       extraTools: [],
+      connectors: [],
       model: null,
       effort: null,
       maxTurns: 40,
@@ -305,7 +306,7 @@ export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles 
     files: [
       { path: "agent.json", text: json, version: "1-100" },
       { path: "SKILL.md", text: "# Bug triage\n\nFind the cause.\n", version: "2-30" },
-      { path: "helpers/checker.md", text: "---\nname: checker\n---\n", version: "3-20" },
+      { path: "subagents/checker.md", text: "---\nname: checker\n---\n", version: "3-20" },
     ],
     guardrails: [
       { label: "Sandbox", detail: "Every command runs in Claude Code's sandbox." },

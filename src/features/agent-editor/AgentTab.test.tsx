@@ -74,7 +74,28 @@ describe("Agent tab", () => {
     expect(JSON.parse(changes[0].text!)).toMatchObject({ name: "Triage", permissions: "edit" });
   });
 
-  it("edits the skill, adds a helper and removes one", async () => {
+  it("ticks connectors' reads, kept in order in agent.json", async () => {
+    const user = userEvent.setup();
+    renderApp(PAGE);
+
+    const figma = within(await screen.findByRole("group", { name: "Figma" }));
+    await user.click(figma.getByRole("checkbox", { name: "Frame images" }));
+    const jira = within(screen.getByRole("group", { name: "Jira" }));
+    await user.click(jira.getByRole("checkbox", { name: "Issues" }));
+    expect(jira.getByRole("checkbox", { name: "Issues" })).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent(
+      '+ "connectors": ["jiraIssue", "figmaImage"],',
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    const changes = ipc.saveAgentFiles.mock.calls[0][2];
+    expect(JSON.parse(changes[0].text!).connectors).toEqual(["jiraIssue", "figmaImage"]);
+  });
+
+  it("edits the skill, adds a sub-agent and removes one", async () => {
     const user = userEvent.setup();
     renderApp(PAGE);
     const nav = await screen.findByRole("navigation", { name: "Agent files" });
@@ -82,14 +103,14 @@ describe("Agent tab", () => {
     await user.click(within(nav).getByRole("button", { name: "Skill" }));
     await user.type(screen.getByRole("textbox", { name: "SKILL.md" }), "More.");
 
-    await user.click(within(nav).getByRole("button", { name: "Add helper" }));
-    await user.type(within(nav).getByLabelText("New helper's name"), "Bad Name");
+    await user.click(within(nav).getByRole("button", { name: "Add sub-agent" }));
+    await user.type(within(nav).getByLabelText("New sub-agent's name"), "Bad Name");
     expect(within(nav).getByText("Lowercase letters, digits and dashes.")).toBeInTheDocument();
-    const input = within(nav).getByLabelText("New helper's name");
+    const input = within(nav).getByLabelText("New sub-agent's name");
     await user.clear(input);
     await user.type(input, "spec-reviewer{Enter}");
     expect(
-      (screen.getByRole("textbox", { name: "helpers/spec-reviewer.md" }) as HTMLTextAreaElement)
+      (screen.getByRole("textbox", { name: "subagents/spec-reviewer.md" }) as HTMLTextAreaElement)
         .value,
     ).toContain("name: spec-reviewer");
 
@@ -106,8 +127,8 @@ describe("Agent tab", () => {
     const changes = ipc.saveAgentFiles.mock.calls[0][2];
     expect(changes.map((c) => [c.path, c.version, c.text === null])).toEqual([
       ["SKILL.md", "2-30", false],
-      ["helpers/spec-reviewer.md", "missing", false],
-      ["helpers/checker.md", "3-20", true],
+      ["subagents/spec-reviewer.md", "missing", false],
+      ["subagents/checker.md", "3-20", true],
     ]);
   });
 

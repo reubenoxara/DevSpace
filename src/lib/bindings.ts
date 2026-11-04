@@ -170,6 +170,29 @@ export type AgentChange_Serialize = {
 	text: string | null,
 };
 
+/**  One read a connector offers. None of them can write. */
+export type AgentConnector = 
+/**  A Jira issue: fields, description, comments, attachments, links. */
+"jiraIssue" | 
+/**  Issues matching a JQL search. */
+"jiraSearch" | 
+/**  One of an issue's attachments: an image, or text. */
+"jiraAttachment" | 
+/**  A pull request with its files, reviews and comments. */
+"githubPr" | 
+/**  An issue with its comments. */
+"githubIssue" | 
+/**  A file of the client's repository at any branch or commit. */
+"githubFile" | 
+/**  Code search in the client's repository. */
+"githubSearch" | 
+/**  A Figma file's pages and frames. */
+"figmaFile" | 
+/**  One Figma frame or layer: its layers, text and layout. */
+"figmaNode" | 
+/**  A Figma frame drawn as a PNG. */
+"figmaImage";
+
 export type AgentContext = AgentContext_Serialize | AgentContext_Deserialize;
 
 export type AgentContext_Deserialize = {
@@ -207,6 +230,12 @@ export type AgentDef_Deserialize = {
 	permissions?: AgentPermissions,
 	/**  Tools it may use beyond its permissions, e.g. `Bash(composer:*)`. */
 	extraTools?: string[],
+	/**
+	 *  Read-only Jira, GitHub and Figma reads it may make while it runs,
+	 *  served by DevSpace with the client's logins (the agent never holds a
+	 *  token).
+	 */
+	connectors?: AgentConnector[],
 	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
 	model?: string | null,
 	effort?: string | null,
@@ -241,6 +270,12 @@ export type AgentDef_Serialize = {
 	permissions: AgentPermissions,
 	/**  Tools it may use beyond its permissions, e.g. `Bash(composer:*)`. */
 	extraTools: string[],
+	/**
+	 *  Read-only Jira, GitHub and Figma reads it may make while it runs,
+	 *  served by DevSpace with the client's logins (the agent never holds a
+	 *  token).
+	 */
+	connectors: AgentConnector[],
 	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
 	model: string | null,
 	effort: string | null,
@@ -258,7 +293,7 @@ export type AgentDef_Serialize = {
 };
 
 export type AgentFile = {
-	/**  Relative to the agent's folder, e.g. `helpers/spec-reviewer.md`. */
+	/**  Relative to the agent's folder, e.g. `subagents/spec-reviewer.md`. */
 	path: string,
 	text: string,
 	/**  Changes whenever the file does; `missing` when it doesn't exist. */
@@ -283,7 +318,7 @@ export type AgentFiles_Deserialize = {
 	 *  DevSpace into something that isn't a valid agent.
 	 */
 	outside?: string | null,
-	/**  `agent.json`, `SKILL.md`, then helpers and extra skills by name. */
+	/**  `agent.json`, `SKILL.md`, then sub-agents and extra skills by name. */
 	files: AgentFile[],
 	/**  What every run of it gets, whatever its files say. */
 	guardrails: Guardrail[],
@@ -304,7 +339,7 @@ export type AgentFiles_Serialize = {
 	 *  DevSpace into something that isn't a valid agent.
 	 */
 	outside: string | null,
-	/**  `agent.json`, `SKILL.md`, then helpers and extra skills by name. */
+	/**  `agent.json`, `SKILL.md`, then sub-agents and extra skills by name. */
 	files: AgentFile[],
 	/**  What every run of it gets, whatever its files say. */
 	guardrails: Guardrail[],

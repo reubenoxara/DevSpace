@@ -1,5 +1,5 @@
 //! Runner agents: DevSpace's own agents, each a folder with `agent.json`,
-//! `SKILL.md` and named helpers, run by DevSpace's runner (`run.rs`) with
+//! `SKILL.md` and named sub-agents, run by DevSpace's runner (`run.rs`) with
 //! every guardrail the hand-written agents carry in Bash.
 //!
 //! A manifest names its agents with `agents` (e.g. `"*/agent.json"`), and
@@ -8,6 +8,7 @@
 //! <client> [--target <KEY|prN>]`. So an agent run is an ordinary run: in
 //! Runs, stoppable, schedulable, notified, with its output masked.
 
+pub mod connect;
 pub mod edit;
 pub mod run;
 
@@ -43,6 +44,11 @@ pub struct AgentDef {
     /// Tools it may use beyond its permissions, e.g. `Bash(composer:*)`.
     #[serde(default)]
     pub extra_tools: Vec<String>,
+    /// Read-only Jira, GitHub and Figma reads it may make while it runs,
+    /// served by DevSpace with the client's logins (the agent never holds a
+    /// token).
+    #[serde(default)]
+    pub connectors: Vec<Connector>,
     /// Claude Code's `--model` and `--effort`; Claude Code's defaults when empty.
     #[serde(default)]
     pub model: Option<String>,
@@ -106,6 +112,103 @@ pub enum Permissions {
     #[default]
     ReadOnly,
     Edit,
+}
+
+/// One read a connector offers. None of them can write.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type, JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "AgentConnector")]
+pub enum Connector {
+    /// A Jira issue: fields, description, comments, attachments, links.
+    JiraIssue,
+    /// Issues matching a JQL search.
+    JiraSearch,
+    /// One of an issue's attachments: an image, or text.
+    JiraAttachment,
+    /// A pull request with its files, reviews and comments.
+    GithubPr,
+    /// An issue with its comments.
+    GithubIssue,
+    /// A file of the client's repository at any branch or commit.
+    GithubFile,
+    /// Code search in the client's repository.
+    GithubSearch,
+    /// A Figma file's pages and frames.
+    FigmaFile,
+    /// One Figma frame or layer: its layers, text and layout.
+    FigmaNode,
+    /// A Figma frame drawn as a PNG.
+    FigmaImage,
+}
+
+impl Connector {
+    pub const ALL: [Connector; 10] = [
+        Connector::JiraIssue,
+        Connector::JiraSearch,
+        Connector::JiraAttachment,
+        Connector::GithubPr,
+        Connector::GithubIssue,
+        Connector::GithubFile,
+        Connector::GithubSearch,
+        Connector::FigmaFile,
+        Connector::FigmaNode,
+        Connector::FigmaImage,
+    ];
+
+    /// The tool's name in the connector server, e.g. `jira_issue`.
+    pub fn tool(self) -> &'static str {
+        match self {
+            Connector::JiraIssue => "jira_issue",
+            Connector::JiraSearch => "jira_search",
+            Connector::JiraAttachment => "jira_attachment",
+            Connector::GithubPr => "github_pr",
+            Connector::GithubIssue => "github_issue",
+            Connector::GithubFile => "github_file",
+            Connector::GithubSearch => "github_search",
+            Connector::FigmaFile => "figma_file",
+            Connector::FigmaNode => "figma_node",
+            Connector::FigmaImage => "figma_image",
+        }
+    }
+
+    /// `jiraIssue`, as written in `agent.json` and on the command line.
+    pub fn id(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default()
+    }
+
+    pub fn from_id(id: &str) -> Option<Connector> {
+        Connector::ALL.into_iter().find(|c| c.id() == id)
+    }
+
+    /// The tool as Claude Code names it: `mcp__devspace__jira_issue`.
+    pub fn allowed_tool(self) -> String {
+        format!("mcp__{}__{}", connect::SERVER, self.tool())
+    }
+
+    pub fn service(self) -> Service {
+        match self {
+            Connector::JiraIssue | Connector::JiraSearch | Connector::JiraAttachment => {
+                Service::Jira
+            }
+            Connector::GithubPr
+            | Connector::GithubIssue
+            | Connector::GithubFile
+            | Connector::GithubSearch => Service::Github,
+            Connector::FigmaFile | Connector::FigmaNode | Connector::FigmaImage => Service::Figma,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    Jira,
+    Github,
+    Figma,
 }
 
 /// An agent found under a manifest's `agents` glob.

@@ -1,6 +1,6 @@
 //! The Agent tab: reading, saving and creating runner agents' own files.
 //!
-//! Only an agent's `agent.json`, `SKILL.md`, `helpers/<name>.md` (named helper
+//! Only an agent's `agent.json`, `SKILL.md`, `subagents/<name>.md` (named sub-agent
 //! agents) and `skills/<name>.md` (extra skills) are ever read or written, in
 //! the agent's folder under its project's `agents` glob. Never the runner,
 //! never jira-pickup or code-review, never a symlink. Every save names the
@@ -67,7 +67,7 @@ pub struct AgentFiles {
     /// Why the form can't represent `agent.json`: it was edited outside
     /// DevSpace into something that isn't a valid agent.
     pub outside: Option<String>,
-    /// `agent.json`, `SKILL.md`, then helpers and extra skills by name.
+    /// `agent.json`, `SKILL.md`, then sub-agents and extra skills by name.
     pub files: Vec<AgentFile>,
     /// What every run of it gets, whatever its files say.
     pub guardrails: Vec<Guardrail>,
@@ -76,7 +76,7 @@ pub struct AgentFiles {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentFile {
-    /// Relative to the agent's folder, e.g. `helpers/spec-reviewer.md`.
+    /// Relative to the agent's folder, e.g. `subagents/spec-reviewer.md`.
     pub path: String,
     pub text: String,
     /// Changes whenever the file does; `missing` when it doesn't exist.
@@ -138,13 +138,13 @@ fn agent_dir(project: &Project, manifest: &Manifest, id: &str) -> EditResult<Pat
     Ok(dir)
 }
 
-/// `agent.json`, `SKILL.md`, `helpers/<slug>.md` or `skills/<slug>.md`.
+/// `agent.json`, `SKILL.md`, `subagents/<slug>.md` or `skills/<slug>.md`.
 fn allowed_path(path: &str) -> bool {
     if path == "agent.json" || path == "SKILL.md" {
         return true;
     }
     match path.split_once('/') {
-        Some(("helpers" | "skills", name)) => name
+        Some(("subagents" | "skills", name)) => name
             .strip_suffix(".md")
             .is_some_and(|stem| is_slug(stem) && !stem.contains('/')),
         _ => false,
@@ -181,7 +181,7 @@ fn read_file(dir: &Path, rel: &str) -> EditResult<AgentFile> {
     })
 }
 
-/// The `.md` files in `helpers/` or `skills/` with slug names, by name.
+/// The `.md` files in `subagents/` or `skills/` with slug names, by name.
 fn listed(dir: &Path, sub: &str) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir.join(sub)) else {
         return Vec::new();
@@ -218,7 +218,7 @@ pub fn file_path(
 pub fn read(project: &Project, manifest: &Manifest, id: &str) -> EditResult<AgentFiles> {
     let dir = agent_dir(project, manifest, id)?;
     let mut paths = vec!["agent.json".to_string(), "SKILL.md".to_string()];
-    paths.extend(listed(&dir, "helpers"));
+    paths.extend(listed(&dir, "subagents"));
     paths.extend(listed(&dir, "skills"));
     let files = paths
         .iter()
@@ -251,7 +251,7 @@ pub fn save(
     for c in changes {
         if !allowed_path(&c.path) {
             return Err(EditError::Invalid(format!(
-                "DevSpace only edits agent.json, SKILL.md, helpers/<name>.md and skills/<name>.md, not `{}`.",
+                "DevSpace only edits agent.json, SKILL.md, subagents/<name>.md and skills/<name>.md, not `{}`.",
                 c.path
             )));
         }
@@ -430,8 +430,8 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
         g("Tools", tools.join(", ")),
         g("Never allowed", DENIED_TOOLS.join(", ")),
         g(
-            "No MCP servers",
-            "Only Claude Code's own tools, the agent's skill and its helpers.".into(),
+            "Connectors only",
+            "No MCP servers but DevSpace's own read-only Jira, GitHub and Figma reads, and only those ticked in Settings. DevSpace makes each read with the client's logins; nothing can write, and secret values are masked in what comes back.".into(),
         ),
         g(
             "Never publishes",
@@ -447,7 +447,7 @@ mod tests {
     fn setup() -> (tempfile::TempDir, Project, Manifest) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("agents");
-        fs::create_dir_all(root.join("triage/helpers")).unwrap();
+        fs::create_dir_all(root.join("triage/subagents")).unwrap();
         fs::write(
             root.join("triage/agent.json"),
             r#"{"name":"Triage","reportFields":["size"]}"#,
@@ -455,11 +455,11 @@ mod tests {
         .unwrap();
         fs::write(root.join("triage/SKILL.md"), "# Triage\n").unwrap();
         fs::write(
-            root.join("triage/helpers/checker.md"),
+            root.join("triage/subagents/checker.md"),
             "---\nname: checker\n---\n",
         )
         .unwrap();
-        fs::write(root.join("triage/helpers/Not A Slug.md"), "x").unwrap();
+        fs::write(root.join("triage/subagents/Not A Slug.md"), "x").unwrap();
         fs::write(root.join("triage/notes.txt"), "not listed").unwrap();
         let manifest: Manifest = serde_json::from_value(serde_json::json!({
             "id": "agents", "name": "Agents", "agents": "*/agent.json",
@@ -500,7 +500,7 @@ mod tests {
         let (_tmp, project, manifest) = setup();
         let files = read(&project, &manifest, "triage").unwrap();
         let paths: Vec<_> = files.files.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, ["agent.json", "SKILL.md", "helpers/checker.md"]);
+        assert_eq!(paths, ["agent.json", "SKILL.md", "subagents/checker.md"]);
         assert_eq!(files.def.as_ref().unwrap().report_fields, ["size"]);
         assert!(files.outside.is_none());
         let labels: Vec<_> = files.guardrails.iter().map(|g| g.label.as_str()).collect();
@@ -566,8 +566,8 @@ mod tests {
         for (path, text) in [
             ("run.sh", Some("rm -rf /")),
             ("../other/SKILL.md", Some("x")),
-            ("helpers/../../x.md", Some("x")),
-            ("helpers/a/b.md", Some("x")),
+            ("subagents/../../x.md", Some("x")),
+            ("subagents/a/b.md", Some("x")),
             ("SKILL.md", None),
         ] {
             assert!(
@@ -583,7 +583,7 @@ mod tests {
             &[
                 change(&files, "SKILL.md", Some("# New\n")),
                 change(&files, "skills/style.md", Some("# Style\n")),
-                change(&files, "helpers/checker.md", None),
+                change(&files, "subagents/checker.md", None),
             ],
         )
         .unwrap();
@@ -592,7 +592,7 @@ mod tests {
             fs::read_to_string(dir.join("skills/style.md")).unwrap(),
             "# Style\n"
         );
-        assert!(!dir.join("helpers/checker.md").exists());
+        assert!(!dir.join("subagents/checker.md").exists());
         let paths: Vec<_> = saved.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["agent.json", "SKILL.md", "skills/style.md"]);
 

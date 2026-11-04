@@ -30,26 +30,29 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { TagInput } from "@/components/ui/tag-input";
 import { toast } from "@/components/ui/toast-store";
 import { CodeEditor } from "@/features/config/CodeEditor";
 import { ConflictBanner } from "@/features/config/ConflictBanner";
 import { DiffView } from "@/features/outputs/DiffView";
-import { IpcError, ipc, type AgentDef, type AgentFiles } from "@/lib/ipc";
+import { IpcError, ipc, type AgentConnector, type AgentDef, type AgentFiles } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
+  CONNECTOR_GROUPS,
   checkDef,
   formatAgentJson,
-  helperTemplate,
   isSlug,
   sameDef,
   skillTemplate,
+  subagentTemplate,
+  toggleConnector,
   unifiedDiff,
 } from "./model";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
 
-/** A runner agent's own files: its settings, skill, helpers and extra skills. */
+/** A runner agent's own files: its settings, skill, sub-agents and extra skills. */
 export function AgentTab({ projectId, agentId }: { projectId: string; agentId: string }) {
   const query = useAgentFiles(projectId, agentId);
   if (query.isPending) return <Skeleton className="h-96 w-full" />;
@@ -116,7 +119,7 @@ function AgentEditor({
     ...files.files.map((f) => f.path).filter((p) => p !== "agent.json"),
     ...Object.keys(drafts).filter((p) => !original.has(p)),
   ];
-  const helpers = docs.filter((p) => p.startsWith("helpers/")).sort();
+  const subagents = docs.filter((p) => p.startsWith("subagents/")).sort();
   const skills = docs.filter((p) => p.startsWith("skills/")).sort();
 
   const discard = () => {
@@ -128,11 +131,11 @@ function AgentEditor({
     }
   };
 
-  const add = (folder: "helpers" | "skills", name: string) => {
+  const add = (folder: "subagents" | "skills", name: string) => {
     const path = `${folder}/${name}.md`;
     setDrafts((d) => ({
       ...d,
-      [path]: folder === "helpers" ? helperTemplate(name) : skillTemplate(name),
+      [path]: folder === "subagents" ? subagentTemplate(name) : skillTemplate(name),
     }));
     setSelected(path);
   };
@@ -197,14 +200,14 @@ function AgentEditor({
             </NavItem>
           </NavGroup>
           <FileGroup
-            title="Helpers"
-            folder="helpers"
-            paths={helpers}
+            title="Sub-agents"
+            folder="subagents"
+            paths={subagents}
             selected={selected}
             drafts={drafts}
             changed={changedPaths}
             onSelect={setSelected}
-            onAdd={(name) => add("helpers", name)}
+            onAdd={(name) => add("subagents", name)}
           />
           <FileGroup
             title="Extra skills"
@@ -354,7 +357,7 @@ function FileGroup({
   onAdd,
 }: {
   title: string;
-  folder: "helpers" | "skills";
+  folder: "subagents" | "skills";
   paths: string[];
   selected: string;
   drafts: Record<string, string | null>;
@@ -372,7 +375,7 @@ function FileGroup({
       : taken
         ? "That name is taken."
         : null;
-  const noun = folder === "helpers" ? "helper" : "skill";
+  const noun = folder === "subagents" ? "sub-agent" : "skill";
 
   return (
     <NavGroup title={title}>
@@ -403,7 +406,7 @@ function FileGroup({
           <Input
             autoFocus
             aria-label={`New ${noun}'s name`}
-            placeholder={folder === "helpers" ? "spec-reviewer" : "house-style"}
+            placeholder={folder === "subagents" ? "spec-reviewer" : "house-style"}
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
@@ -428,8 +431,8 @@ function FileGroup({
 const FILE_HINTS: Record<string, string> = {
   "SKILL.md":
     "What the agent does. It's run as a skill with the arguments the runner gives it: ticket, images, report and fields.",
-  helpers:
-    "A named helper the agent can hand work to. Its front matter names it and the tools it may use; it runs inside the same guardrails.",
+  subagents:
+    "A named sub-agent the agent can hand work to. Its front matter names it and the tools it may use; it runs inside the same guardrails.",
   skills: "Another skill the agent may use when it needs it, inside the same guardrails.",
 };
 
@@ -601,6 +604,7 @@ function SettingsForm({
           />
         )}
       </Field>
+      <Connectors value={def.connectors} onChange={(connectors) => set({ connectors })} />
       <Field
         label="Report fields"
         hint="Lines the report must start with, e.g. size and cause, checked after each run."
@@ -677,6 +681,69 @@ function SettingsForm({
         )}
       </Field>
     </section>
+  );
+}
+
+function Connectors({
+  value,
+  onChange,
+}: {
+  value: AgentConnector[];
+  onChange: (connectors: AgentConnector[]) => void;
+}) {
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className="mb-1.5 text-sm font-medium text-fg">Connectors</legend>
+      <div className="flex flex-col divide-y divide-border rounded-md border border-border">
+        {CONNECTOR_GROUPS.map((group) => (
+          <div
+            key={group.service}
+            role="group"
+            aria-label={group.service}
+            className="flex flex-col gap-2 px-3 py-2.5"
+          >
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="text-sm text-fg">{group.service}</span>
+              <span className="text-xs text-fg-subtle">{group.hint}</span>
+            </div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {group.reads.map((read) => (
+                <ConnectorRead
+                  key={read.id}
+                  label={read.label}
+                  checked={value.includes(read.id)}
+                  onChange={(on) => onChange(toggleConnector(value, read.id, on))}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-fg-muted">
+        Reads the agent can make while it runs. DevSpace makes each one with the client's logins, so
+        the agent never holds a token; none of them can write.
+      </p>
+    </fieldset>
+  );
+}
+
+function ConnectorRead({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2">
+      <Checkbox id={id} checked={checked} onCheckedChange={(c) => onChange(c === true)} />
+      <label htmlFor={id} className="text-sm text-fg-muted">
+        {label}
+      </label>
+    </div>
   );
 }
 

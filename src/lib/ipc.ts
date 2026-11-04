@@ -6,6 +6,7 @@ import {
   commands,
   events,
   type AgentChange_Serialize,
+  type AgentConnector,
   type AgentDef_Serialize,
   type AgentFiles_Serialize,
   type AgentSession_Serialize,
@@ -232,6 +233,7 @@ export type AgentSession = AgentSession_Serialize;
 export type AgentFiles = AgentFiles_Serialize;
 export type AgentDef = AgentDef_Serialize;
 export type AgentChange = AgentChange_Serialize;
+export type { AgentConnector };
 export type SessionView = SessionView_Serialize;
 export type AgentView = AgentView_Serialize;
 export type CallView = CallView_Serialize;
