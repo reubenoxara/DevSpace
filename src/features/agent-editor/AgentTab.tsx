@@ -431,6 +431,7 @@ function AgentEditor({
             <div className="flex flex-col gap-4">
               <AgentCanvas
                 projectId={projectId}
+                agentId={files.id}
                 def={def}
                 paths={docs}
                 textOf={textOf}

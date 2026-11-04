@@ -47,6 +47,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::outputs::open_url,
             commands::agentlogs::list_agent_sessions,
             commands::agentlogs::agent_session,
+            commands::agentlogs::agent_last_run,
             commands::agents::agent_files,
             commands::agents::save_agent_files,
             commands::agents::create_agent,

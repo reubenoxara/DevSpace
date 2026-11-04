@@ -47,6 +47,11 @@ export const commands = {
 	 *  login-shell environment's and the project's dotenv secrets masked.
 	 */
 	agentSession: (projectId: string, id: string) => typedError<SessionView_Serialize, AppError>(__TAURI_INVOKE("agent_session", { projectId, id })),
+	/**
+	 *  What an agent's latest session used, part by part, for its canvas: counts
+	 *  and names only, never the log's text.
+	 */
+	agentLastRun: (projectId: string, agentId: string) => typedError<LastRun_Serialize | null, AppError>(__TAURI_INVOKE("agent_last_run", { projectId, agentId })),
 	/**  An agent's files, its form and the guardrails every run of it gets. */
 	agentFiles: (projectId: string, agentId: string) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("agent_files", { projectId, agentId })),
 	/**  Writes or removes an agent's files, each opened at the version given. */
@@ -967,6 +972,32 @@ export type JsonView_Serialize = {
 	text: string | null,
 	/**  Secret-looking keys that kept the text from being sent. */
 	secretKeys: string[],
+};
+
+export type LastRun = LastRun_Serialize | LastRun_Deserialize;
+
+export type LastRun_Deserialize = {
+	/**  The session, for a link to its Agent view. */
+	sessionId: string,
+	runId?: string | null,
+	startedAt?: string | null,
+	finished: boolean,
+	isError: boolean,
+	costUsd?: number | null,
+	turns?: number | null,
+	uses: Use[],
+};
+
+export type LastRun_Serialize = {
+	/**  The session, for a link to its Agent view. */
+	sessionId: string,
+	runId: string | null,
+	startedAt: string | null,
+	finished: boolean,
+	isError: boolean,
+	costUsd: number | null,
+	turns: number | null,
+	uses: Use[],
 };
 
 export type LoginStatus = "off" | "on" | 
@@ -2091,6 +2122,17 @@ export type Tool_Serialize = {
 };
 
 export type Trigger = "manual" | "schedule" | "tray";
+
+/**  How often one thing was used in the run, and how often it was refused. */
+export type Use = {
+	/**
+	 *  What was used: `tool:Read`, `mcp:jira_issue`, `file:routes.sh` (a
+	 *  custom tool), `skill:pstack:interrogate`, `subagent:devspace-agent:checker`.
+	 */
+	key: string,
+	calls: number,
+	refused: number,
+};
 
 /**  An agent that uses a service, and how. */
 export type UsedBy = {

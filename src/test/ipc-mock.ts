@@ -13,6 +13,7 @@ import type {
   PluginLibrary,
   PluginUpdate,
   RunRefusals,
+  LastRun,
   ToolLibrary,
   ConnectorInfo,
   ConnectorServiceId,
@@ -105,6 +106,7 @@ export const ipc = {
   openAgentFile:
     vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
   runRefusals: vi.fn<(id: string) => Promise<RunRefusals | null>>(),
+  agentLastRun: vi.fn<(projectId: string, agentId: string) => Promise<LastRun | null>>(),
   toolLibrary: vi.fn<(projectId: string) => Promise<ToolLibrary>>(),
   connectorLibrary: vi.fn<(projectId: string) => Promise<ConnectorInfo[]>>(),
   testConnector:
@@ -220,6 +222,7 @@ export function resetIpc() {
   ipc.createAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.runRefusals.mockReset().mockResolvedValue(null);
+  ipc.agentLastRun.mockReset().mockResolvedValue(null);
   ipc.pickFile.mockReset().mockResolvedValue(null);
   ipc.toolLibrary
     .mockReset()

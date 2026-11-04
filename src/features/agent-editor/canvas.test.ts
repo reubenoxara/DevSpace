@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { makeAgentFiles, makeCustomTool, makePlugin } from "@/test/fixtures";
-import { canvasLayout, chipRows, draggableTools, subagentTools, withSubagentTool } from "./canvas";
+import {
+  boxUse,
+  canvasLayout,
+  chipRows,
+  draggableTools,
+  subagentTools,
+  withSubagentTool,
+} from "./canvas";
 
 const def = makeAgentFiles().def!;
 
@@ -108,5 +115,53 @@ describe("sub-agents' tools", () => {
       draggableTools({ ...def, connectors: { githubPr: "during", jiraIssue: "before" } }),
     ).toEqual(["Read", "Grep", "Glob", "Bash", "mcp__devspace__github_pr"]);
     expect(draggableTools({ ...def, permissions: "edit" })).toContain("Edit");
+  });
+});
+
+describe("the last run on the canvas", () => {
+  it("counts each box's use, and leaves boxes it can't apply to alone", () => {
+    const layout = canvasLayout(
+      {
+        ...def,
+        connectors: { jiraIssue: "during", jiraSearch: "during" },
+        tools: ["routes.sh"],
+        plugins: [{ name: "pstack" }],
+      },
+      ["SKILL.md", "subagents/checker.md", "skills/style.md"],
+      () => "",
+      [],
+      [],
+    );
+    const run = {
+      sessionId: "bug-triage/out/logs/x.jsonl",
+      runId: "r1",
+      startedAt: null,
+      finished: true,
+      isError: false,
+      costUsd: 0.48,
+      turns: 18,
+      uses: [
+        { key: "tool:Read", calls: 7, refused: 0 },
+        { key: "tool:Bash", calls: 3, refused: 1 },
+        { key: "mcp:jira_issue", calls: 2, refused: 0 },
+        { key: "file:routes.sh", calls: 1, refused: 0 },
+        { key: "skill:pstack:interrogate", calls: 1, refused: 0 },
+        { key: "subagent:pstack:poteto-agent", calls: 1, refused: 0 },
+        { key: "subagent:devspace-agent:checker", calls: 2, refused: 0 },
+      ],
+    };
+    const use = (key: string) =>
+      boxUse(
+        layout.boxes.find((b) => b.key === key)!,
+        run,
+      );
+    expect(use("tools")).toEqual({ calls: 10, refused: 1 });
+    expect(use("connector-Jira")).toEqual({ calls: 2, refused: 0 });
+    expect(use("tool-routes.sh")).toEqual({ calls: 1, refused: 0 });
+    expect(use("plugin-pstack")).toEqual({ calls: 2, refused: 0 });
+    expect(use("subagents/checker.md")).toEqual({ calls: 2, refused: 0 });
+    expect(use("skills/style.md")).toEqual({ calls: 0, refused: 0 });
+    expect(use("ticket")).toBeNull();
+    expect(use("SKILL.md")).toBeNull();
   });
 });

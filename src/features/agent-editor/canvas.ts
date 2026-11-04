@@ -1,4 +1,4 @@
-import type { AgentDef, PluginInfo, ToolInfo } from "@/lib/ipc";
+import type { AgentDef, LastRun, PluginInfo, ToolInfo } from "@/lib/ipc";
 import { CONNECTOR_GROUPS, duringReads, pluginItemIds } from "./model";
 
 /** What a box opens in the side panel: a panel name or a file path. */
@@ -326,4 +326,41 @@ export function canvasLayout(
 
   const bottom = Math.max(frame.y + frame.h, ...boxes.map((b) => b.y + b.h));
   return { boxes, links, frame, width: OUT_X + BOX_W + 2, height: bottom + 8 };
+}
+
+/** How a box was used in the last run: `null` for boxes it doesn't apply to. */
+export type BoxUse = { calls: number; refused: number };
+
+const BASE_TOOL_NAMES = ["Read", "Grep", "Glob", "Bash", "Edit", "Write", "MultiEdit", "LS"];
+
+/** What the last run used of `box`, from its counts by key. */
+export function boxUse(box: Box, run: LastRun): BoxUse | null {
+  const sum = (match: (key: string) => boolean): BoxUse =>
+    run.uses
+      .filter((u) => match(u.key))
+      .reduce((a, u) => ({ calls: a.calls + u.calls, refused: a.refused + u.refused }), {
+        calls: 0,
+        refused: 0,
+      });
+  switch (box.kind) {
+    case "connector": {
+      const group = CONNECTOR_GROUPS.find((g) => box.key === `connector-${g.service}`);
+      const tools = (group?.reads ?? []).map((r) => `mcp:${connectorTool(r.id)}`);
+      return sum((k) => tools.includes(k));
+    }
+    case "tools":
+      return sum((k) => BASE_TOOL_NAMES.some((t) => k === `tool:${t}`));
+    case "customTool":
+      return sum((k) => k === `file:${box.label}`);
+    case "subagent":
+      return sum((k) => k === `subagent:devspace-agent:${box.label}`);
+    case "extraSkill":
+      return sum((k) => k === `skill:devspace-agent:${box.label}`);
+    case "plugin":
+      return sum(
+        (k) => k.startsWith(`skill:${box.label}:`) || k.startsWith(`subagent:${box.label}:`),
+      );
+    default:
+      return null;
+  }
 }

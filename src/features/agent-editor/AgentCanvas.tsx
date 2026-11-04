@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Link } from "react-router";
 import {
   Bot,
   BookOpen,
@@ -16,10 +17,20 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import type { AgentDef } from "@/lib/ipc";
+import { Switch } from "@/components/ui/switch";
+import { sessionPath } from "@/features/agents/format";
+import { formatRelative } from "@/features/runs/format";
+import type { AgentDef, LastRun } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
-import { canvasLayout, type Box, type BoxKind, type CanvasTarget } from "./canvas";
-import { usePluginLibrary, useToolLibrary } from "./queries";
+import {
+  boxUse,
+  canvasLayout,
+  type Box,
+  type BoxKind,
+  type BoxUse,
+  type CanvasTarget,
+} from "./canvas";
+import { useAgentLastRun, usePluginLibrary, useToolLibrary } from "./queries";
 
 const ICONS: Record<BoxKind, LucideIcon> = {
   ticket: Ticket,
@@ -48,6 +59,7 @@ const TOOL_TYPE = "application/x-devspace-tool";
  */
 export function AgentCanvas({
   projectId,
+  agentId,
   def,
   paths,
   textOf,
@@ -57,6 +69,7 @@ export function AgentCanvas({
   onAddTool,
 }: {
   projectId: string;
+  agentId: string;
   def: AgentDef;
   paths: string[];
   textOf: (path: string) => string;
@@ -85,64 +98,126 @@ export function AgentCanvas({
     return () => observer.disconnect();
   }, []);
   const scale = room ? Math.max(0.7, Math.min(1, room / layout.width)) : 1;
+  const last = useAgentLastRun(projectId, agentId);
+  const [showRun, setShowRun] = useState(true);
+  const run = showRun ? (last.data ?? null) : null;
 
   return (
-    <div ref={outer} className="overflow-auto rounded-md border border-border bg-bg p-6">
-      <div style={{ width: layout.width * scale, height: layout.height * scale }}>
-        <div
-          role="group"
-          aria-label="Agent canvas"
-          className="relative origin-top-left"
-          style={{ width: layout.width, height: layout.height, transform: `scale(${scale})` }}
-        >
-          <svg width={layout.width} height={layout.height} className="absolute inset-0" aria-hidden>
-            {layout.links.map((link) => {
-              const a = byKey.get(link.from);
-              const b = byKey.get(link.to);
-              if (!a || !b) return null;
-              return (
-                <path
-                  key={`${link.from}-${link.to}`}
-                  d={linkPath(link.kind, a, b)}
-                  fill="none"
-                  stroke="var(--border-strong)"
-                  strokeWidth={1}
-                />
-              );
-            })}
-          </svg>
-          <button
-            type="button"
-            onClick={() => onOpen("guardrails", "guardrails")}
-            aria-pressed={current === "guardrails"}
-            className={cn(
-              "focus-ring absolute rounded-lg border border-dashed border-border-strong text-left transition-colors hover:border-fg-muted",
-              current === "guardrails" && "border-fg",
-            )}
-            style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}
+    <div className="flex flex-col gap-2">
+      {last.data && (
+        <LastRunStrip projectId={projectId} run={last.data} shown={showRun} onShow={setShowRun} />
+      )}
+      <div ref={outer} className="overflow-auto rounded-md border border-border bg-bg p-6">
+        <div style={{ width: layout.width * scale, height: layout.height * scale }}>
+          <div
+            role="group"
+            aria-label="Agent canvas"
+            className="relative origin-top-left"
+            style={{ width: layout.width, height: layout.height, transform: `scale(${scale})` }}
           >
-            <span className="absolute -top-px left-3 flex -translate-y-1/2 items-center gap-1.5 bg-bg px-1.5 text-xs text-fg-muted">
-              <Lock className="size-3" strokeWidth={1.5} />
-              Guardrails
-            </span>
-            <span className="sr-only">Guardrails</span>
-          </button>
-          {layout.boxes.map((b) => (
-            <CanvasBox
-              key={b.key}
-              box={b}
-              current={current === b.key}
-              changed={
-                ["settings", "plugins", "tools", "inputs", "connectors"].includes(b.target)
-                  ? false
-                  : changed.has(b.target)
-              }
-              onOpen={() => onOpen(b.key, b.target)}
-              onAddTool={onAddTool}
-            />
-          ))}
+            <svg
+              width={layout.width}
+              height={layout.height}
+              className="absolute inset-0"
+              aria-hidden
+            >
+              {layout.links.map((link) => {
+                const a = byKey.get(link.from);
+                const b = byKey.get(link.to);
+                if (!a || !b) return null;
+                return (
+                  <path
+                    key={`${link.from}-${link.to}`}
+                    d={linkPath(link.kind, a, b)}
+                    fill="none"
+                    stroke="var(--border-strong)"
+                    strokeWidth={1}
+                  />
+                );
+              })}
+            </svg>
+            <button
+              type="button"
+              onClick={() => onOpen("guardrails", "guardrails")}
+              aria-pressed={current === "guardrails"}
+              className={cn(
+                "focus-ring absolute rounded-lg border border-dashed border-border-strong text-left transition-colors hover:border-fg-muted",
+                current === "guardrails" && "border-fg",
+              )}
+              style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}
+            >
+              <span className="absolute -top-px left-3 flex -translate-y-1/2 items-center gap-1.5 bg-bg px-1.5 text-xs text-fg-muted">
+                <Lock className="size-3" strokeWidth={1.5} />
+                Guardrails
+              </span>
+              <span className="sr-only">Guardrails</span>
+            </button>
+            {layout.boxes.map((b) => (
+              <CanvasBox
+                key={b.key}
+                box={b}
+                current={current === b.key}
+                changed={
+                  ["settings", "plugins", "tools", "inputs", "connectors"].includes(b.target)
+                    ? false
+                    : changed.has(b.target)
+                }
+                onOpen={() => onOpen(b.key, b.target)}
+                use={run ? boxUse(b, run) : null}
+                onAddTool={onAddTool}
+              />
+            ))}
+          </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function describeUse(use: BoxUse): string {
+  if (!use.calls) return "not used in the last run";
+  const times = `${use.calls} time${use.calls === 1 ? "" : "s"}`;
+  return `used ${times} in the last run${use.refused ? `, ${use.refused} refused` : ""}`;
+}
+
+/** The latest run's summary above the canvas, and whether to show it on the boxes. */
+function LastRunStrip({
+  projectId,
+  run,
+  shown,
+  onShow,
+}: {
+  projectId: string;
+  run: LastRun;
+  shown: boolean;
+  onShow: (on: boolean) => void;
+}) {
+  const id = useId();
+  const refused = run.uses.reduce((n, u) => n + u.refused, 0);
+  const parts = [
+    run.startedAt ? formatRelative(run.startedAt) : null,
+    !run.finished ? "still running" : run.isError ? "ended with an error" : null,
+    run.costUsd != null ? `$${run.costUsd.toFixed(2)}` : null,
+    run.turns != null ? `${run.turns} turns` : null,
+    refused ? `${refused} refused` : null,
+  ].filter(Boolean);
+  return (
+    <div
+      role="group"
+      aria-label="Last run"
+      className="flex flex-wrap items-center gap-3 text-xs text-fg-muted"
+    >
+      <span className="flex items-center gap-2">
+        <Switch id={id} checked={shown} onCheckedChange={onShow} />
+        <label htmlFor={id} className="text-fg">
+          Show the last run
+        </label>
+      </span>
+      <span className={cn(refused > 0 && "text-error")}>{parts.join(" · ")}</span>
+      <span className="flex items-center gap-3">
+        {run.runId && <Link to={`/runs/${run.runId}`}>Open run</Link>}
+        <Link to={sessionPath(projectId, run.sessionId)}>Agent view</Link>
+      </span>
     </div>
   );
 }
@@ -166,12 +241,15 @@ function CanvasBox({
   box,
   current,
   changed,
+  use,
   onOpen,
   onAddTool,
 }: {
   box: Box;
   current: boolean;
   changed: boolean;
+  /** What the last run used of it, when that's shown. */
+  use: BoxUse | null;
   onOpen: () => void;
   onAddTool: (path: string, tool: string) => void;
 }) {
@@ -203,6 +281,8 @@ function CanvasBox({
         box.empty && "border-dashed bg-transparent text-fg-muted",
         current && "border-fg",
         over && "border-accent bg-accent/10",
+        use?.calls === 0 && "opacity-50",
+        !!use?.refused && "border-error/60",
       )}
       style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
       {...drop}
@@ -211,7 +291,7 @@ function CanvasBox({
         type="button"
         onClick={onOpen}
         aria-pressed={current}
-        aria-label={`${box.label}${box.detail ? `: ${box.detail}` : ""}`}
+        aria-label={`${box.label}${box.detail ? `: ${box.detail}` : ""}${use ? ` (${describeUse(use)})` : ""}`}
         className="focus-ring flex h-[58px] w-full shrink-0 flex-col justify-center gap-1 rounded-md px-3 text-left transition-colors hover:bg-bg-hover"
       >
         <span className="flex w-full items-center gap-2 leading-5">
@@ -230,6 +310,19 @@ function CanvasBox({
               aria-label="Unsaved"
               className="ml-auto size-1.5 shrink-0 rounded-full bg-warning"
             />
+          )}
+          {use && (
+            <span
+              className={cn(
+                "shrink-0 font-mono text-[11px]",
+                !changed && "ml-auto",
+                use.refused ? "text-error" : use.calls ? "text-fg-muted" : "text-fg-subtle",
+              )}
+              title={describeUse(use)}
+            >
+              {use.calls ? `${use.calls}x` : "unused"}
+              {use.refused ? ` · ${use.refused} refused` : ""}
+            </span>
           )}
         </span>
         {box.detail && (

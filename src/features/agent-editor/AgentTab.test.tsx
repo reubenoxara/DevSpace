@@ -130,6 +130,39 @@ describe("Agent tab", () => {
     expect(within(dialog).getByLabelText("Diff")).toHaveTextContent("+tools: Read, Grep");
   });
 
+  it("shows what the last run used on the canvas, and hides it on request", async () => {
+    const user = userEvent.setup();
+    ipc.agentLastRun.mockResolvedValue({
+      sessionId: "bug-triage/out/logs/x.jsonl",
+      runId: "r1",
+      startedAt: null,
+      finished: true,
+      isError: false,
+      costUsd: 0.48,
+      turns: 18,
+      uses: [
+        { key: "tool:Read", calls: 4, refused: 0 },
+        { key: "tool:Bash", calls: 1, refused: 1 },
+      ],
+    });
+    renderApp(PAGE);
+
+    const strip = await screen.findByRole("group", { name: "Last run" });
+    expect(strip).toHaveTextContent("$0.48 · 18 turns · 1 refused");
+    expect(within(strip).getByRole("link", { name: "Open run" })).toHaveAttribute(
+      "href",
+      "/runs/r1",
+    );
+    const canvas = screen.getByRole("group", { name: "Agent canvas" });
+    expect(
+      within(canvas).getByRole("button", {
+        name: /^Tools: .*used 5 times in the last run, 1 refused/,
+      }),
+    ).toBeInTheDocument();
+    await user.click(within(strip).getByRole("switch"));
+    expect(within(canvas).queryByText(/refused/)).not.toBeInTheDocument();
+  });
+
   it("tries the agent on a client and ticket, saving first when it changed", async () => {
     const user = userEvent.setup();
     ipc.startRun.mockResolvedValue(makeRun({ id: "r9" }));

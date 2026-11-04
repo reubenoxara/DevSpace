@@ -173,3 +173,11 @@ export function useTestConnector(projectId: string) {
       ipc.testConnector(projectId, a.service, a.client),
   });
 }
+
+/** What the agent's latest session used, part by part, for its canvas. */
+export function useAgentLastRun(projectId: string, agentId: string) {
+  return useQuery({
+    queryKey: ["agentLastRun", projectId, agentId],
+    queryFn: () => ipc.agentLastRun(projectId, agentId),
+  });
+}

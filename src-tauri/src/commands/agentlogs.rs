@@ -53,3 +53,23 @@ pub async fn agent_session(
     )));
     Ok(view::build(summary, &session, &Redactor::new(secrets)))
 }
+
+/// What an agent's latest session used, part by part, for its canvas: counts
+/// and names only, never the log's text.
+#[tauri::command]
+#[specta::specta]
+pub async fn agent_last_run(
+    app: AppHandle,
+    project_id: String,
+    agent_id: String,
+) -> AppResult<Option<crate::agents::lastrun::LastRun>> {
+    let db = app.state::<Db>();
+    let (project, manifest) = app.state::<Registry>().find_project(&db, &project_id)?;
+    let runs = crate::runs::windows(&*db.lock()?, &project_id)?;
+    let logs = app.state::<AgentLogs>();
+    let list = sessions::list(&logs, &project, &manifest, &runs);
+    let root = std::path::PathBuf::from(&project.dir);
+    Ok(crate::agents::lastrun::last_run(&agent_id, &list, |id| {
+        logs.session(&root.join(id)).ok()
+    }))
+}
