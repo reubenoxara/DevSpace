@@ -1,4 +1,11 @@
-import type { AgentConnector, AgentDef, PluginInfo, PluginUse, Project } from "@/lib/ipc";
+import type {
+  AgentConnector,
+  AgentDef,
+  AgentInput,
+  PluginInfo,
+  PluginUse,
+  Project,
+} from "@/lib/ipc";
 
 /** The only `agents` glob New agent adds folders to (as the runner checks). */
 export const NEW_AGENT_PATTERN = "*/agent.json";
@@ -41,8 +48,9 @@ export function formatAgentJson(def: AgentDef): string {
   fields.push(
     ["workspace", def.workspace ?? "readOnly"],
     ["context", { ticket: def.context?.ticket ?? true, images: def.context?.images ?? true }],
-    ["permissions", def.permissions ?? "readOnly"],
   );
+  if (def.inputs?.length) fields.push(["inputs", def.inputs.map(inputJson)]);
+  fields.push(["permissions", def.permissions ?? "readOnly"]);
   if (def.extraTools?.length) fields.push(["extraTools", def.extraTools]);
   if (def.connectors?.length) fields.push(["connectors", def.connectors]);
   if (def.tools?.length) fields.push(["tools", def.tools]);
@@ -59,6 +67,54 @@ export function formatAgentJson(def: AgentDef): string {
   if (def.reportFields?.length) fields.push(["reportFields", def.reportFields]);
   const lines = fields.map(([k, v]) => `  ${JSON.stringify(k)}: ${inline(v)}`);
   return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+/** An input as `agent.json` holds it: only what's set. */
+function inputJson(i: AgentInput): Record<string, unknown> {
+  const out: Record<string, unknown> = { name: i.name, label: i.label, kind: i.kind };
+  if (i.description) out.description = i.description;
+  if (i.kind === "choice" && i.options?.length) out.options = i.options;
+  if (i.required) out.required = true;
+  if (i.default && i.kind !== "file") out.default = i.default;
+  return out;
+}
+
+const RESERVED_INPUTS = ["client", "target", "dry_run"];
+
+/** What's wrong with the inputs, if anything (as the runner checks them). */
+export function checkInputs(inputs: AgentInput[]): string | null {
+  const seen = new Set<string>();
+  for (const i of inputs) {
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(i.name)) {
+      return `Input "${i.name}": name it with lowercase letters, digits and _.`;
+    }
+    if (RESERVED_INPUTS.includes(i.name)) return `Input "${i.name}": that name is taken.`;
+    if (seen.has(i.name)) return `Input "${i.name}" is listed twice.`;
+    seen.add(i.name);
+    if (!i.label.trim()) return `Input "${i.name}" needs a label.`;
+    if (i.kind === "choice" && !i.options?.length) {
+      return `Input "${i.name}": a choice needs options.`;
+    }
+    if (i.kind === "choice" && i.default && !i.options?.includes(i.default)) {
+      return `Input "${i.name}": its default isn't one of its options.`;
+    }
+  }
+  return null;
+}
+
+/** `Release notes` → `release_notes`, for an input's name. */
+export function inputName(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^[^a-z]+|_+$/g, "");
+}
+
+export function sameInputs(a: AgentDef, b: AgentDef): boolean {
+  return (
+    JSON.stringify((a.inputs ?? []).map(inputJson)) ===
+    JSON.stringify((b.inputs ?? []).map(inputJson))
+  );
 }
 
 export function sameTools(a: AgentDef, b: AgentDef): boolean {
@@ -167,6 +223,8 @@ export function togglePluginItem(
 export function checkDef(def: AgentDef): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!def.name.trim()) errors.name = "Give it a name.";
+  const inputs = checkInputs(def.inputs ?? []);
+  if (inputs) errors.inputs = inputs;
   const turns = def.maxTurns ?? 40;
   if (!Number.isInteger(turns) || turns < 1 || turns > 500) {
     errors.maxTurns = "A whole number from 1 to 500.";

@@ -28,6 +28,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::app_info,
             commands::list_workspaces,
             commands::pick_workspace,
+            commands::pick_file,
             commands::remove_workspace,
             commands::list_projects,
             commands::rescan_projects,

@@ -7,8 +7,12 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	appInfo: () => typedError<AppInfo, AppError>(__TAURI_INVOKE("app_info")),
 	listWorkspaces: () => typedError<Workspace[], AppError>(__TAURI_INVOKE("list_workspaces")),
-	/**  Opens the native folder picker and adds the chosen folder. `None` when cancelled. */
 	pickWorkspace: () => typedError<Workspace | null, AppError>(__TAURI_INVOKE("pick_workspace")),
+	/**
+	 *  Opens the native folder picker and adds the chosen folder. `None` when cancelled.
+	 *  A file the user picks on this Mac, e.g. for an agent's file input.
+	 */
+	pickFile: (title: string) => typedError<string | null, AppError>(__TAURI_INVOKE("pick_file", { title })),
 	removeWorkspace: (id: number) => typedError<null, AppError>(__TAURI_INVOKE("remove_workspace", { id })),
 	listProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("list_projects")),
 	rescanProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("rescan_projects")),
@@ -245,6 +249,11 @@ export type AgentDef_Deserialize = {
 	/**  What the runner fetches for it before it starts. */
 	context?: AgentContext_Deserialize,
 	/**
+	 *  What the user tells it before each run (notes, a choice, a file),
+	 *  given to it as `inputs.json`.
+	 */
+	inputs?: AgentInput_Deserialize[],
+	/**
 	 *  Which tools it may use: read-only, or edit (and run the project's npm
 	 *  scripts) in its worktree.
 	 */
@@ -294,6 +303,11 @@ export type AgentDef_Serialize = {
 	workspace: AgentWorkspace,
 	/**  What the runner fetches for it before it starts. */
 	context: AgentContext_Serialize,
+	/**
+	 *  What the user tells it before each run (notes, a choice, a file),
+	 *  given to it as `inputs.json`.
+	 */
+	inputs: AgentInput_Serialize[],
 	/**
 	 *  Which tools it may use: read-only, or edit (and run the project's npm
 	 *  scripts) in its worktree.
@@ -384,6 +398,41 @@ export type AgentFiles_Serialize = {
 	files: AgentFile[],
 	/**  What every run of it gets, whatever its files say. */
 	guardrails: Guardrail[],
+};
+
+/**  Something the user tells an agent before a run. */
+export type AgentInput = AgentInput_Serialize | AgentInput_Deserialize;
+
+export type AgentInputKind = "text" | "longText" | "choice" | 
+/**  A file on this Mac, copied for the agent to read. */
+"file";
+
+/**  Something the user tells an agent before a run. */
+export type AgentInput_Deserialize = {
+	/**  Its key in `inputs.json`: lowercase letters, digits and `_`. */
+	name: string,
+	label: string,
+	kind?: AgentInputKind,
+	/**  Shown under the field. */
+	description?: string | null,
+	/**  The choices, for `choice`. */
+	options?: string[],
+	required?: boolean,
+	default?: string | null,
+};
+
+/**  Something the user tells an agent before a run. */
+export type AgentInput_Serialize = {
+	/**  Its key in `inputs.json`: lowercase letters, digits and `_`. */
+	name: string,
+	label: string,
+	kind: AgentInputKind,
+	/**  Shown under the field. */
+	description?: string,
+	/**  The choices, for `choice`. */
+	options?: string[],
+	required?: boolean,
+	default?: string,
 };
 
 export type AgentPermissions = "readOnly" | "edit";

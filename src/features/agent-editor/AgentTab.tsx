@@ -6,6 +6,7 @@ import {
   FileText,
   FolderOpen,
   Lock,
+  MessageSquareText,
   Play,
   Plus,
   Puzzle,
@@ -42,7 +43,14 @@ import { toast } from "@/components/ui/toast-store";
 import { CodeEditor } from "@/features/config/CodeEditor";
 import { ConflictBanner } from "@/features/config/ConflictBanner";
 import { DiffView } from "@/features/outputs/DiffView";
-import { IpcError, ipc, type AgentConnector, type AgentDef, type AgentFiles } from "@/lib/ipc";
+import {
+  IpcError,
+  ipc,
+  type AgentConnector,
+  type AgentDef,
+  type AgentFiles,
+  type AgentInput,
+} from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
   CONNECTOR_GROUPS,
@@ -52,6 +60,7 @@ import {
   sameDef,
   samePlugins,
   sameTools,
+  sameInputs,
   skillTemplate,
   subagentTemplate,
   toggleConnector,
@@ -59,6 +68,7 @@ import {
 } from "./model";
 import { AgentCanvas } from "./AgentCanvas";
 import { subagentTools, withSubagentTool } from "./canvas";
+import { InputsEditor } from "./InputsEditor";
 import { PluginPicker } from "./PluginPicker";
 import { ToolPicker } from "./ToolPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
@@ -90,12 +100,14 @@ const SETTINGS = "settings";
 const GUARDRAILS = "guardrails";
 const PLUGINS = "plugins";
 const TOOLS = "tools";
+const INPUTS = "inputs";
 const CANVAS = "canvas";
 
 function panelTitle(target: string): string {
   if (target === SETTINGS) return "Settings";
   if (target === PLUGINS) return "Plugins";
   if (target === TOOLS) return "Tools";
+  if (target === INPUTS) return "Inputs";
   if (target === GUARDRAILS) return "Guardrails";
   return target;
 }
@@ -155,7 +167,7 @@ function AgentEditor({
     setDrafts({});
     setEditorKey((k) => k + 1);
     if (
-      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS].includes(selected) &&
+      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS, INPUTS].includes(selected) &&
       !original.has(selected)
     ) {
       setSelected(files.def ? CANVAS : "SKILL.md");
@@ -195,6 +207,18 @@ function AgentEditor({
     sel === SETTINGS ? (
       def ? (
         <SettingsForm def={def} errors={errors} onChange={setDef} />
+      ) : (
+        <EditedOutside projectId={projectId} files={files} />
+      )
+    ) : sel === INPUTS ? (
+      def ? (
+        <section aria-label="Inputs" className="flex max-w-[720px] flex-col gap-4">
+          <InputsEditor
+            value={def.inputs}
+            error={errors.inputs}
+            onChange={(inputs) => setDef({ ...def, inputs })}
+          />
+        </section>
       ) : (
         <EditedOutside projectId={projectId} files={files} />
       )
@@ -269,7 +293,7 @@ function AgentEditor({
     setReviewing(false);
     toast(`Saved ${def?.name ?? files.id}`, { variant: "success" });
     // The editor starts afresh after a save; the run goes on regardless.
-    if (running) await tryIt.run();
+    if (running) await tryIt.run(def?.inputs ?? []);
   };
 
   const saveAndRun = () => {
@@ -277,7 +301,7 @@ function AgentEditor({
       setAndRun(true);
       setReviewing(true);
     } else {
-      void tryIt.run();
+      void tryIt.run(def?.inputs ?? []);
     }
   };
 
@@ -288,6 +312,7 @@ function AgentEditor({
         <TryItBar
           tryIt={tryIt}
           ticket={def.context.ticket}
+          agentInputs={def.inputs}
           changed={changes.length > 0}
           disabled={invalid || conflict || save.isPending}
           onRun={saveAndRun}
@@ -339,6 +364,18 @@ function AgentEditor({
             onAdd={(name) => add("skills", name)}
           />
           <NavGroup>
+            <NavItem
+              current={selected === INPUTS}
+              onClick={() => setSelected(INPUTS)}
+              changed={!!def && !!files.def && !sameInputs(def, files.def)}
+              warning={!!errors.inputs}
+            >
+              <MessageSquareText className="size-3.5" strokeWidth={1.5} />
+              Inputs
+              {!!def?.inputs.length && (
+                <span className="font-mono text-xs text-fg-subtle">{def.inputs.length}</span>
+              )}
+            </NavItem>
             <NavItem
               current={selected === TOOLS}
               onClick={() => setSelected(TOOLS)}
@@ -414,7 +451,9 @@ function AgentEditor({
           <div className="flex h-12 items-center justify-between gap-4 border-t border-border pt-3">
             <span className={cn("text-xs", invalid ? "text-error" : "text-fg-subtle")}>
               {invalid
-                ? "Fix the settings marked in red before saving."
+                ? errors.inputs
+                  ? "Fix the inputs before saving."
+                  : "Fix the settings marked in red before saving."
                 : changes.length
                   ? `${changes.length} unsaved ${changes.length === 1 ? "change" : "changes"}`
                   : `Saved in ${files.displayDir}`}
@@ -489,15 +528,17 @@ function useTryIt(projectId: string, agentId: string) {
   const projects = useProjects();
   const clients = projects.data?.find((p) => p.id === projectId)?.clients ?? [];
   const storageKey = `devspace.tryIt.${projectId}.${agentId}`;
-  const [inputs, setInputs] = useState<{ client: string; ticket: string }>(() => {
+  type Remembered = { client: string; ticket: string; values: Record<string, string> };
+  const [inputs, setInputs] = useState<Remembered>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<{
-        client: string;
-        ticket: string;
-      }>;
-      return { client: saved.client ?? "", ticket: saved.ticket ?? "" };
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<Remembered>;
+      return {
+        client: saved.client ?? "",
+        ticket: saved.ticket ?? "",
+        values: saved.values ?? {},
+      };
     } catch {
-      return { client: "", ticket: "" };
+      return { client: "", ticket: "", values: {} };
     }
   });
   const set = (patch: Partial<typeof inputs>) =>
@@ -511,9 +552,17 @@ function useTryIt(projectId: string, agentId: string) {
       return next;
     });
 
-  const run = async () => {
+  const setValue = (name: string, value: string) =>
+    set({ values: { ...inputs.values, [name]: value } });
+
+  /** Starts a run with the agent's `agentInputs` as they are now. */
+  const run = async (agentInputs: AgentInput[]) => {
     const params: Record<string, string> = { client: inputs.client };
     if (inputs.ticket.trim()) params.target = inputs.ticket.trim();
+    for (const i of agentInputs) {
+      const v = inputs.values[i.name]?.trim();
+      if (v) params[`in_${i.name}`] = v;
+    }
     try {
       const r = await start.mutateAsync({
         projectId,
@@ -531,24 +580,29 @@ function useTryIt(projectId: string, agentId: string) {
     }
   };
 
-  return { clients, inputs, set, run, starting: start.isPending };
+  return { clients, inputs, set, setValue, run, starting: start.isPending };
 }
 
 function TryItBar({
   tryIt,
   ticket,
+  agentInputs,
   changed,
   disabled,
   onRun,
 }: {
   tryIt: TryIt;
   ticket: boolean;
+  agentInputs: AgentInput[];
   changed: boolean;
   disabled: boolean;
   onRun: () => void;
 }) {
-  const { clients, inputs, set, starting } = tryIt;
-  const ready = !!inputs.client && (!ticket || !!inputs.ticket.trim());
+  const { clients, inputs, set, setValue, starting } = tryIt;
+  const missing = agentInputs.some(
+    (i) => i.required && !i.default && !inputs.values[i.name]?.trim(),
+  );
+  const ready = !!inputs.client && (!ticket || !!inputs.ticket.trim()) && !missing;
   return (
     <section
       aria-label="Try it"
@@ -576,6 +630,14 @@ function TryItBar({
           className="w-36 font-mono"
         />
       )}
+      {agentInputs.map((i) => (
+        <TryItInput
+          key={i.name}
+          input={i}
+          value={inputs.values[i.name] ?? ""}
+          onChange={(v) => setValue(i.name, v)}
+        />
+      ))}
       <Button size="sm" disabled={!ready || disabled || starting} onClick={onRun}>
         <Play strokeWidth={1.5} />
         {changed ? "Save and run" : "Run"}
@@ -587,6 +649,81 @@ function TryItBar({
       </span>
     </section>
   );
+}
+
+/** One of the agent's inputs in the Try it bar. */
+function TryItInput({
+  input,
+  value,
+  onChange,
+}: {
+  input: AgentInput;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const label = `${input.label}${input.required ? "" : " (optional)"}`;
+  switch (input.kind) {
+    case "choice":
+      return (
+        <Select value={value || input.default || undefined} onValueChange={onChange}>
+          <SelectTrigger aria-label={input.label} className="w-40">
+            <SelectValue placeholder={label} />
+          </SelectTrigger>
+          <SelectContent>
+            {(input.options ?? []).map((o) => (
+              <SelectItem key={o} value={o}>
+                {o}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+    case "longText":
+      return (
+        <textarea
+          aria-label={input.label}
+          placeholder={input.default || label}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          rows={2}
+          className="focus-ring min-h-8 w-full basis-full rounded-sm border border-border bg-bg px-3 py-1.5 text-sm text-fg placeholder:text-fg-subtle hover:border-border-strong"
+        />
+      );
+    case "file":
+      return (
+        <span className="flex items-center gap-1.5">
+          <Input
+            aria-label={input.label}
+            placeholder={label}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-56 font-mono text-xs"
+          />
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void ipc
+                .pickFile(`Choose ${input.label}`)
+                .then((path) => path && onChange(path))
+                .catch(() => {})
+            }
+          >
+            Choose…
+          </Button>
+        </span>
+      );
+    default:
+      return (
+        <Input
+          aria-label={input.label}
+          placeholder={input.default || label}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-48"
+        />
+      );
+  }
 }
 
 function NavGroup({ title, children }: { title?: string; children: ReactNode }) {
@@ -717,7 +854,7 @@ function FileGroup({
 
 const FILE_HINTS: Record<string, string> = {
   "SKILL.md":
-    "What the agent does. It's run as a skill with the arguments the runner gives it: ticket, images, report and fields.",
+    "What the agent does. It's run as a skill with the arguments the runner gives it: ticket, images, inputs (what you told it for this run, as JSON), report and fields.",
   subagents:
     "A named sub-agent the agent can hand work to. Its front matter names it and the tools it may use; it runs inside the same guardrails.",
   skills: "Another skill the agent may use when it needs it, inside the same guardrails.",

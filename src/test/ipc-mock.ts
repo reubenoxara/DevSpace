@@ -55,6 +55,7 @@ export const ipc = {
   appInfo: vi.fn<() => Promise<AppInfo>>(),
   listWorkspaces: vi.fn<() => Promise<Workspace[]>>(),
   pickWorkspace: vi.fn<() => Promise<Workspace | null>>(),
+  pickFile: vi.fn<(title: string) => Promise<string | null>>(),
   removeWorkspace: vi.fn<(id: number) => Promise<null>>(),
   listProjects: vi.fn<() => Promise<Project[]>>(),
   rescanProjects: vi.fn<() => Promise<Project[]>>(),
@@ -214,6 +215,7 @@ export function resetIpc() {
   ipc.createAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.runRefusals.mockReset().mockResolvedValue(null);
+  ipc.pickFile.mockReset().mockResolvedValue(null);
   ipc.toolLibrary
     .mockReset()
     .mockResolvedValue({ displayDir: "~/Workspace/oxara/DevSpace/agents/tools", tools: [] });

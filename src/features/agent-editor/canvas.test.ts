@@ -8,7 +8,21 @@ describe("canvas layout", () => {
   it("draws Bug triage: the ticket in, the agent and its parts, the report out", () => {
     const layout = canvasLayout(def, ["SKILL.md"], () => "", []);
     const keys = layout.boxes.map((b) => b.key);
-    expect(keys).toEqual(["ticket", "images", "repo", "agent", "SKILL.md", "tools", "report"]);
+    expect(keys).toEqual([
+      "ticket",
+      "images",
+      "inputs-none",
+      "repo",
+      "agent",
+      "SKILL.md",
+      "tools",
+      "report",
+    ]);
+    // With no inputs, a dashed place for them still shows, so they're easy to find.
+    expect(layout.boxes.find((b) => b.key === "inputs-none")).toMatchObject({
+      empty: true,
+      target: "inputs",
+    });
     const report = layout.boxes.find((b) => b.key === "report")!;
     expect(report.detail).toBe("Starts with size, cause");
     // The guardrails frame holds the agent and every part.
@@ -31,6 +45,7 @@ describe("canvas layout", () => {
         connectors: ["jiraIssue", "figmaImage", "figmaNode"],
         plugins: [{ name: "kit", only: ["skills/tdd"] }, { name: "gone" }],
         tools: ["routes.sh", "gone.sh"],
+        inputs: [{ name: "notes", label: "Notes", kind: "longText", required: true }],
       },
       ["SKILL.md", "subagents/checker.md", "skills/house-style.md"],
       (p) => (p === "subagents/checker.md" ? "---\nname: checker\ntools: Read, Grep\n---\n" : ""),
@@ -39,6 +54,7 @@ describe("canvas layout", () => {
     );
     const detail = (key: string) => layout.boxes.find((b) => b.key === key)?.detail;
     expect(detail("connector-Jira")).toBe("Issues");
+    expect(detail("input-notes")).toBe("Notes, required · from you");
     expect(detail("connector-Figma")).toBe("Frames · Frame images");
     expect(detail("subagents/checker.md")).toBe("Read, Grep");
     expect(detail("skills/house-style.md")).toBe("Extra skill");

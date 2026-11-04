@@ -6,6 +6,7 @@ import {
   GitBranch,
   GitCommitHorizontal,
   Image,
+  MessageSquareText,
   Lock,
   Plug,
   Puzzle,
@@ -23,6 +24,7 @@ import { usePluginLibrary, useToolLibrary } from "./queries";
 const ICONS: Record<BoxKind, LucideIcon> = {
   ticket: Ticket,
   images: Image,
+  input: MessageSquareText,
   connector: Plug,
   repo: GitBranch,
   agent: Bot,
@@ -131,7 +133,9 @@ export function AgentCanvas({
               box={b}
               current={current === b.key}
               changed={
-                ["settings", "plugins", "tools"].includes(b.target) ? false : changed.has(b.target)
+                ["settings", "plugins", "tools", "inputs"].includes(b.target)
+                  ? false
+                  : changed.has(b.target)
               }
               onOpen={() => onOpen(b.key, b.target)}
               onAddTool={onAddTool}
@@ -196,6 +200,7 @@ function CanvasBox({
       className={cn(
         "absolute flex flex-col rounded-md border bg-bg-subtle transition-colors",
         box.kind === "agent" ? "border-border-strong" : "border-border",
+        box.empty && "border-dashed bg-transparent text-fg-muted",
         current && "border-fg",
         over && "border-accent bg-accent/10",
       )}

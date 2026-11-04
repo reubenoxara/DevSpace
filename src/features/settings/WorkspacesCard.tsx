@@ -133,8 +133,8 @@ function RemoveDialog({
         <DialogHeader>
           <DialogTitle>Remove workspace folder</DialogTitle>
           <DialogDescription>
-            DevSpace stops scanning this folder and its scripts leave the Scripts page. Nothing on disk
-            changes.
+            DevSpace stops scanning this folder and its scripts leave the Scripts page. Nothing on
+            disk changes.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { makeAgentFiles } from "@/test/fixtures";
 import {
   checkDef,
+  checkInputs,
   formatAgentJson,
+  inputName,
   slugify,
   toggleConnector,
   toolFile,
@@ -50,6 +52,34 @@ describe("agent.json", () => {
     expect(toolTemplate("routes.sh")).toMatch(/^#!\/bin\/sh\n# description: /);
     expect(toolTemplate("pages.js")).toMatch(/^#!\/usr\/bin\/env node\n\/\/ description: /);
     expect(toolTemplate("x.py")).toContain("#!/usr/bin/env python3");
+  });
+
+  it("writes inputs with only what's set, and checks them", () => {
+    const def = {
+      ...makeAgentFiles().def!,
+      inputs: [
+        { name: "notes", label: "Notes", kind: "longText" as const },
+        {
+          name: "focus",
+          label: "Focus",
+          kind: "choice" as const,
+          options: ["web", "api"],
+          required: true,
+          default: "web",
+        },
+      ],
+    };
+    expect(formatAgentJson(def)).toContain(
+      '  "inputs": [{ "name": "notes", "label": "Notes", "kind": "longText" }, { "name": "focus", "label": "Focus", "kind": "choice", "options": ["web", "api"], "required": true, "default": "web" }],\n  "permissions"',
+    );
+    expect(checkInputs(def.inputs)).toBeNull();
+    expect(checkInputs([{ name: "Notes", label: "N", kind: "text" }])).toMatch(/lowercase/);
+    expect(checkInputs([{ name: "client", label: "C", kind: "text" }])).toMatch(/taken/);
+    expect(checkInputs([{ name: "c", label: "C", kind: "choice" }])).toMatch(/options/);
+    expect(
+      checkDef({ ...def, inputs: [{ name: "a b", label: "x", kind: "text" }] }).inputs,
+    ).toBeDefined();
+    expect(inputName("Release notes (v2)")).toBe("release_notes_v2");
   });
 
   it("makes ids from names", () => {

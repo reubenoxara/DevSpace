@@ -392,7 +392,7 @@ fn template_files(id: &str, name: &str, template: AgentTemplate) -> (String, Str
     def.insert("description".into(), description.clone().into());
     let def = serde_json::to_string_pretty(&serde_json::Value::Object(def)).unwrap_or_default();
     let skill = format!(
-        "---\nname: {id}\ndescription: {description}\n---\n\n# {name}\n\n{intro}\n\nThe arguments are: {args}.\n\n## Steps\n\n{steps}\n\n## The report\n\n{report}\n\n## Rules\n\n{rules}\n- Write in British English, plainly. Don't mention Claude, Anthropic or AI anywhere in the report.\n- Never copy a secret, token or password into the report, even if you come across one.\n"
+        "---\nname: {id}\ndescription: {description}\n---\n\n# {name}\n\n{intro}\n\nThe arguments are: {args}. If the agent has inputs, `inputs` is a JSON file of what the user told you for this run (a file input is `{{\"file\": path, \"name\": its name}}`): read it first.\n\n## Steps\n\n{steps}\n\n## The report\n\n{report}\n\n## Rules\n\n{rules}\n- Write in British English, plainly. Don't mention Claude, Anthropic or AI anywhere in the report.\n- Never copy a secret, token or password into the report, even if you come across one.\n"
     );
     (format!("{def}\n"), skill)
 }

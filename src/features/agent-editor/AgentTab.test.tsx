@@ -153,6 +153,81 @@ describe("Agent tab", () => {
     expect(ipc.saveAgentFiles).not.toHaveBeenCalled();
   });
 
+  it("adds an input from the canvas, written to agent.json", async () => {
+    const user = userEvent.setup();
+    renderApp(PAGE);
+    const canvas = await screen.findByRole("group", { name: "Agent canvas" });
+    await user.click(
+      within(canvas).getByRole("button", {
+        name: "Inputs: None yet: add notes, a choice or a file",
+      }),
+    );
+    const panel = screen.getByRole("region", { name: "Canvas panel" });
+    await user.click(within(panel).getByRole("button", { name: "Add input" }));
+    expect(
+      within(screen.getByRole("navigation", { name: "Agent files" })).getByRole("button", {
+        name: /Inputs/,
+      }),
+    ).toHaveTextContent("1");
+    const row = within(screen.getByRole("group", { name: "Input Notes" }));
+    await user.clear(row.getByLabelText("Label"));
+    await user.type(row.getByLabelText("Label"), "What you know");
+    expect(row.getByLabelText("Name in inputs.json")).toHaveValue("what_you_know");
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent(
+      '+ "inputs": [{ "name": "what_you_know", "label": "What you know", "kind": "longText" }],',
+    );
+  });
+
+  it("asks the agent's inputs in Try it and passes them to the run", async () => {
+    const user = userEvent.setup();
+    const files = makeAgentFiles();
+    ipc.agentFiles.mockResolvedValue({
+      ...files,
+      def: {
+        ...files.def!,
+        inputs: [
+          {
+            name: "focus",
+            label: "Focus",
+            kind: "choice",
+            options: ["web", "api"],
+            required: true,
+          },
+          { name: "notes", label: "Notes", kind: "text" },
+        ],
+      },
+    });
+    ipc.startRun.mockResolvedValue(makeRun({ id: "r9" }));
+    localStorage.setItem(
+      "devspace.tryIt.agents.bug-triage",
+      JSON.stringify({ client: "FP_BAU", ticket: "DE-1" }),
+    );
+    renderApp(PAGE);
+
+    const bar = await screen.findByRole("region", { name: "Try it" });
+    const run = within(bar).getByRole("button", { name: "Run" });
+    expect(run).toBeDisabled();
+    await user.click(within(bar).getByRole("combobox", { name: "Focus" }));
+    await user.click(await screen.findByRole("option", { name: "api" }));
+    await user.type(within(bar).getByLabelText("Notes"), "Only on iOS");
+    await user.click(run);
+    await waitFor(() =>
+      expect(ipc.startRun).toHaveBeenCalledWith(
+        "agents",
+        "bug-triage",
+        {
+          params: { client: "FP_BAU", target: "DE-1", in_focus: "api", in_notes: "Only on iOS" },
+          env: {},
+        },
+        false,
+      ),
+    );
+    localStorage.clear();
+  });
+
   it("saves and runs, after showing the diff", async () => {
     const user = userEvent.setup();
     localStorage.setItem(

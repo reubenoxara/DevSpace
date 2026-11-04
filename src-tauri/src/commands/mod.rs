@@ -59,6 +59,25 @@ pub fn list_workspaces(db: State<'_, Db>) -> AppResult<Vec<Workspace>> {
 }
 
 /// Opens the native folder picker and adds the chosen folder. `None` when cancelled.
+/// A file the user picks on this Mac, e.g. for an agent's file input.
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_file(app: AppHandle, title: String) -> AppResult<Option<String>> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(&title)
+        .set_directory(home_dir())
+        .blocking_pick_file();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Invalid(e.to_string()))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn pick_workspace(app: AppHandle) -> AppResult<Option<Workspace>> {

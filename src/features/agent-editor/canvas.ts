@@ -2,11 +2,12 @@ import type { AgentDef, PluginInfo, ToolInfo } from "@/lib/ipc";
 import { CONNECTOR_GROUPS, pluginItemIds } from "./model";
 
 /** What a box opens in the side panel: a panel name or a file path. */
-export type CanvasTarget = "settings" | "plugins" | "tools" | "guardrails" | string;
+export type CanvasTarget = "settings" | "plugins" | "tools" | "inputs" | "guardrails" | string;
 
 export type BoxKind =
   | "ticket"
   | "images"
+  | "input"
   | "connector"
   | "repo"
   | "agent"
@@ -33,6 +34,8 @@ export type Box = {
   dropPath?: string;
   /** Tools that can be dragged onto a sub-agent (the Tools box). */
   chips?: string[];
+  /** A place for something the agent doesn't have yet, drawn dashed. */
+  empty?: boolean;
 };
 
 export type Link = { from: string; to: string; kind: "in" | "part" | "out" };
@@ -78,6 +81,13 @@ export function chipRows(chips: string[], width: number): number {
 
 const BASE_TOOLS = ["Read", "Grep", "Glob", "Bash"];
 const EDIT_TOOLS = ["Edit", "Write"];
+
+const INPUT_KIND: Record<AgentDef["inputs"][number]["kind"], string> = {
+  text: "Text",
+  longText: "Notes",
+  choice: "A choice",
+  file: "A file",
+};
 
 const WORKSPACE_DETAIL: Record<AgentDef["workspace"], string> = {
   none: "No repository",
@@ -165,6 +175,25 @@ export function canvasLayout(
         target: "settings",
       });
     }
+  }
+  for (const input of def.inputs) {
+    inputs.push({
+      key: `input-${input.name}`,
+      kind: "input",
+      label: input.label || input.name,
+      detail: `${INPUT_KIND[input.kind]}${input.required ? ", required" : ""} · from you`,
+      target: "inputs",
+    });
+  }
+  if (def.inputs.length === 0) {
+    inputs.push({
+      key: "inputs-none",
+      kind: "input",
+      label: "Inputs",
+      detail: "None yet: add notes, a choice or a file",
+      target: "inputs",
+      empty: true,
+    });
   }
   for (const group of CONNECTOR_GROUPS) {
     const ticked = group.reads.filter((r) => def.connectors.includes(r.id));

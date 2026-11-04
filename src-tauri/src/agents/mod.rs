@@ -40,6 +40,10 @@ pub struct AgentDef {
     /// What the runner fetches for it before it starts.
     #[serde(default)]
     pub context: Context,
+    /// What the user tells it before each run (notes, a choice, a file),
+    /// given to it as `inputs.json`.
+    #[serde(default)]
+    pub inputs: Vec<AgentInput>,
     /// Which tools it may use: read-only, or edit (and run the project's npm
     /// scripts) in its worktree.
     #[serde(default)]
@@ -123,6 +127,96 @@ pub enum Permissions {
     #[default]
     ReadOnly,
     Edit,
+}
+
+/// Something the user tells an agent before a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentInput {
+    /// Its key in `inputs.json`: lowercase letters, digits and `_`.
+    pub name: String,
+    pub label: String,
+    #[serde(default)]
+    pub kind: InputKind,
+    /// Shown under the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The choices, for `choice`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "AgentInputKind")]
+pub enum InputKind {
+    #[default]
+    Text,
+    LongText,
+    Choice,
+    /// A file on this Mac, copied for the agent to read.
+    File,
+}
+
+/// Names the agent's own params already use.
+const RESERVED_INPUTS: &[&str] = &["client", "target", "dry_run"];
+
+impl AgentInput {
+    /// The tool param that carries it, e.g. `in_notes`.
+    pub fn param(&self) -> String {
+        format!("in_{}", self.name)
+    }
+}
+
+/// What's wrong with an agent's inputs, if anything.
+pub fn check_inputs(inputs: &[AgentInput]) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
+    for i in inputs {
+        let ok = i.name.len() <= 40
+            && i.name.starts_with(|c: char| c.is_ascii_lowercase())
+            && i.name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !ok {
+            return Some(format!(
+                "Input `{}`: name it with lowercase letters, digits and _.",
+                i.name
+            ));
+        }
+        if RESERVED_INPUTS.contains(&i.name.as_str()) {
+            return Some(format!(
+                "Input `{}`: that name is taken by the run itself.",
+                i.name
+            ));
+        }
+        if !seen.insert(i.name.as_str()) {
+            return Some(format!("Input `{}` is listed twice.", i.name));
+        }
+        if i.kind == InputKind::Choice && i.options.is_empty() {
+            return Some(format!("Input `{}`: a choice needs options.", i.name));
+        }
+        if i.kind == InputKind::Choice
+            && let Some(d) = &i.default
+            && !i.options.contains(d)
+        {
+            return Some(format!(
+                "Input `{}`: its default isn't one of its options.",
+                i.name
+            ));
+        }
+        if i.kind == InputKind::File && i.default.is_some() {
+            return Some(format!("Input `{}`: a file can't have a default.", i.name));
+        }
+    }
+    None
 }
 
 /// One read a connector offers. None of them can write.
@@ -276,6 +370,10 @@ pub fn find(root: &Path, pattern: &str) -> (Vec<Found>, Vec<AgentProblem>) {
                 if !dir.join("SKILL.md").is_file() {
                     problem("SKILL.md is missing.".into());
                 }
+                if let Some(p) = check_inputs(&def.inputs) {
+                    problem(p);
+                    continue;
+                }
                 found.push(Found {
                     id,
                     dir: dir.to_path_buf(),
@@ -339,6 +437,29 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         target.placeholder = Some("DE-3215".into());
         target.description = Some("The Jira ticket to work on.".into());
         params.push(target);
+    }
+    for input in &agent.def.inputs {
+        let name = input.param();
+        command.push(CommandPart::Group(vec![
+            "--input".into(),
+            format!("{}={{{name}}}", input.name),
+        ]));
+        let kind = match input.kind {
+            InputKind::Choice => ParamType::Enum,
+            InputKind::File => ParamType::File,
+            InputKind::Text | InputKind::LongText => ParamType::String,
+        };
+        let mut p = param(&name, kind, &input.label, input.required);
+        p.description = input.description.clone();
+        p.options = input
+            .options
+            .iter()
+            .map(|o| crate::manifest::types::EnumOption::Value(o.clone()))
+            .collect();
+        p.default = input.default.clone().map(|d| {
+            crate::manifest::types::DefaultValue::One(crate::manifest::types::Scalar::Text(d))
+        });
+        params.push(p);
     }
     let mut dry = param("DRY_RUN", ParamType::Boolean, "Dry run", false);
     dry.description = Some(
@@ -431,6 +552,43 @@ mod tests {
                 .iter()
                 .any(|e| e.starts_with("agents/bad: agent.json: unknown variant `anywhere`"))
         );
+    }
+
+    #[test]
+    fn inputs_become_the_agents_run_params() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("triage");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join("SKILL.md"), "x").unwrap();
+        std::fs::write(
+            a.join("agent.json"),
+            r#"{"name":"T","inputs":[{"name":"notes","label":"Notes","kind":"longText"},{"name":"focus","label":"Focus","kind":"choice","options":["web","api"],"default":"web","required":true}]}"#,
+        )
+        .unwrap();
+        let (found, problems) = find(tmp.path(), "*/agent.json");
+        assert!(problems.is_empty(), "{problems:?}");
+        let tool = tool_for(&found[0], Path::new("/m.json"), Path::new("/DevSpace"));
+        let names: Vec<&str> = tool.params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["client", "target", "in_notes", "in_focus"]);
+        let focus = &tool.params[3];
+        assert_eq!(focus.kind, ParamType::Enum);
+        assert!(focus.required);
+        assert!(tool.command.contains(&CommandPart::Group(vec![
+            "--input".into(),
+            "focus={in_focus}".into()
+        ])));
+
+        for bad in [
+            r#"[{"name":"Notes","label":"N"}]"#,
+            r#"[{"name":"client","label":"N"}]"#,
+            r#"[{"name":"a","label":"A"},{"name":"a","label":"B"}]"#,
+            r#"[{"name":"c","label":"C","kind":"choice"}]"#,
+            r#"[{"name":"c","label":"C","kind":"choice","options":["x"],"default":"y"}]"#,
+            r#"[{"name":"f","label":"F","kind":"file","default":"/etc/hosts"}]"#,
+        ] {
+            let inputs: Vec<AgentInput> = serde_json::from_str(bad).unwrap();
+            assert!(check_inputs(&inputs).is_some(), "{bad}");
+        }
     }
 
     #[test]

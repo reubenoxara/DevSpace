@@ -7,6 +7,8 @@ import {
   events,
   type AgentChange_Serialize,
   type AgentConnector,
+  type AgentInput_Serialize,
+  type AgentInputKind,
   type FoundPlugins_Serialize,
   type PluginCandidate_Serialize,
   type PluginInfo_Serialize,
@@ -86,6 +88,7 @@ export const ipc = {
   listWorkspaces: () => unwrap(commands.listWorkspaces()),
   /** Opens the native folder picker; resolves to `null` when cancelled. */
   pickWorkspace: () => unwrap(commands.pickWorkspace()),
+  pickFile: (title: string) => unwrap(commands.pickFile(title)),
   removeWorkspace: (id: number) => unwrap(commands.removeWorkspace(id)),
   listProjects: () => unwrap(commands.listProjects()),
   rescanProjects: () => unwrap(commands.rescanProjects()),
@@ -259,7 +262,8 @@ export type AgentSession = AgentSession_Serialize;
 export type AgentFiles = AgentFiles_Serialize;
 export type AgentDef = AgentDef_Serialize;
 export type AgentChange = AgentChange_Serialize;
-export type { AgentConnector, PluginUpdate };
+export type { AgentConnector, AgentInputKind, PluginUpdate };
+export type AgentInput = AgentInput_Serialize;
 export type PluginLibrary = PluginLibrary_Serialize;
 export type PluginInfo = PluginInfo_Serialize;
 export type PluginItem = PluginItem_Serialize;

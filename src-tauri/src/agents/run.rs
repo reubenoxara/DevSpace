@@ -164,21 +164,27 @@ pub struct Args {
     pub manifest: PathBuf,
     pub client: String,
     pub target: Option<String>,
+    /// `--input name=value`, from the agent's inputs.
+    pub inputs: BTreeMap<String, String>,
 }
 
 impl Args {
     pub fn parse(args: &[String]) -> Result<Args, String> {
-        let usage =
-            "usage: DevSpace __agent <id> --manifest <path> --client <name> [--target <KEY>]";
+        let usage = "usage: DevSpace __agent <id> --manifest <path> --client <name> [--target <KEY>] [--input <name>=<value>]…";
         let mut it = args.iter();
         let agent = it.next().ok_or(usage)?.clone();
         let (mut manifest, mut client, mut target) = (None, None, None);
+        let mut inputs = BTreeMap::new();
         while let Some(flag) = it.next() {
             let value = it.next().ok_or(usage)?.clone();
             match flag.as_str() {
                 "--manifest" => manifest = Some(PathBuf::from(value)),
                 "--client" => client = Some(value),
                 "--target" => target = Some(value),
+                "--input" => {
+                    let (name, v) = value.split_once('=').ok_or(usage)?;
+                    inputs.insert(name.to_string(), v.to_string());
+                }
                 _ => return Err(usage.into()),
             }
         }
@@ -187,6 +193,7 @@ impl Args {
             manifest: manifest.ok_or(usage)?,
             client: client.ok_or(usage)?,
             target,
+            inputs,
         })
     }
 }
@@ -267,6 +274,20 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             return Ok(LOCKED);
         }
     };
+
+    // What the user told it, checked and kept with the run's other inputs.
+    let deny = deny_paths(m, &root);
+    let inputs_file = prepare_inputs(
+        def,
+        &args.inputs,
+        &work
+            .join("inputs")
+            .join(format!("{name}-{}", chrono_stamp())),
+        &deny,
+    )?;
+    if let Some(f) = &inputs_file {
+        say(out, format!("Inputs: {}", crate::paths::tilde(f)));
+    }
 
     // The ticket and its images, fetched with the client's token.
     let mut ticket_file = None;
@@ -385,7 +406,6 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         );
         Some(mcp_file.as_path())
     };
-    let deny = deny_paths(m, &root);
     let settings = settings(def, &deny, &cwd, &client.sandbox_domains);
     fs::write(
         &settings_file,
@@ -397,6 +417,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         &agent,
         ticket_file.as_deref(),
         images_dir.as_deref(),
+        inputs_file.as_deref(),
         &report,
     );
     let account = def.account.clone().or_else(|| client.account.clone());
@@ -534,6 +555,135 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     } else {
         outcome.code
     })
+}
+
+/// Largest text input, and largest file input.
+const MAX_TEXT_INPUT: usize = 100 * 1024;
+const MAX_FILE_INPUT: u64 = 10 * 1024 * 1024;
+
+/// Folders that hold logins and keys, wherever they are.
+const LOGIN_FOLDERS: &[&str] = &[
+    ".ssh", ".aws", ".gnupg", ".config", ".claude", ".kube", ".docker", ".azure", ".gcloud",
+    "accounts",
+];
+
+/// Whether a file the user named looks like it holds a login or a key: under
+/// the deny list, in a hidden folder of the home folder (`~/.ssh`, `~/.aws`…)
+/// or a login folder anywhere, a dotenv file, or a key file.
+fn secret_looking(path: &Path, deny: &[String]) -> bool {
+    let p = path.to_string_lossy();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    deny.iter()
+        .any(|d| p == d.as_str() || p.starts_with(&format!("{d}/")))
+        || path
+            .strip_prefix(crate::paths::home_dir())
+            .ok()
+            .and_then(|rest| rest.components().next())
+            .is_some_and(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        || path.components().any(
+            |c| matches!(c, Component::Normal(n) if LOGIN_FOLDERS.contains(&&*n.to_string_lossy())),
+        )
+        || name == "env"
+        || name.ends_with(".env")
+        || name.contains(".env.")
+        || [".pem", ".key", ".p12", ".pfx", ".keychain", ".keychain-db"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+}
+
+/// Checks what the user gave for the agent's inputs, copies any files into
+/// `dir`, and writes `inputs.json` there. `None` when the agent has no inputs.
+pub fn prepare_inputs(
+    def: &AgentDef,
+    given: &BTreeMap<String, String>,
+    dir: &Path,
+    deny: &[String],
+) -> Result<Option<PathBuf>, String> {
+    if let Some(unknown) = given
+        .keys()
+        .find(|k| !def.inputs.iter().any(|i| &i.name == *k))
+    {
+        return Err(format!("This agent has no input called `{unknown}`."));
+    }
+    if def.inputs.is_empty() {
+        return Ok(None);
+    }
+    let io = |e: std::io::Error| e.to_string();
+    fs::create_dir_all(dir).map_err(io)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io)?;
+    let mut values = serde_json::Map::new();
+    for input in &def.inputs {
+        let value = given
+            .get(&input.name)
+            .filter(|v| !v.trim().is_empty())
+            .cloned()
+            .or_else(|| input.default.clone());
+        let Some(value) = value else {
+            if input.required {
+                return Err(format!("Give {} for this run.", input.label));
+            }
+            continue;
+        };
+        let json = match input.kind {
+            super::InputKind::Choice => {
+                if !input.options.contains(&value) {
+                    return Err(format!(
+                        "{} must be one of: {}.",
+                        input.label,
+                        input.options.join(", ")
+                    ));
+                }
+                Value::from(value)
+            }
+            super::InputKind::File => {
+                let path = match value.trim().strip_prefix("~/") {
+                    Some(rest) => crate::paths::home_dir().join(rest),
+                    None => PathBuf::from(value.trim()),
+                };
+                let meta = fs::symlink_metadata(&path)
+                    .map_err(|_| format!("{}: no file at {}.", input.label, value.trim()))?;
+                if !meta.is_file() {
+                    return Err(format!("{}: {} isn't a file.", input.label, value.trim()));
+                }
+                if meta.len() > MAX_FILE_INPUT {
+                    return Err(format!("{}: the file is over 10 MB.", input.label));
+                }
+                if secret_looking(&path, deny) {
+                    return Err(format!(
+                        "{}: {} looks like it holds a login or a key, so it isn't given to agents.",
+                        input.label,
+                        crate::paths::tilde(&path)
+                    ));
+                }
+                let file_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().replace('/', "_"))
+                    .unwrap_or_else(|| input.name.clone());
+                let copy = dir.join(format!("{}-{file_name}", input.name));
+                fs::copy(&path, &copy).map_err(io)?;
+                fs::set_permissions(&copy, fs::Permissions::from_mode(0o600)).map_err(io)?;
+                json!({ "file": copy, "name": file_name })
+            }
+            super::InputKind::Text | super::InputKind::LongText => {
+                if value.len() > MAX_TEXT_INPUT {
+                    return Err(format!("{} is over 100 KB.", input.label));
+                }
+                Value::from(value)
+            }
+        };
+        values.insert(input.name.clone(), json);
+    }
+    let file = dir.join("inputs.json");
+    crate::envfile::write_atomic(
+        &file,
+        &serde_json::to_string_pretty(&values).unwrap_or_default(),
+        0o600,
+    )
+    .map_err(io)?;
+    Ok(Some(file))
 }
 
 /// Writes the refused calls into the run's folder (one the runner made), for
@@ -1042,9 +1192,13 @@ pub fn prompt(
     agent: &Found,
     ticket: Option<&Path>,
     images: Option<&Path>,
+    inputs: Option<&Path>,
     report: &Path,
 ) -> String {
     let mut p = format!("/devspace-agent:{}", agent.id);
+    if let Some(i) = inputs {
+        p.push_str(&format!(" inputs=\"{}\"", i.display()));
+    }
     if let Some(t) = ticket {
         p.push_str(&format!(" ticket=\"{}\"", t.display()));
     }
@@ -1584,6 +1738,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             manifest: w.manifest.clone(),
             client: "ACME".into(),
             target: target.map(String::from),
+            inputs: BTreeMap::new(),
         }
     }
 
@@ -1993,9 +2148,118 @@ echo '{"type":"result","is_error":false,"num_turns":2,"permission_denials":[{"to
                 agent: "t".into(),
                 manifest: "/m".into(),
                 client: "c".into(),
-                target: None
+                target: None,
+                inputs: BTreeMap::new(),
             })
         );
+        let parsed = Args::parse(&[
+            "t".into(),
+            "--manifest".into(),
+            "/m".into(),
+            "--client".into(),
+            "c".into(),
+            "--input".into(),
+            "notes=a = b".into(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.inputs["notes"], "a = b");
+    }
+
+    #[test]
+    fn takes_what_the_user_told_it_and_keeps_secrets_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let def: AgentDef = serde_json::from_str(
+            r#"{"name":"T","inputs":[
+                {"name":"notes","label":"Notes","kind":"longText"},
+                {"name":"focus","label":"Focus","kind":"choice","options":["web","api"],"default":"web"},
+                {"name":"log","label":"Log","kind":"file"},
+                {"name":"must","label":"Must","required":true}
+            ]}"#,
+        )
+        .unwrap();
+        let log = tmp.path().join("crash.log");
+        fs::write(&log, "boom").unwrap();
+        let given = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let dir = tmp.path().join("out/inputs/run1");
+        let file = prepare_inputs(
+            &def,
+            &given(&[
+                ("notes", "Only on iOS"),
+                ("log", &log.to_string_lossy()),
+                ("must", "yes"),
+            ]),
+            &dir,
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["notes"], "Only on iOS");
+        assert_eq!(v["focus"], "web", "the default");
+        let copy = PathBuf::from(v["log"]["file"].as_str().unwrap());
+        assert!(copy.starts_with(&dir));
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "boom");
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let err = |pairs: &[(&str, &str)], deny: &[String]| {
+            prepare_inputs(&def, &given(pairs), &tmp.path().join("x"), deny).unwrap_err()
+        };
+        assert!(err(&[], &[]).contains("Give Must"));
+        assert!(err(&[("must", "y"), ("focus", "mobile")], &[]).contains("one of: web, api"));
+        assert!(err(&[("must", "y"), ("other", "z")], &[]).contains("no input called"));
+        // Logins and keys are never handed over.
+        let hidden = tmp.path().join(".ssh/id_rsa");
+        fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        fs::write(&hidden, "key").unwrap();
+        let env = tmp.path().join("acme.env");
+        fs::write(&env, "TOKEN=x").unwrap();
+        let denied = tmp.path().join("settings.json");
+        fs::write(&denied, "{}").unwrap();
+        for (path, deny) in [
+            (&hidden, vec![]),
+            (&env, vec![]),
+            (&denied, vec![denied.to_string_lossy().into_owned()]),
+        ] {
+            let e = err(&[("must", "y"), ("log", &path.to_string_lossy())], &deny);
+            assert!(e.contains("looks like it holds a login"), "{e}");
+        }
+        let link = tmp.path().join("link.log");
+        std::os::unix::fs::symlink(&log, &link).unwrap();
+        assert!(
+            err(&[("must", "y"), ("log", &link.to_string_lossy())], &[]).contains("isn't a file")
+        );
+
+        // An agent with no inputs takes none.
+        let none: AgentDef = serde_json::from_str(r#"{"name":"T"}"#).unwrap();
+        assert_eq!(prepare_inputs(&none, &BTreeMap::new(), &dir, &[]), Ok(None));
+    }
+
+    #[test]
+    fn hands_the_agent_its_inputs() {
+        let w = world(r#"{"name":"Triage","inputs":[{"name":"notes","label":"Notes"}]}"#);
+        let mut a = args(&w, Some("DE-1"));
+        a.inputs.insert("notes".into(), "Only on iOS".into());
+        let mut out = Vec::new();
+        let code = run(&a, &w.setup, &mut out).unwrap();
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+        let claude = read(&w, "claude-args");
+        let prompt = claude.lines().nth(1).unwrap();
+        let file = prompt
+            .split("inputs=\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .expect("the prompt names the inputs file");
+        let v: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(v["notes"], "Only on iOS");
+        assert!(file.contains("/agents/triage/out/inputs/"));
     }
 
     #[test]

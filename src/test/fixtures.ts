@@ -297,6 +297,7 @@ export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles 
       context: { ticket: true, images: true },
       permissions: "readOnly",
       extraTools: [],
+      inputs: [],
       connectors: [],
       tools: [],
       plugins: [],
