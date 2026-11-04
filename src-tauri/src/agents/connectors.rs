@@ -75,6 +75,8 @@ impl Connector {
             Connector::ConfluenceSearch => "Search",
             Connector::SlackThread => "Threads",
             Connector::SlackChannel => "Channels",
+            Connector::DbSchema => "Schema",
+            Connector::DbQuery => "Queries",
         }
     }
 
@@ -98,6 +100,10 @@ impl Connector {
             Connector::ConfluenceSearch => "Pages matching a CQL search or words.",
             Connector::SlackThread => "A thread's messages, with who wrote them, by its link.",
             Connector::SlackChannel => "A channel's recent messages, by its name, id or link.",
+            Connector::DbSchema => "The tables and their columns, outside Postgres's own schemas.",
+            Connector::DbQuery => {
+                "One SELECT (or WITH, EXPLAIN, SHOW), read-only, 15 seconds and 500 rows at most."
+            }
         }
     }
 
@@ -141,6 +147,11 @@ fn about(service: Service) -> (&'static str, &'static str, &'static str) {
             "The client's Slack: a thread or a channel's recent messages, never posting.",
             "SLACK_TOKEN in the client's settings: a Slack app's token with read scopes only (channels:history, groups:history, channels:read, groups:read, users:read).",
         ),
+        Service::Database => (
+            "Database",
+            "A client's staging Postgres: its schema and read-only queries, through psql.",
+            "DATABASE_URL in the client's settings (postgres://user:password@host/db), for a user that can only read. DevSpace also runs every query in a read-only transaction.",
+        ),
         Service::Figma => (
             "Figma",
             "Figma files and frames: their layers, text and layout, or a frame as an image.",
@@ -157,6 +168,7 @@ pub fn needs(service: Service) -> &'static [&'static str] {
         Service::Figma => &["FIGMA_TOKEN"],
         Service::Confluence => &["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
         Service::Slack => &["SLACK_TOKEN"],
+        Service::Database => &["DATABASE_URL"],
     }
 }
 
@@ -280,6 +292,19 @@ pub fn test(m: &Manifest, root: &Path, service: Service, client: &str) -> Result
                 me["user"].as_str().unwrap_or("someone")
             ))
         }
+        Service::Database => {
+            let out = live.db(
+                "SELECT current_user, current_database(), current_setting('transaction_read_only')",
+            )?;
+            let row = out.lines().nth(1).unwrap_or_default();
+            let cols: Vec<&str> = row.split(',').collect();
+            Ok(format!(
+                "Connected to {} as {} (read-only: {}).",
+                cols.get(1).unwrap_or(&"?"),
+                cols.first().unwrap_or(&"?"),
+                cols.get(2).unwrap_or(&"?")
+            ))
+        }
         Service::Figma => {
             let me = json(live.figma("/v1/me", &[])?);
             Ok(format!(
@@ -327,7 +352,8 @@ mod tests {
                 Service::Github,
                 Service::Figma,
                 Service::Confluence,
-                Service::Slack
+                Service::Slack,
+                Service::Database
             ]
         );
         let jira = &lib[0];

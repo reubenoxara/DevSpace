@@ -822,7 +822,18 @@ impl Client {
 
     /// The client's secret values, to mask in what the connectors return.
     pub(super) fn secrets(&self) -> Vec<String> {
-        crate::runs::redact::secrets_from_env(self.vars.clone())
+        let mut secrets = crate::runs::redact::secrets_from_env(self.vars.clone());
+        // A database URL's password, on its own, as an error might show it.
+        if let Some(pw) = self
+            .vars
+            .get("DATABASE_URL")
+            .and_then(|u| super::connect::PgUrl::parse(u).ok())
+            .map(|c| c.password)
+            .filter(|p| p.len() >= 6)
+        {
+            secrets.push(pw);
+        }
+        secrets
     }
 
     /// curl with the Jira login passed on stdin, so it's never in argv.
@@ -1277,6 +1288,13 @@ fn connector_repo(
         client
             .var("SLACK_TOKEN")
             .map_err(|_| "Set SLACK_TOKEN in the client's settings for the Slack reads.")?;
+    }
+    if uses(Service::Database) {
+        let url = client
+            .var("DATABASE_URL")
+            .map_err(|_| "Set DATABASE_URL (a read-only user) in the client's settings for the database reads.")?;
+        super::connect::PgUrl::parse(url)?;
+        super::connect::find_psql().ok_or("The database reads need psql: brew install libpq.")?;
     }
     if uses(Service::Figma) {
         client

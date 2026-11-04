@@ -10,9 +10,17 @@ const MIN_SECRET_LEN: usize = 6;
 /// Whether a variable name looks like it holds a secret.
 pub fn is_secret_key(key: &str) -> bool {
     let key = key.to_ascii_uppercase();
-    ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "KEY"]
-        .iter()
-        .any(|word| key.contains(word))
+    [
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "KEY",
+        "DATABASE_URL",
+        "_DSN",
+    ]
+    .iter()
+    .any(|word| key.contains(word))
 }
 
 /// Secret values from environment variables.

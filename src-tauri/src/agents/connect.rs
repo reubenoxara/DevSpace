@@ -40,6 +40,9 @@ const MAX_TEXT: usize = 80_000;
 const MAX_IMAGE: usize = 5 * 1024 * 1024;
 /// Largest Jira attachment downloaded.
 const MAX_ATTACHMENT: u64 = 10 * 1024 * 1024;
+/// Most rows a query returns to the agent.
+const MAX_ROWS: usize = 500;
+
 /// Most of one file's patch shown in a pull request.
 const MAX_PATCH: usize = 4_000;
 
@@ -68,6 +71,8 @@ pub trait Fetch {
     fn confluence_host(&self) -> Option<String>;
     /// A Slack Web API read, e.g. `conversations.replies`.
     fn slack(&self, method: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
+    /// One read-only query against the client's database, as CSV.
+    fn db(&self, sql: &str) -> Result<String, String>;
 }
 
 /// Entry point for `DevSpace __connector …`; returns the exit status.
@@ -143,6 +148,142 @@ fn start(args: &[String]) -> Result<(), String> {
     let stdin = std::io::stdin();
     server.serve(stdin.lock(), &mut std::io::stdout());
     Ok(())
+}
+
+/// A Postgres connection string, `postgres://user:password@host:port/db`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PgUrl {
+    pub host: String,
+    pub port: String,
+    pub user: String,
+    pub password: String,
+    pub database: String,
+    pub sslmode: Option<String>,
+}
+
+impl PgUrl {
+    pub fn parse(url: &str) -> Result<PgUrl, String> {
+        let bad = || "DATABASE_URL isn't a postgres://user:password@host/database URL.".to_string();
+        let rest = url
+            .strip_prefix("postgres://")
+            .or_else(|| url.strip_prefix("postgresql://"))
+            .ok_or_else(bad)?;
+        let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let (auth, rest) = rest.rsplit_once('@').ok_or_else(bad)?;
+        let (user, password) = auth.split_once(':').unwrap_or((auth, ""));
+        let (hostport, database) = rest.split_once('/').ok_or_else(bad)?;
+        let (host, port) = match hostport.rsplit_once(':') {
+            Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => (h, p),
+            _ => (hostport, "5432"),
+        };
+        if user.is_empty() || host.is_empty() || database.is_empty() {
+            return Err(bad());
+        }
+        let sslmode = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("sslmode="))
+            .map(String::from);
+        Ok(PgUrl {
+            host: host.into(),
+            port: port.into(),
+            user: percent_decode(user),
+            password: percent_decode(password),
+            database: database.into(),
+            sslmode,
+        })
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let hex = |b: u8| (b as char).to_digit(16);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match (
+            bytes[i],
+            bytes.get(i + 1).copied().and_then(hex),
+            bytes.get(i + 2).copied().and_then(hex),
+        ) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (b, _, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// psql on this Mac: on the PATH, or where Homebrew's libpq or Postgres.app
+/// put it (libpq isn't linked onto the PATH).
+pub fn find_psql() -> Option<PathBuf> {
+    let on_path = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .map(|d| d.join("psql"));
+    let known = [
+        "/opt/homebrew/opt/libpq/bin/psql",
+        "/usr/local/opt/libpq/bin/psql",
+        "/Applications/Postgres.app/Contents/Versions/latest/bin/psql",
+    ]
+    .into_iter()
+    .map(PathBuf::from);
+    on_path.chain(known).find(|p| p.is_file())
+}
+
+/// One statement that only reads: `SELECT`, `WITH`, `EXPLAIN`, `SHOW`,
+/// `TABLE` or `VALUES`, with no second statement after a `;`. The
+/// read-only transaction refuses writes anyway; this keeps the agent to one
+/// statement, so it can't leave that transaction.
+pub fn read_only_sql(sql: &str) -> Result<String, String> {
+    let sql = sql.trim().trim_end_matches(';').trim();
+    // Find a `;` outside quotes and comments.
+    let mut chars = sql.chars().peekable();
+    let (mut single, mut double, mut line, mut block) = (false, false, false, false);
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' if line => line = false,
+            _ if line => {}
+            '*' if block && chars.peek() == Some(&'/') => {
+                chars.next();
+                block = false;
+            }
+            _ if block => {}
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '-' if !single && !double && chars.peek() == Some(&'-') => line = true,
+            '/' if !single && !double && chars.peek() == Some(&'*') => {
+                chars.next();
+                block = true;
+            }
+            ';' if !single && !double => {
+                return Err("One statement at a time.".into());
+            }
+            _ => {}
+        }
+    }
+    let first = sql
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("--"))
+        .unwrap_or_default()
+        .trim_start_matches('(')
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if ["select", "with", "explain", "show", "table", "values"].contains(&first.as_str()) {
+        Ok(sql.to_string())
+    } else {
+        Err(
+            "Only SELECT, WITH, EXPLAIN, SHOW, TABLE or VALUES: the database is read-only here."
+                .into(),
+        )
+    }
 }
 
 /// `CONFLUENCE_URL`, else Atlassian Cloud's `JIRA_URL` + `/wiki`.
@@ -256,6 +397,43 @@ impl Fetch for Live<'_> {
 
     fn confluence_host(&self) -> Option<String> {
         confluence_base(self.client).ok().and_then(|b| host_of(&b))
+    }
+
+    fn db(&self, sql: &str) -> Result<String, String> {
+        let url = PgUrl::parse(self.client.var("DATABASE_URL")?)?;
+        let psql = find_psql().ok_or("The database reads need psql: brew install libpq.")?;
+        // The login goes in the environment, never argv, and every query runs
+        // in a read-only transaction with a timeout.
+        let mut cmd = Command::new(psql);
+        cmd.args(["-X", "--csv", "-v", "ON_ERROR_STOP=1", "-c", sql])
+            .env("PGHOST", &url.host)
+            .env("PGPORT", &url.port)
+            .env("PGUSER", &url.user)
+            .env("PGPASSWORD", &url.password)
+            .env("PGDATABASE", &url.database)
+            .env(
+                "PGOPTIONS",
+                "-c default_transaction_read_only=on -c statement_timeout=15000",
+            )
+            .env("PGCONNECT_TIMEOUT", "10")
+            .env("PGAPPNAME", "devspace")
+            .env_remove("PGSERVICE")
+            .env_remove("PGSERVICEFILE")
+            .stdin(std::process::Stdio::null());
+        if let Some(mode) = &url.sslmode {
+            cmd.env("PGSSLMODE", mode);
+        }
+        let o = cmd
+            .output()
+            .map_err(|e| format!("Couldn't run psql: {e}"))?;
+        if o.status.success() {
+            Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+        } else {
+            Err(format!(
+                "Database: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ))
+        }
     }
 
     fn slack(&self, method: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
@@ -422,6 +600,8 @@ impl<'a> Connectors<'a> {
             Connector::ConfluenceSearch => self.confluence_search(args),
             Connector::SlackThread => self.slack_thread(args),
             Connector::SlackChannel => self.slack_channel(args),
+            Connector::DbSchema => self.db_schema(args),
+            Connector::DbQuery => self.db_query(args),
         }
     }
 
@@ -786,6 +966,74 @@ impl<'a> Connectors<'a> {
         let messages = self.slack_messages(newest_first.into_iter().rev());
         Ok(Out::Text(pretty(
             &json!({ "channel": id, "messages": messages }),
+        )))
+    }
+
+    fn db_schema(&self, args: &Value) -> Result<Out, String> {
+        let filter = args["table"]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        if let Some(t) = filter
+            && !t
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        {
+            return Err("`table` is a name like orders or shop.orders.".into());
+        }
+        let mut sql = String::from(
+            "SELECT table_schema, table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema')",
+        );
+        if let Some(t) = filter {
+            let (schema, table) = t.split_once('.').map_or((None, t), |(s, t)| (Some(s), t));
+            sql.push_str(&format!(" AND table_name = '{table}'"));
+            if let Some(s) = schema {
+                sql.push_str(&format!(" AND table_schema = '{s}'"));
+            }
+        }
+        sql.push_str(" ORDER BY table_schema, table_name, ordinal_position");
+        let csv = self.fetch.db(&sql)?;
+        let mut tables: Vec<(String, Vec<String>)> = Vec::new();
+        for row in csv.lines().skip(1) {
+            let cols: Vec<&str> = row.split(',').collect();
+            let [schema, table, column, kind, nullable] = cols[..] else {
+                continue;
+            };
+            let name = format!("{schema}.{table}");
+            let col = format!(
+                "{column} {kind}{}",
+                if nullable == "YES" { "" } else { " not null" }
+            );
+            match tables.last_mut() {
+                Some((n, cols)) if *n == name => cols.push(col),
+                _ => tables.push((name, vec![col])),
+            }
+        }
+        let out: Vec<Value> = tables
+            .into_iter()
+            .map(|(name, columns)| json!({ "table": name, "columns": columns }))
+            .collect();
+        Ok(Out::Text(pretty(&json!({ "tables": out }))))
+    }
+
+    fn db_query(&self, args: &Value) -> Result<Out, String> {
+        let sql = read_only_sql(text_arg(args, "sql", 20_000)?)?;
+        let csv = self.fetch.db(&sql)?;
+        let mut lines = csv.lines();
+        let header = lines.next().unwrap_or_default();
+        let rows: Vec<&str> = lines.collect();
+        let shown = rows.len().min(MAX_ROWS);
+        let mut text = format!("{header}\n{}", rows[..shown].join("\n"));
+        if rows.len() > shown {
+            text.push_str(&format!(
+                "\n… ({} more rows: add a LIMIT or narrow the query)",
+                rows.len() - shown
+            ));
+        }
+        Ok(Out::Text(format!(
+            "{} row{} (CSV)\n{text}",
+            rows.len(),
+            if rows.len() == 1 { "" } else { "s" }
         )))
     }
 
@@ -1173,6 +1421,16 @@ fn tool_definition(c: Connector) -> Value {
                 "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many messages (50 when left out)." },
             }),
             &["channel"],
+        ),
+        Connector::DbSchema => (
+            "List the tables and columns of the client's staging database (Postgres), optionally one table.",
+            json!({ "table": s("Only this table, e.g. orders or shop.orders.") }),
+            &[],
+        ),
+        Connector::DbQuery => (
+            "Run one read-only query against the client's staging database (Postgres): SELECT, WITH, EXPLAIN, SHOW, TABLE or VALUES, one statement, 15 seconds and 500 rows at most. Returns CSV.",
+            json!({ "sql": s("One read-only SQL statement. Add a LIMIT for big tables.") }),
+            &["sql"],
         ),
         Connector::ConfluenceSearch => (
             "Search the client's Confluence: words for a text search, or CQL (e.g. `space = ENG AND title ~ \"checkout\"`). Returns titles, ids and excerpts.",
@@ -1649,6 +1907,10 @@ mod tests {
         }
         fn slack(&self, method: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
             self.answer(format!("slack {method}?{}", q(query)))
+        }
+        fn db(&self, sql: &str) -> Result<String, String> {
+            self.answer(format!("db {sql}"))
+                .map(|b| serde_json::from_slice::<String>(&b).unwrap_or_default())
         }
     }
 
@@ -2190,5 +2452,84 @@ mod tests {
                 .join("slack-C024BE91L-1700000000.123456.json")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn keeps_database_queries_to_one_read() {
+        for ok in [
+            "SELECT * FROM orders LIMIT 5;",
+            "  with t as (select 1) select * from t",
+            "-- why\nEXPLAIN SELECT 1",
+            "select ';' as semi, \"a;b\" from x",
+            "select 1 -- trailing; comment",
+            "(select 1)",
+        ] {
+            assert!(read_only_sql(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "DELETE FROM orders",
+            "select 1; set default_transaction_read_only = off",
+            "select 1; drop table x",
+            "UPDATE orders SET total = 0",
+            "begin",
+            "/* hi */ select 1; delete from x",
+        ] {
+            assert!(read_only_sql(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn reads_postgres_urls() {
+        let u = PgUrl::parse("postgres://reader:p%40ss@db.acme.test:6543/shop?sslmode=require")
+            .unwrap();
+        assert_eq!(
+            u,
+            PgUrl {
+                host: "db.acme.test".into(),
+                port: "6543".into(),
+                user: "reader".into(),
+                password: "p@ss".into(),
+                database: "shop".into(),
+                sslmode: Some("require".into()),
+            }
+        );
+        assert_eq!(PgUrl::parse("postgresql://r@h/db").unwrap().port, "5432");
+        for bad in ["mysql://r@h/db", "postgres://h/db", "postgres://r@h"] {
+            assert!(PgUrl::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn queries_the_database_and_lists_its_tables() {
+        let fake = Fake::default()
+            .with(
+                "db SELECT table_schema",
+                json!("table_schema,table_name,column_name,data_type,is_nullable\npublic,orders,id,integer,NO\npublic,orders,total,numeric,YES\npublic,users,id,integer,NO\n"),
+            )
+            .with(
+                "db SELECT id FROM orders",
+                json!(format!("id\n{}", (1..=600).map(|n| n.to_string()).collect::<Vec<_>>().join("\n"))),
+            );
+        let s = server(&[Connector::DbSchema, Connector::DbQuery], &fake);
+        let r = call(&s, "db_schema", json!({}));
+        let v: Value = serde_json::from_str(&text(&r)).unwrap();
+        assert_eq!(v["tables"][0]["table"], "public.orders");
+        assert_eq!(
+            v["tables"][0]["columns"],
+            json!(["id integer not null", "total numeric"])
+        );
+        assert_eq!(v["tables"][1]["table"], "public.users");
+        assert_eq!(
+            call(&s, "db_schema", json!({ "table": "x'; drop" }))["isError"],
+            true
+        );
+
+        let r = call(&s, "db_query", json!({ "sql": "SELECT id FROM orders" }));
+        let t = text(&r);
+        assert!(t.starts_with("600 rows (CSV)\nid\n1\n"));
+        assert!(t.contains("100 more rows"));
+        let r = call(&s, "db_query", json!({ "sql": "delete from orders" }));
+        assert_eq!(r["isError"], true);
+        assert!(!fake.calls.borrow().iter().any(|c| c.contains("delete")));
     }
 }

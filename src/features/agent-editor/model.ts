@@ -195,6 +195,15 @@ export const CONNECTOR_GROUPS: {
       { id: "slackChannel", label: "Channels" },
     ],
   },
+  {
+    id: "database",
+    service: "Database",
+    hint: "With the client's DATABASE_URL (a read-only user).",
+    reads: [
+      { id: "dbSchema", label: "Schema" },
+      { id: "dbQuery", label: "Queries" },
+    ],
+  },
 ];
 
 const CONNECTOR_ORDER = CONNECTOR_GROUPS.flatMap((g) => g.reads.map((r) => r.id));

@@ -231,7 +231,11 @@ export type AgentConnector =
 /**  A Slack thread, by its link. */
 "slackThread" | 
 /**  A Slack channel's recent messages. */
-"slackChannel";
+"slackChannel" | 
+/**  The tables and columns of the client's staging database. */
+"dbSchema" | 
+/**  One read-only query against the client's staging database. */
+"dbQuery";
 
 export type AgentContext = AgentContext_Serialize | AgentContext_Deserialize;
 
@@ -842,7 +846,7 @@ export type ConnectorInfo_Serialize = {
 	usedBy: UsedBy[],
 };
 
-export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack";
+export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack" | "database";
 
 /**  When a connector's read happens. */
 export type ConnectorWhen = 

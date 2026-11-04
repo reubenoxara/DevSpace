@@ -324,10 +324,14 @@ pub enum Connector {
     SlackThread,
     /// A Slack channel's recent messages.
     SlackChannel,
+    /// The tables and columns of the client's staging database.
+    DbSchema,
+    /// One read-only query against the client's staging database.
+    DbQuery,
 }
 
 impl Connector {
-    pub const ALL: [Connector; 14] = [
+    pub const ALL: [Connector; 16] = [
         Connector::JiraIssue,
         Connector::JiraSearch,
         Connector::JiraAttachment,
@@ -342,6 +346,8 @@ impl Connector {
         Connector::ConfluenceSearch,
         Connector::SlackThread,
         Connector::SlackChannel,
+        Connector::DbSchema,
+        Connector::DbQuery,
     ];
 
     /// The tool's name in the connector server, e.g. `jira_issue`.
@@ -361,6 +367,8 @@ impl Connector {
             Connector::ConfluenceSearch => "confluence_search",
             Connector::SlackThread => "slack_thread",
             Connector::SlackChannel => "slack_channel",
+            Connector::DbSchema => "db_schema",
+            Connector::DbQuery => "db_query",
         }
     }
 
@@ -408,6 +416,7 @@ impl Connector {
             Connector::FigmaFile | Connector::FigmaNode | Connector::FigmaImage => Service::Figma,
             Connector::ConfluencePage | Connector::ConfluenceSearch => Service::Confluence,
             Connector::SlackThread | Connector::SlackChannel => Service::Slack,
+            Connector::DbSchema | Connector::DbQuery => Service::Database,
         }
     }
 }
@@ -421,15 +430,17 @@ pub enum Service {
     Figma,
     Confluence,
     Slack,
+    Database,
 }
 
 impl Service {
-    pub const ALL: [Service; 5] = [
+    pub const ALL: [Service; 6] = [
         Service::Jira,
         Service::Github,
         Service::Figma,
         Service::Confluence,
         Service::Slack,
+        Service::Database,
     ];
 }
 
