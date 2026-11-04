@@ -1263,6 +1263,16 @@ fn connector_repo(
             client.var(key)?;
         }
     }
+    if uses(Service::Confluence) {
+        for key in ["JIRA_EMAIL", "JIRA_API_TOKEN"] {
+            client.var(key)?;
+        }
+        if client.var("CONFLUENCE_URL").is_err() {
+            client
+                .var("JIRA_URL")
+                .map_err(|_| "Set CONFLUENCE_URL (or JIRA_URL) for the Confluence reads.")?;
+        }
+    }
     if uses(Service::Figma) {
         client
             .var("FIGMA_TOKEN")

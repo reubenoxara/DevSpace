@@ -71,6 +71,8 @@ impl Connector {
             Connector::FigmaFile => "Files",
             Connector::FigmaNode => "Frames",
             Connector::FigmaImage => "Frame images",
+            Connector::ConfluencePage => "Pages",
+            Connector::ConfluenceSearch => "Search",
         }
     }
 
@@ -90,6 +92,8 @@ impl Connector {
             Connector::FigmaFile => "A file's pages and top-level frames.",
             Connector::FigmaNode => "One frame's layers, text, layout, colours and fonts.",
             Connector::FigmaImage => "A frame drawn as a PNG.",
+            Connector::ConfluencePage => "A page's text, with its space, parents and version.",
+            Connector::ConfluenceSearch => "Pages matching a CQL search or words.",
         }
     }
 
@@ -102,6 +106,9 @@ impl Connector {
             }
             Connector::FigmaNode => Some("Figma frames the ticket links."),
             Connector::FigmaImage => Some("Figma frames the ticket links, as images."),
+            Connector::ConfluencePage => {
+                Some("Confluence pages the ticket links, on the client's site.")
+            }
             _ => None,
         }
     }
@@ -119,6 +126,11 @@ fn about(service: Service) -> (&'static str, &'static str, &'static str) {
             "The client's repository on GitHub: pull requests, issues, files and code search, never outside it.",
             "Your own gh login, and REPO_DIR in the client's settings to find the repository.",
         ),
+        Service::Confluence => (
+            "Confluence",
+            "The client's Confluence: pages and searches, with the same Atlassian login as Jira.",
+            "JIRA_EMAIL and JIRA_API_TOKEN in the client's settings, and CONFLUENCE_URL, or JIRA_URL with /wiki added.",
+        ),
         Service::Figma => (
             "Figma",
             "Figma files and frames: their layers, text and layout, or a frame as an image.",
@@ -133,6 +145,7 @@ pub fn needs(service: Service) -> &'static [&'static str] {
         Service::Jira => &["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
         Service::Github => &["REPO_DIR"],
         Service::Figma => &["FIGMA_TOKEN"],
+        Service::Confluence => &["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
     }
 }
 
@@ -241,6 +254,13 @@ pub fn test(m: &Manifest, root: &Path, service: Service, client: &str) -> Result
             live.github(&format!("repos/{}", repo.slug), &[], None)?;
             Ok(format!("Can read {} with your gh login.", repo.slug))
         }
+        Service::Confluence => {
+            let me = json(live.confluence("/rest/api/user/current", &[])?);
+            Ok(format!(
+                "Signed in to Confluence as {}.",
+                me["displayName"].as_str().unwrap_or("someone")
+            ))
+        }
         Service::Figma => {
             let me = json(live.figma("/v1/me", &[])?);
             Ok(format!(
@@ -281,7 +301,15 @@ mod tests {
         };
         let lib = library(&m, tmp.path(), &["ACME".into()], &[agent]);
         let ids: Vec<Service> = lib.iter().map(|c| c.id).collect();
-        assert_eq!(ids, [Service::Jira, Service::Github, Service::Figma]);
+        assert_eq!(
+            ids,
+            [
+                Service::Jira,
+                Service::Github,
+                Service::Figma,
+                Service::Confluence
+            ]
+        );
         let jira = &lib[0];
         assert!(jira.clients[0].ready);
         assert_eq!(jira.used_by[0].before, 1);

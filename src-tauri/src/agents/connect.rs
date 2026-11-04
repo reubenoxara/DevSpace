@@ -62,6 +62,10 @@ pub trait Fetch {
     fn figma(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
     /// A download with no login (Figma's rendered images).
     fn download(&self, url: &str) -> Result<Vec<u8>, String>;
+    /// A GET on the client's Confluence, e.g. `/rest/api/content/123`.
+    fn confluence(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
+    /// The client's Confluence host, so only its links are fetched.
+    fn confluence_host(&self) -> Option<String>;
 }
 
 /// Entry point for `DevSpace __connector …`; returns the exit status.
@@ -137,6 +141,23 @@ fn start(args: &[String]) -> Result<(), String> {
     let stdin = std::io::stdin();
     server.serve(stdin.lock(), &mut std::io::stdout());
     Ok(())
+}
+
+/// `CONFLUENCE_URL`, else Atlassian Cloud's `JIRA_URL` + `/wiki`.
+fn confluence_base(client: &Client) -> Result<String, String> {
+    match client.var("CONFLUENCE_URL") {
+        Ok(url) => Ok(url.trim_end_matches('/').to_string()),
+        Err(_) => client
+            .var("JIRA_URL")
+            .map(|u| format!("{}/wiki", u.trim_end_matches('/')))
+            .map_err(|_| "Set CONFLUENCE_URL (or JIRA_URL) in the client's settings.".into()),
+    }
+}
+
+/// `acme.atlassian.net` from `https://acme.atlassian.net/wiki`.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    Some(rest.split(['/', '?', '#']).next()?.to_ascii_lowercase())
 }
 
 /// The real reads: curl and gh.
@@ -219,6 +240,20 @@ impl Fetch for Live<'_> {
         let mut args = query_args(query);
         args.push(format!("https://api.figma.com{path}"));
         curl(self.setup, &config, &refs(&args)).map_err(|e| format!("Figma: {e}"))
+    }
+
+    fn confluence(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+        let base = confluence_base(self.client)?;
+        let mut args = query_args(query);
+        args.extend(["-H".into(), "Accept: application/json".into()]);
+        args.push(format!("{base}{path}"));
+        self.client
+            .curl(self.setup, &refs(&args))
+            .map_err(|e| format!("Confluence: {e}"))
+    }
+
+    fn confluence_host(&self) -> Option<String> {
+        confluence_base(self.client).ok().and_then(|b| host_of(&b))
     }
 
     fn download(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -350,6 +385,8 @@ impl<'a> Connectors<'a> {
             Connector::FigmaFile => self.figma_file(args),
             Connector::FigmaNode => self.figma_node(args),
             Connector::FigmaImage => self.figma_image(args),
+            Connector::ConfluencePage => self.confluence_page(args),
+            Connector::ConfluenceSearch => self.confluence_search(args),
         }
     }
 
@@ -570,6 +607,55 @@ impl<'a> Connectors<'a> {
         )))
     }
 
+    fn confluence_page(&self, args: &Value) -> Result<Out, String> {
+        let id = confluence_page_id(text_arg(args, "page", 2_000)?)
+            .ok_or("Give `page`: a Confluence page's id or link.")?;
+        let page = parse(self.fetch.confluence(
+            &format!("/rest/api/content/{id}"),
+            &[("expand", "body.storage,version,space,ancestors".into())],
+        )?)?;
+        let body = page["body"]["storage"]["value"]
+            .as_str()
+            .unwrap_or_default();
+        Ok(Out::Text(pretty(&prune(json!({
+            "id": page["id"],
+            "title": page["title"],
+            "space": page["space"]["name"],
+            "parents": list(&page["ancestors"]).map(|a| a["title"].clone()).collect::<Vec<_>>(),
+            "version": page["version"]["number"],
+            "updated": page["version"]["when"],
+            "updated_by": page["version"]["by"]["displayName"],
+            "text": html_text(body),
+        })))))
+    }
+
+    fn confluence_search(&self, args: &Value) -> Result<Out, String> {
+        let query = text_arg(args, "query", 1_000)?;
+        // Words become a text search; anything with an operator is CQL.
+        let cql = if query.contains(['=', '~']) {
+            query.to_string()
+        } else {
+            format!("text ~ \"{}\" AND type = page", query.replace('"', ""))
+        };
+        let limit = args["limit"].as_u64().unwrap_or(15).clamp(1, 30);
+        let found = parse(self.fetch.confluence(
+            "/rest/api/search",
+            &[("cql", cql), ("limit", limit.to_string())],
+        )?)?;
+        let results: Vec<Value> = list(&found["results"])
+            .map(|r| {
+                prune(json!({
+                    "id": r["content"]["id"],
+                    "title": r["title"].as_str().map(|t| t.replace("@@@hl@@@", "").replace("@@@endhl@@@", "")),
+                    "space": r["resultGlobalContainer"]["title"],
+                    "excerpt": r["excerpt"].as_str().map(|t| html_text(&t.replace("@@@hl@@@", "").replace("@@@endhl@@@", ""))),
+                    "updated": r["lastModified"],
+                }))
+            })
+            .collect();
+        Ok(Out::Text(pretty(&json!({ "results": results }))))
+    }
+
     fn figma_file(&self, args: &Value) -> Result<Out, String> {
         let (key, _) = figma_target(args)?;
         let file = parse(
@@ -696,11 +782,24 @@ fn ticket_links(ticket: &Value, repo: Option<&str>) -> TicketLinks {
             frames.push((key, node));
         }
     }
+    static PAGE: OnceLock<Regex> = OnceLock::new();
+    let page = PAGE.get_or_init(|| {
+        Regex::new(r#"https?://[^\s"'<>|\]\)]+(?:/pages/|pageId=)\d+"#).expect("valid regex")
+    });
+    let mut pages: Vec<(String, String)> = Vec::new();
+    for m in page.find_iter(&text) {
+        if let (Some(host), Some(id)) = (host_of(m.as_str()), confluence_page_id(m.as_str()))
+            && !pages.contains(&(host.clone(), id.clone()))
+        {
+            pages.push((host, id));
+        }
+    }
     TicketLinks {
         issues,
         attachments,
         prs,
         frames,
+        pages,
     }
 }
 
@@ -709,6 +808,8 @@ struct TicketLinks {
     attachments: Vec<String>,
     prs: Vec<u64>,
     frames: Vec<(String, String)>,
+    /// Confluence pages, as (host, id).
+    pages: Vec<(String, String)>,
 }
 
 /// One file fetched before the run, beside the ticket.
@@ -802,6 +903,24 @@ impl Connectors<'_> {
                         );
                     }
                 }
+                Connector::ConfluencePage => {
+                    // Only pages on the client's own site: an id means
+                    // nothing on another.
+                    let host = self.fetch.confluence_host();
+                    for (_, id) in links
+                        .pages
+                        .iter()
+                        .filter(|(h, _)| host.as_deref() == Some(h.as_str()))
+                        .take(MAX_BEFORE)
+                    {
+                        save(
+                            c,
+                            json!({ "page": id }),
+                            format!("confluence-{id}.json"),
+                            format!("Confluence page {id}"),
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -874,6 +993,19 @@ fn tool_definition(c: Connector) -> Value {
             json!({ "file": figma, "node": node }),
             &["file"],
         ),
+        Connector::ConfluencePage => (
+            "Read a page of the client's Confluence: its title, space, parents, version and text.",
+            json!({ "page": s("A page's id, or its link.") }),
+            &["page"],
+        ),
+        Connector::ConfluenceSearch => (
+            "Search the client's Confluence: words for a text search, or CQL (e.g. `space = ENG AND title ~ \"checkout\"`). Returns titles, ids and excerpts.",
+            json!({
+                "query": s("Words, or a CQL query."),
+                "limit": { "type": "integer", "minimum": 1, "maximum": 30, "description": "At most this many pages (15 when left out)." },
+            }),
+            &["query"],
+        ),
         Connector::FigmaImage => (
             "See a Figma frame drawn as a PNG.",
             json!({
@@ -890,6 +1022,44 @@ fn tool_definition(c: Connector) -> Value {
         "inputSchema": { "type": "object", "properties": properties, "required": required },
         "annotations": { "readOnlyHint": true, "openWorldHint": true },
     })
+}
+
+/// A Confluence page's id from an id or a link
+/// (`…/wiki/spaces/ENG/pages/123/Title`, `…viewpage.action?pageId=123`).
+fn confluence_page_id(page: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"(?:/pages/|pageId=)(\d+)").expect("valid regex"));
+    if page.chars().all(|c| c.is_ascii_digit()) && !page.is_empty() {
+        return Some(page.to_string());
+    }
+    re.captures(page).map(|c| c[1].to_string())
+}
+
+/// Readable text from Confluence's XHTML: blocks on their own lines, list
+/// items as `- `, tags dropped, common entities decoded.
+fn html_text(html: &str) -> String {
+    static BLOCK: OnceLock<Regex> = OnceLock::new();
+    static ITEM: OnceLock<Regex> = OnceLock::new();
+    static TAG: OnceLock<Regex> = OnceLock::new();
+    static GAPS: OnceLock<Regex> = OnceLock::new();
+    let block = BLOCK.get_or_init(|| {
+        Regex::new(r"(?i)<br\s*/?>|</(p|h[1-6]|tr|div|ul|ol|table|blockquote|pre)>")
+            .expect("valid regex")
+    });
+    let item = ITEM.get_or_init(|| Regex::new(r"(?i)<li[^>]*>").expect("valid regex"));
+    let tag = TAG.get_or_init(|| Regex::new(r"<[^>]+>").expect("valid regex"));
+    let gaps = GAPS.get_or_init(|| Regex::new(r"\n{3,}").expect("valid regex"));
+    let t = block.replace_all(html, "\n");
+    let t = item.replace_all(&t, "\n- ");
+    let t = tag.replace_all(&t, "");
+    let t = t
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&");
+    gaps.replace_all(t.trim(), "\n\n").into_owned()
 }
 
 fn parse(body: Vec<u8>) -> Result<Value, String> {
@@ -1214,6 +1384,12 @@ mod tests {
         }
         fn download(&self, url: &str) -> Result<Vec<u8>, String> {
             self.answer(format!("download {url}"))
+        }
+        fn confluence(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+            self.answer(format!("confluence {path}?{}", q(query)))
+        }
+        fn confluence_host(&self) -> Option<String> {
+            Some("acme.atlassian.net".into())
         }
     }
 
@@ -1610,5 +1786,68 @@ mod tests {
         let issue = fs::read_to_string(tmp.path().join("issue-DE-8.json")).unwrap();
         assert!(!issue.contains("s3cret-token-value"), "secrets are masked");
         assert!(before_section(&fetched).contains("Pull request #41"));
+    }
+
+    #[test]
+    fn reads_confluence_pages_and_searches() {
+        let fake = Fake::default()
+            .with(
+                "confluence /rest/api/content/123?",
+                json!({
+                    "id": "123", "title": "Checkout", "space": { "name": "Engineering" },
+                    "ancestors": [{ "title": "Shop" }],
+                    "version": { "number": 7, "when": "2026-10-01", "by": { "displayName": "Ann" } },
+                    "body": { "storage": { "value": "<h1>Checkout</h1><p>Tax is added &amp; rounded.</p><ul><li>One</li><li>Two</li></ul>" } }
+                }),
+            )
+            .with(
+                "confluence /rest/api/search?",
+                json!({ "results": [{ "title": "@@@hl@@@Checkout@@@endhl@@@", "content": { "id": "123" }, "excerpt": "Tax &amp; totals" }] }),
+            );
+        let s = server(
+            &[Connector::ConfluencePage, Connector::ConfluenceSearch],
+            &fake,
+        );
+        let r = call(
+            &s,
+            "confluence_page",
+            json!({ "page": "https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Checkout" }),
+        );
+        let v: Value = serde_json::from_str(&text(&r)).unwrap();
+        assert_eq!(v["title"], "Checkout");
+        assert_eq!(v["parents"][0], "Shop");
+        assert_eq!(
+            v["text"],
+            "Checkout\nTax is added & rounded.\n\n- One\n- Two"
+        );
+
+        let r = call(&s, "confluence_search", json!({ "query": "checkout tax" }));
+        assert!(text(&r).contains("\"title\": \"Checkout\""));
+        let calls = fake.calls.borrow();
+        assert!(calls[1].contains("cql=text ~ \"checkout tax\" AND type = page"));
+
+        assert!(confluence_page_id("not a page").is_none());
+        assert_eq!(
+            confluence_page_id("…/viewpage.action?pageId=987").as_deref(),
+            Some("987")
+        );
+    }
+
+    #[test]
+    fn fetches_only_the_clients_confluence_pages_before_the_run() {
+        let ticket = json!({
+            "key": "DE-7",
+            "fields": { "description": "Spec: https://acme.atlassian.net/wiki/spaces/ENG/pages/123/Checkout and https://other.atlassian.net/wiki/spaces/X/pages/456" }
+        });
+        let fake = Fake::default().with(
+            "confluence /rest/api/content/123?",
+            json!({ "id": "123", "title": "Checkout", "body": { "storage": { "value": "<p>Spec</p>" } } }),
+        );
+        let s = server(&[Connector::ConfluencePage], &fake);
+        let tmp = tempfile::tempdir().unwrap();
+        let (fetched, notes) = s.fetch_before(&ticket, tmp.path());
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(fetched.len(), 1, "the other site's page isn't fetched");
+        assert!(tmp.path().join("confluence-123.json").is_file());
     }
 }

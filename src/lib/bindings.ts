@@ -223,7 +223,11 @@ export type AgentConnector =
 /**  One Figma frame or layer: its layers, text and layout. */
 "figmaNode" | 
 /**  A Figma frame drawn as a PNG. */
-"figmaImage";
+"figmaImage" | 
+/**  A Confluence page's text, with its space and version. */
+"confluencePage" | 
+/**  Pages matching a Confluence search (CQL or words). */
+"confluenceSearch";
 
 export type AgentContext = AgentContext_Serialize | AgentContext_Deserialize;
 
@@ -834,7 +838,7 @@ export type ConnectorInfo_Serialize = {
 	usedBy: UsedBy[],
 };
 
-export type ConnectorServiceId = "jira" | "github" | "figma";
+export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence";
 
 /**  When a connector's read happens. */
 export type ConnectorWhen = 

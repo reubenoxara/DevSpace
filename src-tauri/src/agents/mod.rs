@@ -316,10 +316,14 @@ pub enum Connector {
     FigmaNode,
     /// A Figma frame drawn as a PNG.
     FigmaImage,
+    /// A Confluence page's text, with its space and version.
+    ConfluencePage,
+    /// Pages matching a Confluence search (CQL or words).
+    ConfluenceSearch,
 }
 
 impl Connector {
-    pub const ALL: [Connector; 10] = [
+    pub const ALL: [Connector; 12] = [
         Connector::JiraIssue,
         Connector::JiraSearch,
         Connector::JiraAttachment,
@@ -330,6 +334,8 @@ impl Connector {
         Connector::FigmaFile,
         Connector::FigmaNode,
         Connector::FigmaImage,
+        Connector::ConfluencePage,
+        Connector::ConfluenceSearch,
     ];
 
     /// The tool's name in the connector server, e.g. `jira_issue`.
@@ -345,6 +351,8 @@ impl Connector {
             Connector::FigmaFile => "figma_file",
             Connector::FigmaNode => "figma_node",
             Connector::FigmaImage => "figma_image",
+            Connector::ConfluencePage => "confluence_page",
+            Connector::ConfluenceSearch => "confluence_search",
         }
     }
 
@@ -375,6 +383,7 @@ impl Connector {
                 | Connector::GithubPr
                 | Connector::FigmaNode
                 | Connector::FigmaImage
+                | Connector::ConfluencePage
         )
     }
 
@@ -388,6 +397,7 @@ impl Connector {
             | Connector::GithubFile
             | Connector::GithubSearch => Service::Github,
             Connector::FigmaFile | Connector::FigmaNode | Connector::FigmaImage => Service::Figma,
+            Connector::ConfluencePage | Connector::ConfluenceSearch => Service::Confluence,
         }
     }
 }
@@ -399,10 +409,16 @@ pub enum Service {
     Jira,
     Github,
     Figma,
+    Confluence,
 }
 
 impl Service {
-    pub const ALL: [Service; 3] = [Service::Jira, Service::Github, Service::Figma];
+    pub const ALL: [Service; 4] = [
+        Service::Jira,
+        Service::Github,
+        Service::Figma,
+        Service::Confluence,
+    ];
 }
 
 /// An agent found under a manifest's `agents` glob.

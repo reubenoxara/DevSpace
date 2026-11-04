@@ -177,6 +177,15 @@ export const CONNECTOR_GROUPS: {
       { id: "figmaImage", label: "Frame images" },
     ],
   },
+  {
+    id: "confluence",
+    service: "Confluence",
+    hint: "With the client's Atlassian login.",
+    reads: [
+      { id: "confluencePage", label: "Pages" },
+      { id: "confluenceSearch", label: "Search" },
+    ],
+  },
 ];
 
 const CONNECTOR_ORDER = CONNECTOR_GROUPS.flatMap((g) => g.reads.map((r) => r.id));
@@ -190,6 +199,7 @@ export const CAN_BE_BEFORE: AgentConnector[] = [
   "githubPr",
   "figmaNode",
   "figmaImage",
+  "confluencePage",
 ];
 
 /** The reads an agent uses, in the canonical order. */

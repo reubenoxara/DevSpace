@@ -272,9 +272,12 @@ describe("Agent tab", () => {
     ).toBeDisabled();
     const figma = within(screen.getByRole("group", { name: "Figma" }));
     await user.click(
-      within(figma.getByRole("radiogroup", { name: "Frame images (figmaImage)" })).getByRole("radio", {
-        name: "During",
-      }),
+      within(figma.getByRole("radiogroup", { name: "Frame images (figmaImage)" })).getByRole(
+        "radio",
+        {
+          name: "During",
+        },
+      ),
     );
 
     await user.click(screen.getByRole("button", { name: "Review and save" }));
