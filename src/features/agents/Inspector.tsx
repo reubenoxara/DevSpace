@@ -4,7 +4,7 @@ import { formatDateTime, formatDuration } from "@/features/runs/format";
 import type { AgentView, CallView, SessionView } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { ContextGauge } from "./ContextGauge";
-import { formatTokens, plural } from "./format";
+import { formatCost, formatTokens, plural } from "./format";
 import {
   agentState,
   callAt,
@@ -132,6 +132,16 @@ function AgentPanel({ view, live, t, start, agent: a, onSelect }: Props & { agen
             </>,
           ],
           ["Peak context", formatTokens(peakContext(a))],
+          [
+            "Cost",
+            a.costUsd === null ? (
+              "—"
+            ) : (
+              <span title="Its share of the session's cost, by its model calls at their model's prices">
+                ~{formatCost(a.costUsd)}
+              </span>
+            ),
+          ],
           ...(a.index === 0
             ? []
             : ([
@@ -234,6 +244,7 @@ function RolePanel({
                   <span>held {formatTokens(peakContext(a))}</span>
                   <span>back {a.resultTokens === null ? "—" : formatTokens(a.resultTokens)}</span>
                   <span>{ratio === null ? "—" : `${ratio.toFixed(1)}×`}</span>
+                  <span>{a.costUsd === null ? "—" : `~${formatCost(a.costUsd)}`}</span>
                 </span>
               </button>
             </li>

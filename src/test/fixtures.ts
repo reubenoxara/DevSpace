@@ -121,6 +121,7 @@ export function makeAgentSession(overrides: Partial<AgentSession> = {}): AgentSe
   return {
     id: "logs/acme__shop-PXM-1817-20261104-0910.jsonl",
     ticket: "PXM-1817",
+    repo: "acme/shop",
     startedAt: new Date(Date.now() - 3_600_000).toISOString(),
     endedAt: new Date(Date.now() - 3_600_000 + 134_000).toISOString(),
     runId: "19a4b2c3d4e-7f3a",
@@ -132,6 +133,7 @@ export function makeAgentSession(overrides: Partial<AgentSession> = {}): AgentSe
     modelCalls: 57,
     peakContext: 84_210,
     refusals: 0,
+    refusedTools: [],
     rateLimited: false,
     ...overrides,
   };
@@ -174,6 +176,7 @@ function makeAgentView(overrides: Partial<AgentView> & Pick<AgentView, "index">)
     taskTokens: 0,
     result: null,
     resultTokens: null,
+    costUsd: null,
     calls: [],
     tools: [],
     ...overrides,

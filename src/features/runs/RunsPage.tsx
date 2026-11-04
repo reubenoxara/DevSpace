@@ -2,30 +2,36 @@ import { useSearchParams } from "react-router";
 import { Page } from "@/components/ui/page";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentSessions } from "@/features/agents/AgentSessions";
+import { Spend } from "@/features/agents/Spend";
 import { RunHistory } from "./RunHistory";
 
-/** Runs DevSpace started, and every agent session, whoever started it (`?view=sessions`). */
+const VIEWS = {
+  runs: "Every run of every tool, newest first.",
+  sessions: "Every agent session in your tools' logs, whether DevSpace started it or not.",
+  spend: "What your agents cost, from their sessions' logs.",
+} as const;
+type View = keyof typeof VIEWS;
+
+/**
+ * Runs DevSpace started, every agent session whoever started it
+ * (`?view=sessions`), and what the agents cost (`?view=spend`).
+ */
 export function RunsPage() {
   const [params, setParams] = useSearchParams();
-  const view = params.get("view") === "sessions" ? "sessions" : "runs";
+  const requested = params.get("view");
+  const view: View = requested === "sessions" || requested === "spend" ? requested : "runs";
 
   return (
-    <Page
-      title="Runs"
-      description={
-        view === "runs"
-          ? "Every run of every tool, newest first."
-          : "Every agent session in your tools' logs, whether DevSpace started it or not."
-      }
-    >
+    <Page title="Runs" description={VIEWS[view]}>
       <Tabs
         value={view}
         // Each view has its own filters; switching starts the other one afresh.
-        onValueChange={(v) => setParams(v === "sessions" ? { view: v } : {}, { replace: true })}
+        onValueChange={(v) => setParams(v === "runs" ? {} : { view: v }, { replace: true })}
       >
         <TabsList>
           <TabsTrigger value="runs">Runs</TabsTrigger>
           <TabsTrigger value="sessions">Agent sessions</TabsTrigger>
+          <TabsTrigger value="spend">Spend</TabsTrigger>
         </TabsList>
         <TabsContent value="runs">
           <RunHistory
@@ -35,6 +41,9 @@ export function RunsPage() {
         </TabsContent>
         <TabsContent value="sessions">
           <AgentSessions />
+        </TabsContent>
+        <TabsContent value="spend">
+          <Spend />
         </TabsContent>
       </Tabs>
     </Page>

@@ -140,6 +140,11 @@ export type AgentSession_Deserialize = {
 	id: string,
 	/**  The ticket key in the log's name, e.g. `DE-3215` or `NOTICKET-154`. */
 	ticket?: string | null,
+	/**
+	 *  The repository in the log's name, before its ticket key
+	 *  (`acme__shop-DE-3215-…` is `acme/shop`).
+	 */
+	repo?: string | null,
 	startedAt?: string | null,
 	endedAt?: string | null,
 	/**  The DevSpace run that wrote it; `None` for sessions started elsewhere. */
@@ -158,6 +163,8 @@ export type AgentSession_Deserialize = {
 	/**  The largest context any of its model calls had, in tokens. */
 	peakContext: number,
 	refusals: number,
+	/**  The tool of each refused call, e.g. `Bash`, one entry per refusal. */
+	refusedTools: string[],
 	/**  Whether a model call was turned away by a rate limit. */
 	rateLimited: boolean,
 };
@@ -168,6 +175,11 @@ export type AgentSession_Serialize = {
 	id: string,
 	/**  The ticket key in the log's name, e.g. `DE-3215` or `NOTICKET-154`. */
 	ticket: string | null,
+	/**
+	 *  The repository in the log's name, before its ticket key
+	 *  (`acme__shop-DE-3215-…` is `acme/shop`).
+	 */
+	repo: string | null,
 	startedAt: string | null,
 	endedAt: string | null,
 	/**  The DevSpace run that wrote it; `None` for sessions started elsewhere. */
@@ -186,6 +198,8 @@ export type AgentSession_Serialize = {
 	/**  The largest context any of its model calls had, in tokens. */
 	peakContext: number,
 	refusals: number,
+	/**  The tool of each refused call, e.g. `Bash`, one entry per refusal. */
+	refusedTools: string[],
 	/**  Whether a model call was turned away by a rate limit. */
 	rateLimited: boolean,
 };
@@ -224,6 +238,11 @@ export type AgentView_Deserialize = {
 	/**  What it handed back, secrets masked. */
 	result?: string | null,
 	resultTokens?: number | null,
+	/**
+	 *  Its share of the session's cost, by what its model calls would cost
+	 *  at their model's prices; `None` until the session reports its cost.
+	 */
+	costUsd?: number | null,
 	calls: CallView_Deserialize[],
 	tools: ToolView_Deserialize[],
 };
@@ -252,6 +271,11 @@ export type AgentView_Serialize = {
 	/**  What it handed back, secrets masked. */
 	result: string | null,
 	resultTokens: number | null,
+	/**
+	 *  Its share of the session's cost, by what its model calls would cost
+	 *  at their model's prices; `None` until the session reports its cost.
+	 */
+	costUsd: number | null,
 	calls: CallView_Serialize[],
 	tools: ToolView_Serialize[],
 };

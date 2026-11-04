@@ -66,6 +66,9 @@ pub struct AgentSession {
     pub id: String,
     /// The ticket key in the log's name, e.g. `DE-3215` or `NOTICKET-154`.
     pub ticket: Option<String>,
+    /// The repository in the log's name, before its ticket key
+    /// (`acme__shop-DE-3215-…` is `acme/shop`).
+    pub repo: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     /// The DevSpace run that wrote it; `None` for sessions started elsewhere.
@@ -82,6 +85,8 @@ pub struct AgentSession {
     /// The largest context any of its model calls had, in tokens.
     pub peak_context: u32,
     pub refusals: u32,
+    /// The tool of each refused call, e.g. `Bash`, one entry per refusal.
+    pub refused_tools: Vec<String>,
     /// Whether a model call was turned away by a rate limit.
     pub rate_limited: bool,
 }
@@ -142,6 +147,7 @@ fn summary(id: String, s: &Session, runs: &[RunWindow]) -> AgentSession {
     let calls = s.agents.iter().flat_map(|a| &a.calls);
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     AgentSession {
+        repo: ticket.as_deref().and_then(|t| repo_name(name, t)),
         ticket,
         started_at: s.started_at.clone(),
         ended_at: s.ended_at.clone(),
@@ -161,12 +167,21 @@ fn summary(id: String, s: &Session, runs: &[RunWindow]) -> AgentSession {
             .max()
             .unwrap_or(0),
         refusals: count(s.refusals.len()),
+        refused_tools: s.refusals.iter().map(|r| r.tool_name.clone()).collect(),
         rate_limited: s
             .rate_limits
             .iter()
             .any(|r| r.status.as_deref() == Some("rejected")),
         id,
     }
+}
+
+/// The repository before the ticket key in a log's name, as `owner/repo`:
+/// the tools name logs `<owner>__<repo>-<KEY>-…`.
+fn repo_name(name: &str, ticket: &str) -> Option<String> {
+    let end = name.find(&format!("-{ticket}"))?;
+    let prefix = &name[..end];
+    (!prefix.is_empty()).then(|| prefix.replace("__", "/"))
 }
 
 /// The PR a log's name points at, as `pr<n>` the way the tools take it
@@ -263,6 +278,28 @@ mod tests {
             Some("pr3610")
         );
         assert_eq!(pr_name("acme__web-DE-3215-20261103-1504.jsonl"), None);
+    }
+
+    #[test]
+    fn reads_the_repo_from_a_log_name() {
+        let repo = |name: &str, ticket: &str| repo_name(name, ticket);
+        assert_eq!(
+            repo(
+                "acme__shop-web-DE-3215-pr3610-20261103-1504.jsonl",
+                "DE-3215"
+            )
+            .as_deref(),
+            Some("acme/shop-web")
+        );
+        assert_eq!(
+            repo(
+                "acme__shop-NOTICKET-154-pr154-20261101-2148.jsonl",
+                "NOTICKET-154"
+            )
+            .as_deref(),
+            Some("acme/shop")
+        );
+        assert_eq!(repo("DE-3215-20261103.jsonl", "DE-3215"), None);
     }
 
     fn project(dir: &Path) -> Project {
@@ -387,10 +424,11 @@ mod tests {
         let cached = started.elapsed();
         let count = |f: fn(&AgentSession) -> bool| sessions.iter().filter(|s| f(s)).count();
         println!(
-            "code-review: {} sessions ({} finished, {} with a ticket, {} with sub-agents, {} rate-limited), ${:.2}, listed in {cold:?}, again from the cache in {cached:?}",
+            "code-review: {} sessions ({} finished, {} with a ticket, {} with a repository, {} with sub-agents, {} rate-limited), ${:.2}, listed in {cold:?}, again from the cache in {cached:?}",
             sessions.len(),
             count(|s| s.finished),
             count(|s| s.ticket.is_some()),
+            count(|s| s.repo.is_some()),
             count(|s| s.agents > 1),
             count(|s| s.rate_limited),
             sessions.iter().filter_map(|s| s.cost_usd).sum::<f64>(),

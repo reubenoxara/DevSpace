@@ -8,7 +8,7 @@ use serde::Serialize;
 use specta::Type;
 
 use super::sessions::AgentSession;
-use super::{Agent, CHARS_PER_TOKEN, Session};
+use super::{Agent, CHARS_PER_TOKEN, Session, prices};
 use crate::runs::redact::Redactor;
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -51,6 +51,9 @@ pub struct AgentView {
     /// What it handed back, secrets masked.
     pub result: Option<String>,
     pub result_tokens: Option<u32>,
+    /// Its share of the session's cost, by what its model calls would cost
+    /// at their model's prices; `None` until the session reports its cost.
+    pub cost_usd: Option<f64>,
     pub calls: Vec<CallView>,
     pub tools: Vec<ToolView>,
 }
@@ -129,6 +132,18 @@ pub fn build(summary: AgentSession, s: &Session, redactor: &Redactor) -> Session
         }
         d
     };
+    // Each agent's share of the session's reported cost.
+    let weights: Vec<f64> = s
+        .agents
+        .iter()
+        .map(|a| a.calls.iter().map(prices::weight).sum())
+        .collect();
+    let total: f64 = weights.iter().sum();
+    let cost = s.result.as_ref().and_then(|r| r.cost_usd);
+    let share = |i: usize| match cost {
+        Some(cost) if total > 0.0 => Some(cost * weights[i] / total),
+        _ => None,
+    };
     let agents = s
         .agents
         .iter()
@@ -147,6 +162,7 @@ pub fn build(summary: AgentSession, s: &Session, redactor: &Redactor) -> Session
             task_tokens: estimate(a.task_chars),
             result: mask(&a.result),
             result_tokens: a.result_chars.map(estimate),
+            cost_usd: share(i),
             calls: calls(a),
             tools: a
                 .tools
@@ -214,6 +230,7 @@ mod tests {
         AgentSession {
             id: "logs/x.jsonl".into(),
             ticket: None,
+            repo: None,
             started_at: None,
             ended_at: None,
             run_id: None,
@@ -225,6 +242,7 @@ mod tests {
             model_calls: 0,
             peak_context: 0,
             refusals: 0,
+            refused_tools: Vec::new(),
             rate_limited: false,
         }
     }
@@ -251,6 +269,10 @@ mod tests {
         );
         assert_eq!(v.agents[0].depth, 0);
         assert_eq!(v.agents[0].tools.len(), 2, "the two Agent calls");
+        // The session's $0.98 is split by usage, and adds back up.
+        let costs: Vec<f64> = v.agents.iter().map(|a| a.cost_usd.unwrap()).collect();
+        assert!((costs.iter().sum::<f64>() - 0.98).abs() < 1e-9);
+        assert!(costs.iter().all(|c| *c > 0.0));
     }
 
     #[test]

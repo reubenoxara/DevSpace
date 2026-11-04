@@ -9,6 +9,7 @@
 //! instructions and task, and everything added to its conversation after that
 //! is counted at [`CHARS_PER_TOKEN`].
 
+pub mod prices;
 pub mod sessions;
 pub mod view;
 
@@ -108,6 +109,8 @@ pub struct Added {
 #[derive(Debug, Clone)]
 pub struct ModelCall {
     pub at: Option<String>,
+    /// The model that answered, e.g. `claude-opus-5-5`.
+    pub model: Option<String>,
     pub input_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_creation_tokens: u64,
@@ -341,6 +344,7 @@ impl Parser {
             let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
             let call = ModelCall {
                 at: text(&v["timestamp"]),
+                model: text(&message["model"]),
                 input_tokens: tokens("input_tokens"),
                 cache_read_tokens: tokens("cache_read_input_tokens"),
                 cache_creation_tokens: tokens("cache_creation_input_tokens"),
