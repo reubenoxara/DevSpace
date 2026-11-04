@@ -58,7 +58,7 @@ describe("Service page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Review UI" })).toBeInTheDocument();
     expect(screen.getByText("Not running")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
-      "Tools/Jira pickup/Review UI",
+      "Scripts/Jira pickup/Review UI",
     );
     await user.click(screen.getByRole("button", { name: "Start" }));
 
@@ -111,7 +111,7 @@ describe("Service page", () => {
     expect(screen.getByRole("button", { name: "Start" })).toBeInTheDocument();
   });
 
-  it("is listed on the Tools page with its status", async () => {
+  it("is listed on the Scripts page with its status", async () => {
     const user = userEvent.setup();
     ipc.listWorkspaces.mockResolvedValue([makeWorkspace()]);
     ipc.listServices.mockResolvedValue([service({ status: "running", port: 4781 })]);

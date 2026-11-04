@@ -34,8 +34,8 @@ export function ToolsPage() {
 
   return (
     <Page
-      title="Tools"
-      description="Scripts and agents found in your workspace folders."
+      title="Scripts"
+      description="Your scripts and hand-written agents, found in your workspace folders."
       actions={
         <>
           <Tooltip content="Scan the workspace folders again">

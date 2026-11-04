@@ -320,6 +320,11 @@ pub fn create(
             "Use lowercase letters, digits and dashes for the id, e.g. `release-notes`.".into(),
         ));
     }
+    if id == super::tools::TOOLS_DIR {
+        return Err(EditError::Invalid(
+            "`tools` is the tool library's folder: pick another id.".into(),
+        ));
+    }
     let name = name.trim();
     if name.is_empty() || name.contains('\n') {
         return Err(EditError::Invalid("Give the agent a name.".into()));
@@ -432,6 +437,10 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
         g(
             "Connectors only",
             "No MCP servers but DevSpace's own read-only Jira, GitHub and Figma reads, and only those ticked in Settings. DevSpace makes each read with the client's logins; nothing can write, and secret values are masked in what comes back.".into(),
+        ),
+        g(
+            "Custom tools",
+            "Only the library's tools ticked under Tools, each allowed by its exact path, never a broader Bash rule. They run in the sandbox like any command: no secrets, writes only to the worktree.".into(),
         ),
         g(
             "Plugins",
@@ -572,6 +581,8 @@ mod tests {
             ("../other/SKILL.md", Some("x")),
             ("subagents/../../x.md", Some("x")),
             ("subagents/a/b.md", Some("x")),
+            ("tools/x.sh", Some("x")),
+            ("tools/a/b.sh", Some("x")),
             ("SKILL.md", None),
         ] {
             assert!(

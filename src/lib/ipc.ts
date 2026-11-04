@@ -15,6 +15,8 @@ import {
   type PluginUpdate,
   type PluginUse_Serialize,
   type RunRefusals_Serialize,
+  type ToolLibrary_Serialize,
+  type ToolInfo_Serialize,
   type Refused_Serialize,
   type AgentDef_Serialize,
   type AgentFiles_Serialize,
@@ -129,6 +131,9 @@ export const ipc = {
   openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) =>
     unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
   runRefusals: (id: string) => unwrap(commands.runRefusals(id)),
+  toolLibrary: (projectId: string) => unwrap(commands.toolLibrary(projectId)),
+  saveTool: (projectId: string, file: string, version: string, text: string | null) =>
+    unwrap(commands.saveTool(projectId, file, version, text)),
   pluginLibrary: (projectId: string) => unwrap(commands.pluginLibrary(projectId)),
   findPlugins: (repo: string) => unwrap(commands.findPlugins(repo)),
   addPlugin: (projectId: string, repo: string, name: string) =>
@@ -262,6 +267,8 @@ export type PluginCandidate = PluginCandidate_Serialize;
 export type FoundPlugins = FoundPlugins_Serialize;
 export type PluginUse = PluginUse_Serialize;
 export type RunRefusals = RunRefusals_Serialize;
+export type ToolLibrary = ToolLibrary_Serialize;
+export type ToolInfo = ToolInfo_Serialize;
 export type Refused = Refused_Serialize;
 export type SessionView = SessionView_Serialize;
 export type AgentView = AgentView_Serialize;

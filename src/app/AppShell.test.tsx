@@ -9,10 +9,10 @@ vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 describe("app shell", () => {
   beforeEach(resetIpc);
 
-  it("opens on Tools", async () => {
+  it("opens on Scripts", async () => {
     renderApp("/");
-    expect(await screen.findByRole("heading", { level: 1, name: "Tools" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Tools" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("heading", { level: 1, name: "Scripts" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Scripts" })).toHaveAttribute("aria-current", "page");
   });
 
   it("navigates from the sidebar and updates the breadcrumbs", async () => {

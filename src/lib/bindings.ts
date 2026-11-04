@@ -56,6 +56,13 @@ export const commands = {
 	 *  `None` for other runs.
 	 */
 	runRefusals: (id: string) => typedError<RunRefusals_Serialize | null, AppError>(__TAURI_INVOKE("run_refusals", { id })),
+	/**  The custom tools beside a project's agents, with who uses each. */
+	toolLibrary: (projectId: string) => typedError<ToolLibrary_Serialize, AppError>(__TAURI_INVOKE("tool_library", { projectId })),
+	/**
+	 *  Creates, changes or (with no text) deletes a tool, checked against the
+	 *  version it was opened at (`missing` for a new one).
+	 */
+	saveTool: (projectId: string, file: string, version: string, text: string | null) => typedError<ToolLibrary_Serialize, AppError>(__TAURI_INVOKE("save_tool", { projectId, file, version, text })),
 	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
 	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
 	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
@@ -251,6 +258,11 @@ export type AgentDef_Deserialize = {
 	 */
 	connectors?: AgentConnector[],
 	/**
+	 *  Custom tools from the library beside the agents (`tools/`), by file
+	 *  name, e.g. `routes.sh`: each allowed by its exact path in a run.
+	 */
+	tools?: string[],
+	/**
 	 *  Plugins from the library (`plugins.json`) it may use: their skills,
 	 *  sub-agents and commands, never their hooks or MCP servers.
 	 */
@@ -295,6 +307,11 @@ export type AgentDef_Serialize = {
 	 *  token).
 	 */
 	connectors: AgentConnector[],
+	/**
+	 *  Custom tools from the library beside the agents (`tools/`), by file
+	 *  name, e.g. `routes.sh`: each allowed by its exact path in a run.
+	 */
+	tools: string[],
 	/**
 	 *  Plugins from the library (`plugins.json`) it may use: their skills,
 	 *  sub-agents and commands, never their hooks or MCP servers.
@@ -1802,7 +1819,54 @@ export type ToolFacet = {
 	runs: number,
 };
 
+/**  One tool in the library, for the Agents page and the Agent tab. */
+export type ToolInfo = ToolInfo_Serialize | ToolInfo_Deserialize;
+
+/**  One tool in the library, for the Agents page and the Agent tab. */
+export type ToolInfo_Deserialize = {
+	/**  `routes.sh`: how agents name it. */
+	file: string,
+	description?: string | null,
+	usage?: string | null,
+	text: string,
+	/**  What a save checks against, as for the Agent tab's files. */
+	version: string,
+	/**  The agents that tick it. */
+	usedBy: string[],
+	/**  Why a run would skip it, e.g. no `#!` line. */
+	problem?: string | null,
+};
+
+/**  One tool in the library, for the Agents page and the Agent tab. */
+export type ToolInfo_Serialize = {
+	/**  `routes.sh`: how agents name it. */
+	file: string,
+	description: string | null,
+	usage: string | null,
+	text: string,
+	/**  What a save checks against, as for the Agent tab's files. */
+	version: string,
+	/**  The agents that tick it. */
+	usedBy: string[],
+	/**  Why a run would skip it, e.g. no `#!` line. */
+	problem: string | null,
+};
+
 export type ToolKind = "script" | "agent";
+
+export type ToolLibrary = ToolLibrary_Serialize | ToolLibrary_Deserialize;
+
+export type ToolLibrary_Deserialize = {
+	/**  Where the tools are, e.g. `~/Workspace/oxara/DevSpace/agents/tools`. */
+	displayDir: string,
+	tools: ToolInfo_Deserialize[],
+};
+
+export type ToolLibrary_Serialize = {
+	/**  Where the tools are, e.g. `~/Workspace/oxara/DevSpace/agents/tools`. */
+	displayDir: string,
+	tools: ToolInfo_Serialize[],
+};
 
 export type ToolView = ToolView_Serialize | ToolView_Deserialize;
 

@@ -13,6 +13,7 @@ import type {
   PluginLibrary,
   PluginUpdate,
   RunRefusals,
+  ToolLibrary,
   AppInfo,
   SessionView,
   CleanupReport,
@@ -101,6 +102,16 @@ export const ipc = {
   openAgentFile:
     vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
   runRefusals: vi.fn<(id: string) => Promise<RunRefusals | null>>(),
+  toolLibrary: vi.fn<(projectId: string) => Promise<ToolLibrary>>(),
+  saveTool:
+    vi.fn<
+      (
+        projectId: string,
+        file: string,
+        version: string,
+        text: string | null,
+      ) => Promise<ToolLibrary>
+    >(),
   pluginLibrary: vi.fn<(projectId: string) => Promise<PluginLibrary>>(),
   findPlugins: vi.fn<(repo: string) => Promise<FoundPlugins>>(),
   addPlugin: vi.fn<(projectId: string, repo: string, name: string) => Promise<PluginLibrary>>(),
@@ -203,6 +214,10 @@ export function resetIpc() {
   ipc.createAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.runRefusals.mockReset().mockResolvedValue(null);
+  ipc.toolLibrary
+    .mockReset()
+    .mockResolvedValue({ displayDir: "~/Workspace/oxara/DevSpace/agents/tools", tools: [] });
+  ipc.saveTool.mockReset();
   ipc.pluginLibrary.mockReset().mockResolvedValue({
     displayFile: "~/Workspace/oxara/DevSpace/agents/plugins.json",
     plugins: [],

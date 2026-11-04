@@ -62,7 +62,7 @@ src/                      React app
     outputs/              agent output browser (reports, PR drafts, diffs)
     services/             the service page (code-review's review UI) and its status hooks
     agents/               agent sessions: the Runs page's Agent sessions view, a run's sessions, and the session page (graph, timeline, inspector, playhead)
-    agent-editor/         the Agents page (runner agents, under `/agents/<project>/<id>`, the ones with problems, and the plugin library, under `/agents/<project>/plugins/<name>`), their Agent tab (the canvas, settings form, skill, sub-agents, extra skills, guardrails, diff before saving) and New agent
+    agent-editor/         the Agents page (runner agents, under `/agents/<project>/<id>`, the ones with problems, the tool library, under `/agents/<project>/tools/<file>`, and the plugin library, under `/agents/<project>/plugins/<name>`), their Agent tab (the canvas, settings form, skill, sub-agents, extra skills, guardrails, diff before saving) and New agent
     settings/             workspace folders and app details
   lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
   test/                   Vitest setup, renderApp(), ipc-mock.ts (stand-in for lib/ipc) and fixtures.ts
@@ -82,7 +82,7 @@ src-tauri/
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/config/             the Config tab's files: listing configFiles, masked dotenv views, saving, new clients, JSON
   src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
-  src/agents/             runner agents: agent.json and finding agents (mod.rs), agent mode, `DevSpace __agent`, which runs one with every guardrail (run.rs), connector mode, `DevSpace __connector`, the read-only Jira, GitHub and Figma reads Claude Code gets as its only MCP server (connect.rs), the plugin library: pinning, downloading and building each run's copy without hooks or MCP servers (plugins.rs), and the Agent tab's reading, saving and creating of their own files (edit.rs)
+  src/agents/             runner agents: agent.json and finding agents (mod.rs), agent mode, `DevSpace __agent`, which runs one with every guardrail (run.rs), connector mode, `DevSpace __connector`, the read-only Jira, GitHub and Figma reads Claude Code gets as its only MCP server (connect.rs), the plugin library: pinning, downloading and building each run's copy without hooks or MCP servers (plugins.rs), the custom tool library beside the agents: reading, saving and installing the ticked tools into a run, each allowed by its exact path (tools.rs), what Allow offers for refused calls (allow.rs), and the Agent tab's reading, saving and creating of their own files (edit.rs)
   src/agentlogs/          Claude Code's stream-json agent logs: parsing and the context estimate (mod.rs), listing, caching and matching sessions to runs (sessions.rs), one session for the Agent view with its text masked (view.rs)
   src/services/           manifest services: free port, process group, ready check, link from output, stop on quit
   src/shell_env.rs        resolving the user's login-shell PATH and env
@@ -90,7 +90,7 @@ src-tauri/
 schemas/devspace.schema.json   JSON Schema for tool manifests (generated, don't edit)
 scripts/make-icon.py           draws the app icon from the sidebar logo (see the file for regenerating src-tauri/icons)
 manifests/                     the manifests for the user's tools, one <id>.devspace.json each (agents.devspace.json is DevSpace's own runner agents)
-agents/                        runner agents, one folder each: agent.json, SKILL.md, subagents/<name>.md (named sub-agents), skills/<name>.md (extra skills) (out/ holds their client data and is git-ignored) `plugins.json` beside them is the plugin library: each plugin's GitHub repository, folder and pinned commit
+agents/                        runner agents, one folder each: agent.json, SKILL.md, subagents/<name>.md (named sub-agents), skills/<name>.md (extra skills) (out/ holds their client data and is git-ignored); `tools/` beside them is the custom tool library (scripts agents tick in `agent.json`'s `tools`), and `plugins.json` the plugin library: each plugin's GitHub repository, folder and pinned commit
 ```
 
 ## How it works
@@ -165,7 +165,7 @@ Secrets stay in the `.env` files the tools already read (`../Workflows/.env`, `c
 
 ### Services
 
-Services are listed on the Tools page under their project and open their own page (`/tools/<project>/services/<id>`). A manifest `service` (such as code-review's `review-ui.sh`) is started by DevSpace with `PORT` set to a free port from its default, and shown in an `<iframe>` once the port answers. The CSP allows `frame-src http://127.0.0.1:* http://localhost:*` only.
+Services are listed on the Scripts page under their project and open their own page (`/tools/<project>/services/<id>`). A manifest `service` (such as code-review's `review-ui.sh`) is started by DevSpace with `PORT` set to a free port from its default, and shown in an `<iframe>` once the port answers. The CSP allows `frame-src http://127.0.0.1:* http://localhost:*` only.
 
 Unlike runs, services belong to the app (`services::Services`, in memory): each runs in its own process group with the login-shell environment, its output is kept in memory (last 256 KB) with secrets masked, and its link is the first `urlPattern` match in its raw output (colour codes stripped), else `http://127.0.0.1:<port>/`. Stop sends `SIGTERM` to the group and `SIGKILL` after 5 seconds; `RunEvent::Exit` stops them all, and records in `services/` in the data folder (pgid and start time) let the next start-up stop any a killed or crashed DevSpace left behind. Status changes send `ServicesChanged`. Once running, DevSpace reads the page's `X-Frame-Options` and `frame-ancestors` once; a page that refuses framing is offered in the browser instead of a blank frame. code-review's review UI allows DevSpace's origins only because the manifest sets `REVIEW_FRAME_ANCESTORS`. Links that try to open a new window (from the app or an embedded service) open in the default browser; the main window is created in `lib.rs` (`create_main_window`, `create: false` in `tauri.conf.json`) to install that handler, so window settings still live in `tauri.conf.json`.
 
@@ -213,7 +213,7 @@ There is one theme: Vercel's dark dashboard. There is no light mode and no theme
 - **Primary button:** white background, black text (`--fg` on `--bg` inverted), 32px high, 6px radius. Secondary: transparent with a 1px `--border`. Destructive: `--error` text, filled only in confirm dialogs.
 - **Shape:** 6px radius for buttons and inputs, 8px for cards, 12px for dialogs. Separation comes from 1px borders, not shadows; only popovers, menus and dialogs get a soft shadow.
 - **Status:** a small coloured dot plus a label (`● Running`, `● Succeeded`, `● Failed`, `● Cancelled`, `● Scheduled`), like Vercel's deployment status.
-- **Layout:** left sidebar (Tools, Agents, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
+- **Layout:** left sidebar (Scripts, Agents, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
 - **Icons:** `lucide-react`, 16px, stroke width 1.5.
 - **Motion:** 150ms ease for hover and focus; no page transitions. Respect `prefers-reduced-motion`.
 

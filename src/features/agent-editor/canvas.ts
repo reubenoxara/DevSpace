@@ -1,8 +1,8 @@
-import type { AgentDef, PluginInfo } from "@/lib/ipc";
+import type { AgentDef, PluginInfo, ToolInfo } from "@/lib/ipc";
 import { CONNECTOR_GROUPS, pluginItemIds } from "./model";
 
 /** What a box opens in the side panel: a panel name or a file path. */
-export type CanvasTarget = "settings" | "plugins" | "guardrails" | string;
+export type CanvasTarget = "settings" | "plugins" | "tools" | "guardrails" | string;
 
 export type BoxKind =
   | "ticket"
@@ -14,6 +14,7 @@ export type BoxKind =
   | "subagent"
   | "extraSkill"
   | "plugin"
+  | "customTool"
   | "tools"
   | "report"
   | "commits";
@@ -138,6 +139,7 @@ export function canvasLayout(
   paths: string[],
   textOf: (path: string) => string,
   library: PluginInfo[],
+  toolLibrary: ToolInfo[] = [],
 ): CanvasLayout {
   const boxes: Box[] = [];
   const links: Link[] = [];
@@ -223,6 +225,16 @@ export function canvasLayout(
       label: path.slice("skills/".length, -".md".length),
       detail: "Extra skill",
       target: path,
+    });
+  }
+  for (const file of def.tools) {
+    const tool = toolLibrary.find((t) => t.file === file);
+    parts.push({
+      key: `tool-${file}`,
+      kind: "customTool",
+      label: file,
+      detail: !tool ? "Not in the library" : (tool.description ?? "Custom tool"),
+      target: "tools",
     });
   }
   for (const use of def.plugins) {

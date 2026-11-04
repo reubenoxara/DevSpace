@@ -8,6 +8,7 @@ use tauri_specta::Event;
 
 use crate::agents::allow::{self, RunRefusals};
 use crate::agents::edit::{self, AgentChange, AgentFiles, AgentTemplate};
+use crate::agents::tools::{self, ToolLibrary};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::events::ProjectsChanged;
@@ -125,4 +126,45 @@ pub async fn run_refusals(app: AppHandle, id: String) -> AppResult<Option<RunRef
         agent_id: agent.id,
         agent_name: agent.def.name,
     }))
+}
+
+/// The project's agents' folder, and its agents, for the tool library.
+fn agents_root(
+    app: &AppHandle,
+    project_id: &str,
+) -> AppResult<(PathBuf, Vec<crate::agents::Found>)> {
+    let (project, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), project_id)?;
+    let pattern = manifest
+        .agents
+        .as_deref()
+        .ok_or_else(|| AppError::Invalid("Tools are for projects with runner agents.".into()))?;
+    let root = PathBuf::from(&project.dir);
+    let (found, _) = crate::agents::find(&root, pattern);
+    Ok((root, found))
+}
+
+/// The custom tools beside a project's agents, with who uses each.
+#[tauri::command]
+#[specta::specta]
+pub fn tool_library(app: AppHandle, project_id: String) -> AppResult<ToolLibrary> {
+    let (root, found) = agents_root(&app, &project_id)?;
+    Ok(tools::library(&root, &found)?)
+}
+
+/// Creates, changes or (with no text) deletes a tool, checked against the
+/// version it was opened at (`missing` for a new one).
+#[tauri::command]
+#[specta::specta]
+pub fn save_tool(
+    app: AppHandle,
+    project_id: String,
+    file: String,
+    version: String,
+    text: Option<String>,
+) -> AppResult<ToolLibrary> {
+    let (root, found) = agents_root(&app, &project_id)?;
+    tools::save(&root, &file, &version, text.as_deref())?;
+    Ok(tools::library(&root, &found)?)
 }

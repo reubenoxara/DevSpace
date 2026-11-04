@@ -9,6 +9,7 @@ import {
   Lock,
   Plug,
   Puzzle,
+  SquareTerminal,
   Ticket,
   Users,
   Wrench,
@@ -17,7 +18,7 @@ import {
 import type { AgentDef } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { canvasLayout, type Box, type BoxKind, type CanvasTarget } from "./canvas";
-import { usePluginLibrary } from "./queries";
+import { usePluginLibrary, useToolLibrary } from "./queries";
 
 const ICONS: Record<BoxKind, LucideIcon> = {
   ticket: Ticket,
@@ -29,6 +30,7 @@ const ICONS: Record<BoxKind, LucideIcon> = {
   subagent: Users,
   extraSkill: BookOpen,
   plugin: Puzzle,
+  customTool: SquareTerminal,
   tools: Wrench,
   report: FileText,
   commits: GitCommitHorizontal,
@@ -63,9 +65,10 @@ export function AgentCanvas({
   onAddTool: (path: string, tool: string) => void;
 }) {
   const library = usePluginLibrary(projectId);
+  const tools = useToolLibrary(projectId);
   const layout = useMemo(
-    () => canvasLayout(def, paths, textOf, library.data?.plugins ?? []),
-    [def, paths, textOf, library.data],
+    () => canvasLayout(def, paths, textOf, library.data?.plugins ?? [], tools.data?.tools ?? []),
+    [def, paths, textOf, library.data, tools.data],
   );
   const byKey = new Map(layout.boxes.map((b) => [b.key, b]));
   const { frame } = layout;
@@ -128,7 +131,7 @@ export function AgentCanvas({
               box={b}
               current={current === b.key}
               changed={
-                b.target === "settings" || b.target === "plugins" ? false : changed.has(b.target)
+                ["settings", "plugins", "tools"].includes(b.target) ? false : changed.has(b.target)
               }
               onOpen={() => onOpen(b.key, b.target)}
               onAddTool={onAddTool}

@@ -10,6 +10,7 @@ import {
   Plus,
   Puzzle,
   RotateCcw,
+  SquareTerminal,
   Trash2,
   Workflow,
 } from "lucide-react";
@@ -50,6 +51,7 @@ import {
   isSlug,
   sameDef,
   samePlugins,
+  sameTools,
   skillTemplate,
   subagentTemplate,
   toggleConnector,
@@ -58,6 +60,7 @@ import {
 import { AgentCanvas } from "./AgentCanvas";
 import { subagentTools, withSubagentTool } from "./canvas";
 import { PluginPicker } from "./PluginPicker";
+import { ToolPicker } from "./ToolPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
 import { useStartRun } from "@/features/runs/queries";
 import { useProjects } from "@/lib/queries";
@@ -86,11 +89,13 @@ type Change = { path: string; before: string | null; after: string | null };
 const SETTINGS = "settings";
 const GUARDRAILS = "guardrails";
 const PLUGINS = "plugins";
+const TOOLS = "tools";
 const CANVAS = "canvas";
 
 function panelTitle(target: string): string {
   if (target === SETTINGS) return "Settings";
   if (target === PLUGINS) return "Plugins";
+  if (target === TOOLS) return "Tools";
   if (target === GUARDRAILS) return "Guardrails";
   return target;
 }
@@ -149,7 +154,10 @@ function AgentEditor({
     setDef(files.def);
     setDrafts({});
     setEditorKey((k) => k + 1);
-    if (![CANVAS, SETTINGS, GUARDRAILS, PLUGINS].includes(selected) && !original.has(selected)) {
+    if (
+      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS].includes(selected) &&
+      !original.has(selected)
+    ) {
       setSelected(files.def ? CANVAS : "SKILL.md");
     }
     if (canvasOpen && !original.has(canvasOpen.target) && !canvasOpen.target.match(/^[a-z]+$/)) {
@@ -187,6 +195,16 @@ function AgentEditor({
     sel === SETTINGS ? (
       def ? (
         <SettingsForm def={def} errors={errors} onChange={setDef} />
+      ) : (
+        <EditedOutside projectId={projectId} files={files} />
+      )
+    ) : sel === TOOLS ? (
+      def ? (
+        <ToolPicker
+          projectId={projectId}
+          value={def.tools}
+          onChange={(tools) => setDef({ ...def, tools })}
+        />
       ) : (
         <EditedOutside projectId={projectId} files={files} />
       )
@@ -321,6 +339,17 @@ function AgentEditor({
             onAdd={(name) => add("skills", name)}
           />
           <NavGroup>
+            <NavItem
+              current={selected === TOOLS}
+              onClick={() => setSelected(TOOLS)}
+              changed={!!def && !!files.def && !sameTools(def, files.def)}
+            >
+              <SquareTerminal className="size-3.5" strokeWidth={1.5} />
+              Tools
+              {!!def?.tools.length && (
+                <span className="font-mono text-xs text-fg-subtle">{def.tools.length}</span>
+              )}
+            </NavItem>
             <NavItem
               current={selected === PLUGINS}
               onClick={() => setSelected(PLUGINS)}
@@ -795,7 +824,7 @@ function SettingsForm({
           />
         )}
       </Field>
-      <Field label="Description" hint="Shown on the Tools page and given to the skill.">
+      <Field label="Description" hint="Shown on the Agents page and given to the skill.">
         {(id) => (
           <Input
             id={id}

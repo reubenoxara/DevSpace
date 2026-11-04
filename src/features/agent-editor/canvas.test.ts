@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeAgentFiles, makePlugin } from "@/test/fixtures";
+import { makeAgentFiles, makeCustomTool, makePlugin } from "@/test/fixtures";
 import { canvasLayout, chipRows, draggableTools, subagentTools, withSubagentTool } from "./canvas";
 
 const def = makeAgentFiles().def!;
@@ -30,16 +30,20 @@ describe("canvas layout", () => {
         permissions: "edit",
         connectors: ["jiraIssue", "figmaImage", "figmaNode"],
         plugins: [{ name: "kit", only: ["skills/tdd"] }, { name: "gone" }],
+        tools: ["routes.sh", "gone.sh"],
       },
       ["SKILL.md", "subagents/checker.md", "skills/house-style.md"],
       (p) => (p === "subagents/checker.md" ? "---\nname: checker\ntools: Read, Grep\n---\n" : ""),
       [makePlugin()],
+      [makeCustomTool()],
     );
     const detail = (key: string) => layout.boxes.find((b) => b.key === key)?.detail;
     expect(detail("connector-Jira")).toBe("Issues");
     expect(detail("connector-Figma")).toBe("Frames · Frame images");
     expect(detail("subagents/checker.md")).toBe("Read, Grep");
     expect(detail("skills/house-style.md")).toBe("Extra skill");
+    expect(detail("tool-routes.sh")).toBe("Lists the routes the app defines.");
+    expect(detail("tool-gone.sh")).toBe("Not in the library");
     expect(detail("plugin-kit")).toBe("1 of 3");
     expect(detail("plugin-gone")).toBe("Not in the library");
     expect(detail("commits")).toBe("On its own branch, never pushed");

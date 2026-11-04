@@ -327,6 +327,32 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         library.clone(),
     ]);
     write_plugin(&agent, &plugin)?;
+    let (tools, tool_warnings) = super::tools::install(&root, &def.tools, &plugin)?;
+    for w in &tool_warnings {
+        say(out, format!("Note: {w}"));
+    }
+    if !tools.is_empty() {
+        let skill = plugin.join("skills").join(&agent.id).join("SKILL.md");
+        let mut text = fs::read_to_string(&skill).map_err(|e| e.to_string())?;
+        text.push_str(&super::tools::skill_section(&tools));
+        fs::write(&skill, text).map_err(|e| e.to_string())?;
+        say(
+            out,
+            format!(
+                "Tools: {}",
+                tools
+                    .iter()
+                    .map(|t| t.file.trim_start_matches("tools/"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    }
+    let mut allowed = allowed_tools(def, &client.extra_tools);
+    for t in &tools {
+        allowed.push(',');
+        allowed.push_str(&t.rule());
+    }
     let mut plugin_dirs = vec![plugin.clone()];
     if !def.plugins.is_empty() {
         let pins = super::plugins::read_pins(&root).map_err(|e| e.to_string())?;
@@ -393,7 +419,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         &settings_file,
         mcp,
         &work,
-        &allowed_tools(def, &client.extra_tools),
+        &allowed,
         &disallowed_tools(&deny),
     );
 
@@ -406,10 +432,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             out,
             format!("  report would go to {}", crate::paths::tilde(&report)),
         );
-        say(
-            out,
-            format!("  tools: {}", allowed_tools(def, &client.extra_tools)),
-        );
+        say(out, format!("  tools: {allowed}"));
         drop(lock);
         return Ok(0);
     }
@@ -1526,7 +1549,7 @@ esac"#,
             &bin.join("claude"),
             &format!(
                 r#"for a in "$@"; do echo "$a"; done > "{rec}/claude-args"
-prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "{rec}/mcp.json"; [ "$prev" = "--plugin-dir" ] && (cd "$a" && find . -type f | sort) >> "{rec}/plugin-files"; prev="$a"; done
+prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "{rec}/mcp.json"; [ "$prev" = "--plugin-dir" ] && (cd "$a" && find . -type f | sort) >> "{rec}/plugin-files"; [ "$prev" = "--plugin-dir" ] && [ -f "$a/skills/triage/SKILL.md" ] && cp "$a/skills/triage/SKILL.md" "{rec}/skill.md"; prev="$a"; done
 echo "$ENABLE_CLAUDEAI_MCP_SERVERS $CLAUDE_CONFIG_DIR" > "{rec}/claude-env"
 pwd > "{rec}/claude-cwd"
 report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
@@ -1840,6 +1863,39 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         let mut out = Vec::new();
         let err = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap_err();
         assert!(err.contains("isn't in the library"), "{err}");
+    }
+
+    #[test]
+    fn gives_the_agent_its_tools_by_exact_path() {
+        let w = world(r#"{"name":"Triage","tools":["routes.sh","broken.py"]}"#);
+        let tools = w.dir.join("agents/tools");
+        fs::create_dir_all(&tools).unwrap();
+        fs::write(
+            tools.join("routes.sh"),
+            "#!/bin/sh\n# description: Lists the routes.\n# usage: [dir]\necho ok\n",
+        )
+        .unwrap();
+        fs::write(tools.join("broken.py"), "print('x')\n").unwrap();
+        let mut out = Vec::new();
+        let code = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("Tools: routes.sh"));
+        assert!(out.contains("broken.py has no #! line"));
+
+        let claude = read(&w, "claude-args");
+        let lines: Vec<&str> = claude.lines().collect();
+        let allowed = lines[lines.iter().position(|l| *l == "--allowedTools").unwrap() + 1];
+        let rule = allowed
+            .split(',')
+            .find(|r| r.ends_with("/tools/routes.sh:*)"))
+            .expect("the tool is allowed");
+        assert!(rule.starts_with("Bash(/"), "{rule}");
+        assert!(!allowed.split(',').any(|r| r == "Bash" || r == "Bash(*)"));
+        assert!(!allowed.contains("broken.py"));
+        let skill = read(&w, "skill.md");
+        assert!(skill.contains("## Your tools"));
+        assert!(skill.contains("/tools/routes.sh [dir]`: Lists the routes."));
     }
 
     #[test]

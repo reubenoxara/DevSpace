@@ -10,6 +10,7 @@ import { useProjects } from "@/lib/queries";
 import { canAddAgents } from "./model";
 import { NewAgentButton } from "./NewAgentDialog";
 import { PluginsSection } from "./PluginLibrary";
+import { ToolsSection } from "./ToolLibrary";
 
 const agentPath = (projectId: string, agentId: string) =>
   `/agents/${encodeURIComponent(projectId)}/${encodeURIComponent(agentId)}`;
@@ -51,6 +52,7 @@ export function AgentsPage() {
           {withAgents.map((project) => (
             <div key={project.manifestPath} className="flex flex-col gap-10">
               <AgentList project={project} titled={withAgents.length > 1} />
+              {!project.errors.length && <ToolsSection project={project} />}
               {!project.errors.length && <PluginsSection project={project} />}
             </div>
           ))}

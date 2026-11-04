@@ -1,5 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ipc, type AgentChange, type AgentTemplate, type PluginLibrary } from "@/lib/ipc";
+import {
+  ipc,
+  type AgentChange,
+  type AgentTemplate,
+  type PluginLibrary,
+  type ToolLibrary,
+} from "@/lib/ipc";
 import { queryKeys } from "@/lib/queries";
 import { formatAgentJson } from "./model";
 
@@ -125,5 +131,29 @@ export function useAllowTool(projectId: string, agentId: string, runId: string) 
       client.setQueryData(agentFileKeys.files(projectId, agentId), files);
       void client.invalidateQueries({ queryKey: refusalKeys.run(runId) });
     },
+  });
+}
+
+export const toolKeys = {
+  library: (projectId: string) => ["tools", projectId] as const,
+};
+
+export function useToolLibrary(projectId: string | undefined) {
+  return useQuery({
+    queryKey: toolKeys.library(projectId ?? ""),
+    queryFn: () => ipc.toolLibrary(projectId!),
+    enabled: !!projectId,
+    // A save is checked against the versions read here; don't swap them under an edit.
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Creates, changes or (with `text: null`) deletes a tool. */
+export function useSaveTool(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { file: string; version: string; text: string | null }) =>
+      ipc.saveTool(projectId, a.file, a.version, a.text),
+    onSuccess: (library: ToolLibrary) => client.setQueryData(toolKeys.library(projectId), library),
   });
 }

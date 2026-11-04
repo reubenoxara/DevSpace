@@ -45,6 +45,7 @@ export function formatAgentJson(def: AgentDef): string {
   );
   if (def.extraTools?.length) fields.push(["extraTools", def.extraTools]);
   if (def.connectors?.length) fields.push(["connectors", def.connectors]);
+  if (def.tools?.length) fields.push(["tools", def.tools]);
   if (def.plugins?.length) {
     fields.push([
       "plugins",
@@ -58,6 +59,10 @@ export function formatAgentJson(def: AgentDef): string {
   if (def.reportFields?.length) fields.push(["reportFields", def.reportFields]);
   const lines = fields.map(([k, v]) => `  ${JSON.stringify(k)}: ${inline(v)}`);
   return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+export function sameTools(a: AgentDef, b: AgentDef): boolean {
+  return JSON.stringify(a.tools ?? []) === JSON.stringify(b.tools ?? []);
 }
 
 export function samePlugins(a: AgentDef, b: AgentDef): boolean {
@@ -177,6 +182,62 @@ tools: Read, Grep, Glob
 ---
 
 You are a sub-agent of a larger agent. …
+`;
+}
+
+/** The languages a custom tool may be written in, by extension. */
+export const TOOL_EXTENSIONS = ["sh", "bash", "zsh", "js", "mjs", "cjs", "py", "rb", "pl"];
+
+export const toolPath = (projectId: string, file: string) =>
+  `/agents/${encodeURIComponent(projectId)}/tools/${encodeURIComponent(file)}`;
+
+/** `tools` with `file` ticked or not, kept in name order. */
+export function toggleTool(tools: string[], file: string, on: boolean): string[] {
+  const next = new Set(tools);
+  if (on) next.add(file);
+  else next.delete(file);
+  return [...next].sort();
+}
+
+/** `routes` → `routes.sh`; `null` when it isn't a tool's file name. */
+export function toolFile(name: string): string | null {
+  const file = name.includes(".") ? name : `${name}.sh`;
+  const dot = file.lastIndexOf(".");
+  const stem = file.slice(0, dot);
+  return isSlug(stem) && TOOL_EXTENSIONS.includes(file.slice(dot + 1)) ? file : null;
+}
+
+const SHEBANGS: Record<string, string> = {
+  js: "#!/usr/bin/env node",
+  mjs: "#!/usr/bin/env node",
+  cjs: "#!/usr/bin/env node",
+  py: "#!/usr/bin/env python3",
+  rb: "#!/usr/bin/env ruby",
+  pl: "#!/usr/bin/env perl",
+  bash: "#!/bin/bash",
+  zsh: "#!/bin/zsh",
+};
+
+export function toolTemplate(file: string): string {
+  const ext = file.slice(file.lastIndexOf(".") + 1);
+  const shebang = SHEBANGS[ext] ?? "#!/bin/sh";
+  const c = ["js", "mjs", "cjs"].includes(ext) ? "//" : "#";
+  const body =
+    c === "//"
+      ? 'console.log("…");'
+      : ext === "py"
+        ? 'print("…")'
+        : ext === "rb"
+          ? 'puts "…"'
+          : ext === "pl"
+            ? 'print "…\\n";'
+            : 'set -eu\necho "…"';
+  return `${shebang}
+${c} description: What this tool does, so the agent knows when to use it.
+${c} usage: <argument>
+${c} It runs in the agent's sandbox: it can read the worktree, not secrets.
+
+${body}
 `;
 }
 

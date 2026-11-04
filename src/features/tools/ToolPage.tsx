@@ -82,13 +82,13 @@ export function ToolPage() {
   if (!project || !tool || project.errors.length) {
     const back = isAgent
       ? { to: "/agents", label: "Back to Agents" }
-      : { to: "/tools", label: "Back to Tools" };
+      : { to: "/tools", label: "Back to Scripts" };
     return (
       <Page title="Tool not found">
         <EmptyState
           icon={SearchX}
           title="This tool isn't in any manifest"
-          description="It may have been renamed or removed, or its manifest has a problem. The Tools page lists every manifest it found."
+          description="It may have been renamed or removed, or its manifest has a problem. The Scripts page lists every manifest it found."
           action={
             <Button asChild variant="primary">
               <Link to={back.to}>{back.label}</Link>

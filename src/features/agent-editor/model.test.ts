@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { makeAgentFiles } from "@/test/fixtures";
-import { checkDef, formatAgentJson, slugify, toggleConnector, unifiedDiff } from "./model";
+import {
+  checkDef,
+  formatAgentJson,
+  slugify,
+  toggleConnector,
+  toolFile,
+  toolTemplate,
+  unifiedDiff,
+} from "./model";
 import bugTriage from "../../../agents/bug-triage/agent.json?raw";
 
 describe("agent.json", () => {
@@ -32,6 +40,16 @@ describe("agent.json", () => {
     expect(checkDef(def)).toEqual({});
     expect(Object.keys(checkDef({ ...def, name: " ", maxTurns: 0 }))).toEqual(["name", "maxTurns"]);
     expect(checkDef({ ...def, maxTurns: NaN }).maxTurns).toBeDefined();
+  });
+
+  it("names tools and starts them with the right #! line", () => {
+    expect(toolFile("routes")).toBe("routes.sh");
+    expect(toolFile("list-pages.js")).toBe("list-pages.js");
+    expect(toolFile("Routes")).toBeNull();
+    expect(toolFile("x.exe")).toBeNull();
+    expect(toolTemplate("routes.sh")).toMatch(/^#!\/bin\/sh\n# description: /);
+    expect(toolTemplate("pages.js")).toMatch(/^#!\/usr\/bin\/env node\n\/\/ description: /);
+    expect(toolTemplate("x.py")).toContain("#!/usr/bin/env python3");
   });
 
   it("makes ids from names", () => {

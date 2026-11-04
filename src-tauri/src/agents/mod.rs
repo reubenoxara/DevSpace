@@ -13,6 +13,7 @@ pub mod connect;
 pub mod edit;
 pub mod plugins;
 pub mod run;
+pub mod tools;
 
 use std::path::{Path, PathBuf};
 
@@ -51,6 +52,10 @@ pub struct AgentDef {
     /// token).
     #[serde(default)]
     pub connectors: Vec<Connector>,
+    /// Custom tools from the library beside the agents (`tools/`), by file
+    /// name, e.g. `routes.sh`: each allowed by its exact path in a run.
+    #[serde(default)]
+    pub tools: Vec<String>,
     /// Plugins from the library (`plugins.json`) it may use: their skills,
     /// sub-agents and commands, never their hooks or MCP servers.
     #[serde(default)]

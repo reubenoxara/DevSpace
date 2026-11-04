@@ -74,7 +74,7 @@ export function CodeEditor({
   value: string;
   onChange: (value: string) => void;
   label: string;
-  language?: "json" | "markdown";
+  language?: "json" | "markdown" | "code";
   className?: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -99,7 +99,7 @@ export function CodeEditor({
           drawSelection(),
           indentOnInput(),
           bracketMatching(),
-          language === "json" ? json() : EditorView.lineWrapping,
+          language === "json" ? json() : language === "markdown" ? EditorView.lineWrapping : [],
           syntaxHighlighting(highlight),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           theme,

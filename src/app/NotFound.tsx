@@ -13,7 +13,7 @@ export function NotFound() {
         description="It may have been moved, or the tool it belonged to was removed."
         action={
           <Button asChild variant="primary">
-            <Link to="/tools">Back to Tools</Link>
+            <Link to="/tools">Back to Scripts</Link>
           </Button>
         }
       />

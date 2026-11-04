@@ -72,7 +72,7 @@ describe("Notifications and menu bar", () => {
   it("opens the run a notification asks for", async () => {
     ipc.getRun.mockResolvedValue(makeRun({ id: "r42", status: "failed" }));
     const { router } = renderApp("/tools");
-    await screen.findByRole("heading", { name: "Tools" });
+    await screen.findByRole("heading", { name: "Scripts" });
 
     act(() => emitNavigate("/runs/r42"));
     await waitFor(() => expect(router.state.location.pathname).toBe("/runs/r42"));

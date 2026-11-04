@@ -36,7 +36,7 @@ describe("Tool page", () => {
       within(details).getByText("~/Workspace/oxara/DevSpace/manifests/jira-pickup.devspace.json"),
     ).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
-      "DevSpace/Tools/Jira pickup/Pick up tickets",
+      "DevSpace/Scripts/Jira pickup/Pick up tickets",
     );
   });
 

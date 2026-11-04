@@ -1,6 +1,7 @@
 import type {
   AgentFiles,
   PluginInfo,
+  ToolInfo,
   AgentSession,
   AgentView,
   CallView,
@@ -297,6 +298,7 @@ export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles 
       permissions: "readOnly",
       extraTools: [],
       connectors: [],
+      tools: [],
       plugins: [],
       model: null,
       effort: null,
@@ -342,6 +344,20 @@ export function makePlugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
       commands: [],
       notLoaded: ["Hooks"],
     },
+    ...overrides,
+  };
+}
+
+/** A custom tool in the library. */
+export function makeCustomTool(overrides: Partial<ToolInfo> = {}): ToolInfo {
+  return {
+    file: "routes.sh",
+    description: "Lists the routes the app defines.",
+    usage: "[dir]",
+    text: "#!/bin/sh\n# description: Lists the routes the app defines.\n# usage: [dir]\necho ok\n",
+    version: "5-60",
+    usedBy: [],
+    problem: null,
     ...overrides,
   };
 }

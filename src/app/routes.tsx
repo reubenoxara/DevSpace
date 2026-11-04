@@ -7,6 +7,7 @@ import { ToolsPage } from "@/features/tools/ToolsPage";
 import { AgentCrumb, ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { AgentsPage } from "@/features/agent-editor/AgentsPage";
 import { PluginCrumb, PluginPage } from "@/features/agent-editor/PluginLibrary";
+import { CustomToolCrumb, CustomToolPage } from "@/features/agent-editor/ToolLibrary";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
@@ -27,7 +28,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <Navigate to="/tools" replace /> },
       {
         path: "tools",
-        handle: { crumb: "Tools" },
+        handle: { crumb: "Scripts" },
         children: [
           { index: true, element: <ToolsPage /> },
           { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: ToolCrumb } },
@@ -43,6 +44,11 @@ export const routes: RouteObject[] = [
         handle: { crumb: "Agents" },
         children: [
           { index: true, element: <AgentsPage /> },
+          {
+            path: ":projectId/tools/:file",
+            element: <CustomToolPage />,
+            handle: { crumb: CustomToolCrumb },
+          },
           {
             path: ":projectId/plugins/:name",
             element: <PluginPage />,
