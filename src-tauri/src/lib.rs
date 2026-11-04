@@ -50,6 +50,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::agents::save_agent_files,
             commands::agents::create_agent,
             commands::agents::open_agent_file,
+            commands::agents::run_refusals,
             commands::plugins::plugin_library,
             commands::plugins::find_plugins,
             commands::plugins::add_plugin,

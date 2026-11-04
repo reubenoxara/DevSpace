@@ -120,6 +120,9 @@ pub const RUN_DIR_ENV: &str = "DEVSPACE_RUN_DIR";
 /// The copy of the report kept in the run's folder.
 pub const RUN_REPORT: &str = "report.md";
 
+/// The calls the run was refused, kept in the run's folder for Allow.
+pub const RUN_REFUSALS: &str = "refusals.json";
+
 impl Setup {
     pub(super) fn from_env() -> Self {
         Setup {
@@ -456,6 +459,20 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     } else {
         say(out, "\nNo report was written.".into());
     }
+    if !outcome.refusals.is_empty() {
+        let n = outcome.refusals.len();
+        say(
+            out,
+            format!(
+                "  {n} call{} refused: the run's page lists {} with Allow.",
+                if n == 1 { " was" } else { "s were" },
+                if n == 1 { "it" } else { "them" }
+            ),
+        );
+        if let Some(dir) = &setup.run_dir {
+            let _ = keep_refusals(&outcome.refusals, dir);
+        }
+    }
     if let (Some(r), Workspace::Ticket) = (&repo, def.workspace) {
         let messages = r.commits_since_base(setup, &cwd);
         if mentions_ai(&messages) {
@@ -494,6 +511,20 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     } else {
         outcome.code
     })
+}
+
+/// Writes the refused calls into the run's folder (one the runner made), for
+/// the run's page to offer Allow.
+fn keep_refusals(refusals: &[Value], run_dir: &Path) -> Result<(), String> {
+    if !run_dir.join("output.log").is_file() {
+        return Err("the run's folder wasn't found".into());
+    }
+    crate::envfile::write_atomic(
+        &run_dir.join(RUN_REFUSALS),
+        &Value::from(refusals.to_vec()).to_string(),
+        0o600,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Copies the report into the run's folder, so the run page shows the report
@@ -1128,6 +1159,8 @@ struct Outcome {
     is_error: bool,
     cost: Option<f64>,
     turns: Option<u64>,
+    /// `{tool, input}` for each refused call, from the result.
+    refusals: Vec<Value>,
 }
 
 /// Runs Claude Code, logging its `stream-json` and printing each tool call
@@ -1175,6 +1208,7 @@ fn run_claude(
         is_error: false,
         cost: None,
         turns: None,
+        refusals: Vec::new(),
     };
     if let Some(stdout) = child.stdout.take() {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -1202,6 +1236,12 @@ fn run_claude(
                     outcome.is_error = v["is_error"].as_bool().unwrap_or(false);
                     outcome.cost = v["total_cost_usd"].as_f64();
                     outcome.turns = v["num_turns"].as_u64();
+                    outcome.refusals = v["permission_denials"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|d| json!({ "tool": d["tool_name"], "input": d["tool_input"] }))
+                        .collect();
                 }
                 _ => {}
             }
@@ -1800,6 +1840,38 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         let mut out = Vec::new();
         let err = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap_err();
         assert!(err.contains("isn't in the library"), "{err}");
+    }
+
+    #[test]
+    fn keeps_the_refused_calls_with_the_run() {
+        let mut w = world(r#"{"name":"Triage"}"#);
+        script(
+            &w.dir.join("bin/claude"),
+            r#"report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
+printf 'size: S\n' > "$report"
+echo '{"type":"result","is_error":false,"num_turns":2,"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"wc -l a.ts"}}]}'"#,
+        );
+        let run_dir = w.dir.join("runs/r1");
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("output.log"), "").unwrap();
+        w.setup.run_dir = Some(run_dir.clone());
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        assert!(String::from_utf8_lossy(&out).contains("1 call was refused"));
+        let kept: Value =
+            serde_json::from_str(&fs::read_to_string(run_dir.join(RUN_REFUSALS)).unwrap()).unwrap();
+        assert_eq!(
+            kept,
+            json!([{ "tool": "Bash", "input": { "command": "wc -l a.ts" } }])
+        );
+        assert_eq!(
+            fs::metadata(run_dir.join(RUN_REFUSALS))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
     }
 
     #[test]

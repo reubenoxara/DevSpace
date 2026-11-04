@@ -8,6 +8,7 @@
 //! <client> [--target <KEY|prN>]`. So an agent run is an ordinary run: in
 //! Runs, stoppable, schedulable, notified, with its output masked.
 
+pub mod allow;
 pub mod connect;
 pub mod edit;
 pub mod plugins;

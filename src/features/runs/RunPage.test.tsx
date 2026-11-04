@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { makeProject, makeRun } from "@/test/fixtures";
+import { makeAgentFiles, makeProject, makeRun } from "@/test/fixtures";
 import { emitRunEvent, ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
 import { typeInTerminal } from "@/test/terminal-mock";
@@ -152,6 +152,60 @@ describe("A run of DevSpace's own agent", () => {
     await user.click(screen.getByRole("tab", { name: "Output" }));
     expect(screen.getByTestId("terminal")).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Summary" })).not.toBeInTheDocument();
+  });
+
+  it("lists refused calls with Allow, and padlocks secret reads", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    ipc.runRefusals.mockResolvedValue({
+      projectId: "agents",
+      agentId: "bug-triage",
+      agentName: "Bug triage",
+      refused: [
+        {
+          tool: "Bash",
+          detail: "cd src; wc -l *",
+          offers: [{ rule: "Bash(wc:*)", allowed: false, caution: null }],
+          locked: null,
+        },
+        {
+          tool: "Read",
+          detail: "~/Agents/jira-pickup/clients/acme.env",
+          offers: [],
+          locked: "Secret files are never readable, whatever is allowed.",
+        },
+      ],
+    });
+    const files = makeAgentFiles();
+    ipc.agentFiles.mockResolvedValue(files);
+    ipc.saveAgentFiles.mockImplementation(async () => files);
+    renderApp(`/runs/${RUN_ID}`);
+
+    await user.click(await screen.findByRole("tab", { name: /Refused/ }));
+    const list = screen.getByRole("region", { name: "Refused calls" });
+    expect(list).toHaveTextContent("Secret files are never readable");
+    expect(within(list).getAllByRole("button", { name: /Allow/ })).toHaveLength(1);
+
+    await user.click(within(list).getByRole("button", { name: "Allow Bash(wc:*)" }));
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    const [projectId, agentId, changes] = ipc.saveAgentFiles.mock.calls[0];
+    expect([projectId, agentId]).toEqual(["agents", "bug-triage"]);
+    expect(changes[0]).toMatchObject({ path: "agent.json", version: "1-100" });
+    expect(JSON.parse(changes[0].text!).extraTools).toEqual(["Bash(wc:*)"]);
+  });
+
+  it("has no Refused tab when nothing was refused", async () => {
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    ipc.runRefusals.mockResolvedValue({
+      projectId: "agents",
+      agentId: "bug-triage",
+      agentName: "Bug triage",
+      refused: [],
+    });
+    renderApp(`/runs/${RUN_ID}`);
+    await screen.findByRole("tab", { name: "Report" });
+    await waitFor(() => expect(ipc.runRefusals).toHaveBeenCalledWith(RUN_ID));
+    expect(screen.queryByRole("tab", { name: /Refused/ })).not.toBeInTheDocument();
   });
 
   it("shows the output while it runs, and keeps a picked tab when it ends", async () => {

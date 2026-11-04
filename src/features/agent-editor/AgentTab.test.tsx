@@ -5,6 +5,7 @@ import {
   makeAgentFiles,
   makeManifest,
   makeProject,
+  makeRun,
   makeTool,
   makeWorkspace,
 } from "@/test/fixtures";
@@ -72,6 +73,53 @@ describe("Agent tab", () => {
     expect(changes).toHaveLength(1);
     expect(changes[0]).toMatchObject({ path: "agent.json", version: "1-100" });
     expect(JSON.parse(changes[0].text!)).toMatchObject({ name: "Triage", permissions: "edit" });
+  });
+
+  it("tries the agent on a client and ticket, saving first when it changed", async () => {
+    const user = userEvent.setup();
+    ipc.startRun.mockResolvedValue(makeRun({ id: "r9" }));
+    renderApp(PAGE);
+
+    const bar = await screen.findByRole("region", { name: "Try it" });
+    const run = within(bar).getByRole("button", { name: "Run" });
+    expect(run).toBeDisabled();
+    await user.click(within(bar).getByRole("combobox", { name: "Client" }));
+    await user.click(await screen.findByRole("option", { name: "FP_BAU" }));
+    await user.type(within(bar).getByLabelText("Ticket"), "DE-3102");
+    await user.click(run);
+    await waitFor(() =>
+      expect(ipc.startRun).toHaveBeenCalledWith(
+        "agents",
+        "bug-triage",
+        { params: { client: "FP_BAU", target: "DE-3102" }, env: {} },
+        false,
+      ),
+    );
+    expect(ipc.saveAgentFiles).not.toHaveBeenCalled();
+  });
+
+  it("saves and runs, after showing the diff", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(
+      "devspace.tryIt.agents.bug-triage",
+      JSON.stringify({ client: "FP_BAU", ticket: "DE-1" }),
+    );
+    ipc.startRun.mockResolvedValue(makeRun({ id: "r9" }));
+    renderApp(PAGE);
+
+    const name = await screen.findByLabelText("Name");
+    await user.type(name, " v2");
+    const bar = screen.getByRole("region", { name: "Try it" });
+    await user.click(within(bar).getByRole("button", { name: "Save and run" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent('+ "name": "Bug triage v2",');
+    expect(ipc.startRun).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Save and run" }));
+    await waitFor(() => expect(ipc.startRun).toHaveBeenCalled());
+    expect(ipc.saveAgentFiles.mock.invocationCallOrder[0]).toBeLessThan(
+      ipc.startRun.mock.invocationCallOrder[0],
+    );
+    localStorage.clear();
   });
 
   it("ticks connectors' reads, kept in order in agent.json", async () => {

@@ -1,14 +1,19 @@
 //! Commands for the Agent tab and New agent: runner agents' own files only,
 //! checked against the project's `agents` glob each time (`agents::edit`).
 
+use std::path::PathBuf;
+
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
+use crate::agents::allow::{self, RunRefusals};
 use crate::agents::edit::{self, AgentChange, AgentFiles, AgentTemplate};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::events::ProjectsChanged;
 use crate::manifest::Registry;
+use crate::paths::AppPaths;
+use crate::runs;
 
 /// Rescans so the tool list shows the change at once, as the watcher would.
 fn rescan(app: &AppHandle) {
@@ -84,4 +89,40 @@ pub fn open_agent_file(
     }
     cmd.arg(&file).spawn().map_err(AppError::from)?;
     Ok(())
+}
+
+/// A runner agent's run's refused calls, with what Allow offers for each;
+/// `None` for other runs.
+#[tauri::command]
+#[specta::specta]
+pub async fn run_refusals(app: AppHandle, id: String) -> AppResult<Option<RunRefusals>> {
+    let run = runs::get(&*app.state::<Db>().lock()?, &id)?
+        .ok_or_else(|| AppError::NotFound(format!("run {id}")))?;
+    if run.argv.get(1).map(String::as_str) != Some(crate::agents::AGENT_ARG) {
+        return Ok(None);
+    }
+    let log = PathBuf::from(&run.log_path);
+    let runs_dir = app.state::<AppPaths>().runs_dir();
+    let Some(dir) = log.parent().filter(|d| d.starts_with(&runs_dir)) else {
+        return Ok(None);
+    };
+    let kept = allow::read_kept(dir)?;
+    let (project, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), &run.project_id)?;
+    let root = PathBuf::from(&project.dir);
+    let Some(pattern) = manifest.agents.as_deref() else {
+        return Ok(None);
+    };
+    let (found, _) = crate::agents::find(&root, pattern);
+    let Some(agent) = found.into_iter().find(|a| a.id == run.tool_id) else {
+        return Ok(None);
+    };
+    let deny = crate::agents::run::deny_paths(&manifest, &root);
+    Ok(Some(RunRefusals {
+        refused: allow::offers(&agent.def, &kept, &deny),
+        project_id: run.project_id,
+        agent_id: agent.id,
+        agent_name: agent.def.name,
+    }))
 }

@@ -1,10 +1,12 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router";
 import {
   CircleAlert,
   ExternalLink,
   FileText,
   FolderOpen,
   Lock,
+  Play,
   Plus,
   Puzzle,
   RotateCcw,
@@ -54,6 +56,8 @@ import {
 } from "./model";
 import { PluginPicker } from "./PluginPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
+import { useStartRun } from "@/features/runs/queries";
+import { useProjects } from "@/lib/queries";
 
 /** A runner agent's own files: its settings, skill, sub-agents and extra skills. */
 export function AgentTab({ projectId, agentId }: { projectId: string; agentId: string }) {
@@ -97,7 +101,10 @@ function AgentEditor({
   const [selected, setSelected] = useState(files.def ? SETTINGS : "SKILL.md");
   const [editorKey, setEditorKey] = useState(0);
   const [reviewing, setReviewing] = useState(false);
+  // Save and run: the review dialog saves, then starts the run.
+  const [andRun, setAndRun] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const tryIt = useTryIt(projectId, files.id);
 
   const exists = (path: string) => original.get(path)?.version !== "missing";
   const textOf = (path: string) =>
@@ -161,29 +168,49 @@ function AgentEditor({
       return next;
     });
 
-  const submit = () =>
-    save.mutate(
-      changes.map((c) => ({
-        path: c.path,
-        version: original.get(c.path)?.version ?? "missing",
-        text: c.after,
-      })),
-      {
-        onSuccess: () => {
-          setReviewing(false);
-          toast(`Saved ${def?.name ?? files.id}`, { variant: "success" });
-        },
-        onError: (err) => {
-          setReviewing(false);
-          if (err instanceof IpcError && err.error.kind === "conflict") setConflict(true);
-          else toast("Couldn't save", { description: err.message, variant: "error" });
-        },
-      },
-    );
+  const submit = async () => {
+    const running = andRun;
+    try {
+      await save.mutateAsync(
+        changes.map((c) => ({
+          path: c.path,
+          version: original.get(c.path)?.version ?? "missing",
+          text: c.after,
+        })),
+      );
+    } catch (err) {
+      setReviewing(false);
+      if (err instanceof IpcError && err.error.kind === "conflict") setConflict(true);
+      else toast("Couldn't save", { description: (err as Error).message, variant: "error" });
+      return;
+    }
+    setReviewing(false);
+    toast(`Saved ${def?.name ?? files.id}`, { variant: "success" });
+    // The editor starts afresh after a save; the run goes on regardless.
+    if (running) await tryIt.run();
+  };
+
+  const saveAndRun = () => {
+    if (changes.length) {
+      setAndRun(true);
+      setReviewing(true);
+    } else {
+      void tryIt.run();
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
       {conflict && <ConflictBanner name="One of the agent's files" onReload={onReload} />}
+      {def && (
+        <TryItBar
+          tryIt={tryIt}
+          ticket={def.context.ticket}
+          changed={changes.length > 0}
+          disabled={invalid || conflict || save.isPending}
+          onRun={saveAndRun}
+        />
+      )}
       <div className="grid grid-cols-[200px_minmax(0,1fr)] gap-8">
         <nav aria-label="Agent files" className="flex flex-col gap-4 text-sm">
           <NavGroup>
@@ -303,7 +330,13 @@ function AgentEditor({
         </div>
       </div>
 
-      <Dialog open={reviewing} onOpenChange={setReviewing}>
+      <Dialog
+        open={reviewing}
+        onOpenChange={(open) => {
+          setReviewing(open);
+          if (!open) setAndRun(false);
+        }}
+      >
         <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle>Save these changes?</DialogTitle>
@@ -318,14 +351,134 @@ function AgentEditor({
             />
           </DialogBody>
           <DialogFooter>
-            <Button onClick={() => setReviewing(false)}>Cancel</Button>
-            <Button variant="primary" onClick={submit} disabled={save.isPending}>
-              Save
+            <Button
+              onClick={() => {
+                setReviewing(false);
+                setAndRun(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void submit()}
+              disabled={save.isPending || tryIt.starting}
+            >
+              {andRun ? "Save and run" : "Save"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+type TryIt = ReturnType<typeof useTryIt>;
+
+/** The client and ticket to try the agent on, remembered per agent. */
+function useTryIt(projectId: string, agentId: string) {
+  const navigate = useNavigate();
+  const start = useStartRun();
+  const projects = useProjects();
+  const clients = projects.data?.find((p) => p.id === projectId)?.clients ?? [];
+  const storageKey = `devspace.tryIt.${projectId}.${agentId}`;
+  const [inputs, setInputs] = useState<{ client: string; ticket: string }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Partial<{
+        client: string;
+        ticket: string;
+      }>;
+      return { client: saved.client ?? "", ticket: saved.ticket ?? "" };
+    } catch {
+      return { client: "", ticket: "" };
+    }
+  });
+  const set = (patch: Partial<typeof inputs>) =>
+    setInputs((now) => {
+      const next = { ...now, ...patch };
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Remembering is a convenience only.
+      }
+      return next;
+    });
+
+  const run = async () => {
+    const params: Record<string, string> = { client: inputs.client };
+    if (inputs.ticket.trim()) params.target = inputs.ticket.trim();
+    try {
+      const r = await start.mutateAsync({
+        projectId,
+        toolId: agentId,
+        inputs: { params, env: {} },
+        confirmed: false,
+      });
+      void navigate(`/runs/${r.id}`);
+    } catch (err) {
+      const description =
+        err instanceof IpcError && err.error.kind === "invalidInputs"
+          ? Object.values(err.error.message).join(" ")
+          : (err as Error).message;
+      toast("Couldn't start the run", { description, variant: "error" });
+    }
+  };
+
+  return { clients, inputs, set, run, starting: start.isPending };
+}
+
+function TryItBar({
+  tryIt,
+  ticket,
+  changed,
+  disabled,
+  onRun,
+}: {
+  tryIt: TryIt;
+  ticket: boolean;
+  changed: boolean;
+  disabled: boolean;
+  onRun: () => void;
+}) {
+  const { clients, inputs, set, starting } = tryIt;
+  const ready = !!inputs.client && (!ticket || !!inputs.ticket.trim());
+  return (
+    <section
+      aria-label="Try it"
+      className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-bg-subtle px-4 py-3"
+    >
+      <span className="text-sm font-medium text-fg">Try it</span>
+      <Select value={inputs.client || undefined} onValueChange={(client) => set({ client })}>
+        <SelectTrigger aria-label="Client" className="w-48">
+          <SelectValue placeholder={clients.length ? "Client" : "No clients found"} />
+        </SelectTrigger>
+        <SelectContent>
+          {clients.map((c) => (
+            <SelectItem key={c} value={c}>
+              {c}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {ticket && (
+        <Input
+          aria-label="Ticket"
+          placeholder="DE-3215"
+          value={inputs.ticket}
+          onChange={(e) => set({ ticket: e.target.value })}
+          className="w-36 font-mono"
+        />
+      )}
+      <Button size="sm" disabled={!ready || disabled || starting} onClick={onRun}>
+        <Play strokeWidth={1.5} />
+        {changed ? "Save and run" : "Run"}
+      </Button>
+      <span className="text-xs text-fg-subtle">
+        {changed
+          ? "Shows the diff, saves, then opens the run as it happens."
+          : "Opens the run as it happens; refused calls get Allow there."}
+      </span>
+    </section>
   );
 }
 

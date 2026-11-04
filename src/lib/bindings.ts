@@ -51,6 +51,11 @@ export const commands = {
 	createAgent: (projectId: string, agentId: string, name: string, template: AgentTemplate) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("create_agent", { projectId, agentId, name, template })),
 	/**  Opens one of an agent's files in its default app, or shows it in Finder. */
 	openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) => typedError<null, AppError>(__TAURI_INVOKE("open_agent_file", { projectId, agentId, path, reveal })),
+	/**
+	 *  A runner agent's run's refused calls, with what Allow offers for each;
+	 *  `None` for other runs.
+	 */
+	runRefusals: (id: string) => typedError<RunRefusals_Serialize | null, AppError>(__TAURI_INVOKE("run_refusals", { id })),
 	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
 	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
 	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
@@ -974,6 +979,26 @@ export type NotificationSettings = {
 	successTools: string[],
 };
 
+export type Offer = Offer_Serialize | Offer_Deserialize;
+
+export type Offer_Deserialize = {
+	/**  A Claude Code permission rule, e.g. `Bash(wc:*)`. */
+	rule: string,
+	/**  Already in the agent's extra tools (allowed since the run). */
+	allowed: boolean,
+	/**  Something to know before allowing it. */
+	caution?: string | null,
+};
+
+export type Offer_Serialize = {
+	/**  A Claude Code permission rule, e.g. `Bash(wc:*)`. */
+	rule: string,
+	/**  Already in the agent's extra tools (allowed since the run). */
+	allowed: boolean,
+	/**  Something to know before allowing it. */
+	caution: string | null,
+};
+
 export type Output = {
 	label: string,
 	/**  Glob relative to `root`, e.g. `reports/*.md`. */
@@ -1320,6 +1345,31 @@ export type RefusalView_Serialize = {
 	agent: number | null,
 };
 
+/**  A refused call of a run, with what Allow offers for it. */
+export type Refused = Refused_Serialize | Refused_Deserialize;
+
+/**  A refused call of a run, with what Allow offers for it. */
+export type Refused_Deserialize = {
+	tool: string,
+	/**  The command or path it was refused, shortened. */
+	detail?: string | null,
+	/**  Rules Allow would add to the agent's extra tools. */
+	offers: Offer_Deserialize[],
+	/**  Why it stays refused, when nothing can be offered. */
+	locked?: string | null,
+};
+
+/**  A refused call of a run, with what Allow offers for it. */
+export type Refused_Serialize = {
+	tool: string,
+	/**  The command or path it was refused, shortened. */
+	detail: string | null,
+	/**  Rules Allow would add to the agent's extra tools. */
+	offers: Offer_Serialize[],
+	/**  Why it stays refused, when nothing can be offered. */
+	locked: string | null,
+};
+
 export type Retention = {
 	/**  Finished runs older than this many days are deleted. */
 	keepDays: number,
@@ -1411,6 +1461,25 @@ export type RunInputs_Deserialize = {
 export type RunInputs_Serialize = {
 	params: { [key in string]: InputValue },
 	env: { [key in string]: InputValue },
+};
+
+/**  A run's refused calls, for its page. */
+export type RunRefusals = RunRefusals_Serialize | RunRefusals_Deserialize;
+
+/**  A run's refused calls, for its page. */
+export type RunRefusals_Deserialize = {
+	projectId: string,
+	agentId: string,
+	agentName: string,
+	refused: Refused_Deserialize[],
+};
+
+/**  A run's refused calls, for its page. */
+export type RunRefusals_Serialize = {
+	projectId: string,
+	agentId: string,
+	agentName: string,
+	refused: Refused_Serialize[],
 };
 
 /**  The report a runner agent's run wrote, kept in the run's folder. */

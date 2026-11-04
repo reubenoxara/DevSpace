@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ipc, type AgentChange, type AgentTemplate, type PluginLibrary } from "@/lib/ipc";
 import { queryKeys } from "@/lib/queries";
+import { formatAgentJson } from "./model";
 
 export const agentFileKeys = {
   files: (projectId: string, agentId: string) => ["agentFiles", projectId, agentId] as const,
@@ -86,4 +87,43 @@ export function useUpdatePlugin(projectId: string) {
 
 export function useRemovePlugin(projectId: string) {
   return useLibraryChange(projectId, (name: string) => ipc.removePlugin(projectId, name));
+}
+
+export const refusalKeys = {
+  run: (runId: string) => ["runRefusals", runId] as const,
+};
+
+/** A finished agent run's refused calls, with what Allow offers. */
+export function useRunRefusals(runId: string, finished: boolean) {
+  return useQuery({
+    queryKey: [...refusalKeys.run(runId), finished],
+    queryFn: () => ipc.runRefusals(runId),
+    enabled: finished,
+  });
+}
+
+/**
+ * Adds a rule to an agent's extra tools, against agent.json as it is now (so
+ * an edit open in the Agent tab is a conflict there, not lost).
+ */
+export function useAllowTool(projectId: string, agentId: string, runId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (rule: string) => {
+      const files = await ipc.agentFiles(projectId, agentId);
+      const json = files.files.find((f) => f.path === "agent.json");
+      if (!files.def || !json) {
+        throw new Error("agent.json was edited outside DevSpace: add the rule there.");
+      }
+      if (files.def.extraTools.includes(rule)) return files;
+      const def = { ...files.def, extraTools: [...files.def.extraTools, rule] };
+      return ipc.saveAgentFiles(projectId, agentId, [
+        { path: "agent.json", version: json.version, text: formatAgentJson(def) },
+      ]);
+    },
+    onSuccess: (files) => {
+      client.setQueryData(agentFileKeys.files(projectId, agentId), files);
+      void client.invalidateQueries({ queryKey: refusalKeys.run(runId) });
+    },
+  });
 }

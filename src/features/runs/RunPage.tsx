@@ -15,6 +15,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { RunSessions } from "@/features/agents/RunSessions";
+import { RefusalsView } from "@/features/agent-editor/Refusals";
+import { useRunRefusals } from "@/features/agent-editor/queries";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -162,6 +164,8 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
     queryFn: () => ipc.runReport(run.id),
     enabled: finished,
   });
+  const refusals = useRunRefusals(run.id, finished);
+  const refused = refusals.data?.refused.length ?? 0;
   const [picked, setPicked] = useState<string | null>(null);
   const tab = picked ?? (report.data ? "report" : "output");
 
@@ -170,6 +174,11 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
       <TabsList className="shrink-0 px-6">
         <TabsTrigger value="output">Output</TabsTrigger>
         <TabsTrigger value="report">Report</TabsTrigger>
+        {refused > 0 && (
+          <TabsTrigger value="refused">
+            Refused <span className="font-mono text-xs text-warning">{refused}</span>
+          </TabsTrigger>
+        )}
       </TabsList>
       <TabsContent
         value="output"
@@ -181,6 +190,11 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
       <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
         <RunReportView finished={finished} report={report} />
       </TabsContent>
+      {refusals.data && (
+        <TabsContent value="refused" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+          <RefusalsView runId={run.id} refusals={refusals.data} />
+        </TabsContent>
+      )}
     </Tabs>
   );
 }
