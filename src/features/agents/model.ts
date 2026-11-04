@@ -270,3 +270,18 @@ export function handoffs(members: AgentView[], start: number): Handoff[] {
     return list;
   });
 }
+
+// ── The timeline's zoom ─────────────────────────────────────────────────────
+
+/** The narrowest stretch the timeline zooms to. */
+export const MIN_SPAN = 2000;
+
+export type Range = { from: number; to: number };
+
+/** `r` kept inside the session and at least `MIN_SPAN` wide. */
+export function clampRange(r: Range, start: number, end: number): Range {
+  const full = Math.max(1, end - start);
+  const span = Math.min(full, Math.max(MIN_SPAN, r.to - r.from));
+  const from = Math.min(Math.max(r.from, start), end - span);
+  return { from, to: from + span };
+}

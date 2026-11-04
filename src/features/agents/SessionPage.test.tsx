@@ -5,7 +5,17 @@ import { IpcError } from "@/lib/ipc-error";
 import { at, makeManifest, makeProject, makeSessionView } from "@/test/fixtures";
 import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
-import { agentState, layout, NODE_H, NODE_W, COL_GAP, parts, span } from "./model";
+import {
+  agentState,
+  clampRange,
+  layout,
+  MIN_SPAN,
+  NODE_H,
+  NODE_W,
+  COL_GAP,
+  parts,
+  span,
+} from "./model";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 
@@ -63,6 +73,73 @@ describe("Session page", () => {
     expect(inspector).toHaveTextContent("Two gaps against the acceptance criteria.");
     // Held 46k at its peak, handed back 1.2k.
     expect(inspector).toHaveTextContent("38.3×");
+  });
+
+  it("lists an agent's tool calls up to the playhead, newest first", async () => {
+    const user = userEvent.setup();
+    renderApp(PATH);
+    const inspector = await screen.findByRole("complementary", { name: "Inspector" });
+
+    let tools = within(inspector).getByRole("region", { name: "Tool calls" });
+    expect(
+      within(tools)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Bashrm -rf buildrefused", "AgentSpec review1s"]);
+
+    // 50 s in, the refused Bash call (at 100 s) hasn't happened yet.
+    fireEvent.change(screen.getByRole("slider", { name: "Playhead" }), {
+      target: { value: String(Date.parse(at(50))) },
+    });
+    tools = within(inspector).getByRole("region", { name: "Tool calls" });
+    expect(tools).toHaveTextContent("Tool calls (1 of 2)");
+
+    await user.click(within(tools).getByRole("button", { name: /Spec review/ }));
+    expect(within(inspector).getByRole("heading", { name: "Agent" })).toBeInTheDocument();
+  });
+
+  it("labels a tool call on the timeline when the pointer is over it", async () => {
+    const user = userEvent.setup();
+    renderApp(PATH);
+    const timeline = await screen.findByRole("list", { name: "Timeline" });
+
+    await user.hover(within(timeline).getByRole("button", { name: "Bash rm -rf build" }));
+
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Bash · 1s · refusedrm -rf build");
+  });
+
+  it("zooms the timeline in and back out", async () => {
+    const user = userEvent.setup();
+    renderApp(PATH);
+    await screen.findByRole("list", { name: "Timeline" });
+    expect(screen.getByRole("button", { name: "Fit" })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Zoom in" }));
+
+    // Half of the two minutes, centred on the playhead at the end.
+    expect(screen.getByText(/^Showing 1m 0s–2m 0s of 2m 0s/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Fit" }));
+    expect(screen.getByText(/^Drag across the lanes/)).toBeInTheDocument();
+  });
+
+  it("zooms into the stretch dragged across, and seeks on a click", async () => {
+    renderApp(PATH);
+    const timeline = await screen.findByRole("list", { name: "Timeline" });
+    const track = within(timeline).getAllByRole("listitem")[0].querySelector("[data-track]")!;
+    // jsdom has no layout: make the lane 1200 px wide, one pixel per 100 ms.
+    vi.spyOn(track, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ x: 0, y: 0, width: 1200, height: 44 }),
+    );
+
+    fireEvent.pointerDown(track, { button: 0, clientX: 300, pointerId: 1 });
+    fireEvent.pointerMove(track, { clientX: 600, pointerId: 1 });
+    fireEvent.pointerUp(track, { clientX: 600, pointerId: 1 });
+    expect(screen.getByText(/^Showing 30s–1m 0s of 2m 0s/)).toBeInTheDocument();
+
+    fireEvent.pointerDown(track, { button: 0, clientX: 600, pointerId: 1 });
+    fireEvent.pointerUp(track, { clientX: 600, pointerId: 1 });
+    // Half-way through the 30 s shown: 45 s in.
+    expect(screen.getByText("45s / 2m 0s")).toBeInTheDocument();
   });
 
   it("lists an edge's handoffs, newest first", async () => {
@@ -136,6 +213,16 @@ describe("agent view model", () => {
     expect([state(1, 5), state(1, 30), state(1, 61)]).toEqual(["waiting", "active", "done"]);
     expect(state(0, 119)).toBe("active");
     expect(state(0, 120)).toBe("done");
+  });
+
+  it("keeps a zoomed stretch inside the session and not too narrow", () => {
+    expect(clampRange({ from: -50, to: 2950 }, 0, 10_000)).toEqual({ from: 0, to: 3000 });
+    expect(clampRange({ from: 9000, to: 11_000 }, 0, 10_000)).toEqual({ from: 8000, to: 10_000 });
+    expect(clampRange({ from: 500, to: 501 }, 0, 60_000)).toEqual({
+      from: 500,
+      to: 500 + MIN_SPAN,
+    });
+    expect(clampRange({ from: -1, to: 99 }, 0, 50)).toEqual({ from: 0, to: 50 });
   });
 
   it("scales an estimate that's over down to the real context", () => {

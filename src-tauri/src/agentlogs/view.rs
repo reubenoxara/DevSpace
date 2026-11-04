@@ -327,6 +327,7 @@ mod tests {
             let logs = AgentLogs::default();
             let started = std::time::Instant::now();
             let (mut views, mut bytes, mut texts) = (0, 0, 0);
+            let mut largest = None;
             for summary in list(&logs, &p, &m, &[]) {
                 let (summary, session) = find(&logs, &p, &m, &[], &summary.id).unwrap();
                 let view = build(summary, &session, &redactor);
@@ -337,11 +338,25 @@ mod tests {
                 );
                 views += 1;
                 bytes += json.len();
+                let shape = (
+                    view.agents.len(),
+                    view.agents.iter().map(|a| a.calls.len()).sum::<usize>(),
+                    view.agents.iter().map(|a| a.tools.len()).sum::<usize>(),
+                    json.len() / 1024,
+                );
+                if largest.is_none_or(|l: (usize, usize, usize, usize)| shape.3 > l.3) {
+                    largest = Some(shape);
+                }
                 texts += view
                     .agents
                     .iter()
                     .filter(|a| a.task.is_some() || a.result.is_some())
                     .count();
+            }
+            if let Some((agents, calls, tools, kb)) = largest {
+                println!(
+                    "{name}: the largest view has {agents} agents, {calls} model calls, {tools} tool calls, {kb} KB"
+                );
             }
             println!(
                 "{name}: {views} views ({texts} agents with a task or result, {} KB in all) built in {:?}, checked against {} secret values",

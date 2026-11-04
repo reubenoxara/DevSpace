@@ -120,7 +120,7 @@ function SessionScreen({ projectId, view }: { projectId: string; view: SessionVi
               />
             </section>
           )}
-          <section aria-label="Timeline" className="pb-6">
+          <section aria-label="Timeline" className="pb-14">
             <Timeline
               view={view}
               live={live}

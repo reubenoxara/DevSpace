@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime, formatDuration } from "@/features/runs/format";
 import type { AgentView, CallView, SessionView } from "@/lib/ipc";
@@ -171,6 +171,7 @@ function AgentPanel({ view, live, t, start, agent: a, onSelect }: Props & { agen
           Open this model call
         </button>
       )}
+      <ToolList agent={a} t={t} onSelect={onSelect} />
       {a.task && <Text heading={a.index === 0 ? "Prompt" : "Task"} text={a.task} />}
       {a.result && <Text heading="Handed back" text={a.result} />}
     </Panel>
@@ -334,6 +335,81 @@ function Breakdown({
         <p className="text-xs text-fg-subtle">
           The total is exact; the parts are estimated at {view.charsPerToken} characters per token.
         </p>
+      )}
+    </section>
+  );
+}
+
+/** How many tool calls the list shows before "Show all". */
+const TOOLS_SHOWN = 30;
+
+/** An agent's tool calls up to the playhead, newest first. */
+function ToolList({
+  agent: a,
+  t,
+  onSelect,
+}: {
+  agent: AgentView;
+  t: number;
+  onSelect: (s: Selection) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const made = a.tools
+    .map((tool, n) => ({ tool, n, s: ms(tool.startedAt) }))
+    .filter((x) => x.s !== null && x.s <= t)
+    .reverse();
+  if (made.length === 0) return null;
+  const shown = all ? made : made.slice(0, TOOLS_SHOWN);
+  return (
+    <section aria-label="Tool calls" className="flex flex-col gap-1.5">
+      <h3 className="text-xs font-medium text-fg-subtle">
+        Tool calls{" "}
+        <span className="font-normal">
+          ({made.length}
+          {made.length < a.tools.length && ` of ${a.tools.length}`})
+        </span>
+      </h3>
+      <ul className="flex flex-col">
+        {shown.map(({ tool, n, s }) => {
+          const e = ms(tool.endedAt);
+          const done = e !== null && e <= t;
+          return (
+            <li key={n}>
+              <button
+                type="button"
+                onClick={() => onSelect({ kind: "tool", agent: a.index, n })}
+                className="focus-ring flex w-full items-center gap-2 rounded-sm px-1.5 py-1 text-left text-xs transition-colors hover:bg-bg-hover"
+              >
+                <span
+                  className={cn(
+                    "w-16 shrink-0 truncate font-mono",
+                    tool.refused || tool.isError ? "text-error" : "text-fg",
+                  )}
+                >
+                  {tool.name}
+                </span>
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-fg-muted"
+                  title={tool.summary}
+                >
+                  {tool.summary || "—"}
+                </span>
+                <span className="shrink-0 font-mono text-fg-subtle">
+                  {tool.refused ? "refused" : done && s !== null ? formatDuration(e - s) : "…"}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {made.length > TOOLS_SHOWN && (
+        <button
+          type="button"
+          onClick={() => setAll(!all)}
+          className="focus-ring self-start rounded-sm text-xs text-accent hover:underline"
+        >
+          {all ? "Show fewer" : `Show all ${made.length}`}
+        </button>
       )}
     </section>
   );
