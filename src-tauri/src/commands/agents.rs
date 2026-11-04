@@ -168,3 +168,39 @@ pub fn save_tool(
     tools::save(&root, &file, &version, text.as_deref())?;
     Ok(tools::library(&root, &found)?)
 }
+
+/// The connectors runner agents can read with, each client's login (set or
+/// missing, never the values) and which agents use them.
+#[tauri::command]
+#[specta::specta]
+pub fn connector_library(
+    app: AppHandle,
+    project_id: String,
+) -> AppResult<Vec<crate::agents::connectors::ConnectorInfo>> {
+    let (project, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), &project_id)?;
+    let (root, found) = agents_root(&app, &project_id)?;
+    Ok(crate::agents::connectors::library(
+        &manifest,
+        &root,
+        &project.clients,
+        &found,
+    ))
+}
+
+/// One harmless read with a client's login, to check a connector works.
+#[tauri::command]
+#[specta::specta]
+pub async fn test_connector(
+    app: AppHandle,
+    project_id: String,
+    service: crate::agents::Service,
+    client: String,
+) -> AppResult<String> {
+    let (_, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), &project_id)?;
+    let (root, _) = agents_root(&app, &project_id)?;
+    crate::agents::connectors::test(&manifest, &root, service, &client).map_err(AppError::Invalid)
+}

@@ -7,6 +7,9 @@ import {
   events,
   type AgentChange_Serialize,
   type AgentConnector,
+  type ConnectorInfo_Serialize,
+  type ConnectorServiceId,
+  type ConnectorWhen,
   type AgentInput_Serialize,
   type AgentInputKind,
   type FoundPlugins_Serialize,
@@ -135,6 +138,9 @@ export const ipc = {
     unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
   runRefusals: (id: string) => unwrap(commands.runRefusals(id)),
   toolLibrary: (projectId: string) => unwrap(commands.toolLibrary(projectId)),
+  connectorLibrary: (projectId: string) => unwrap(commands.connectorLibrary(projectId)),
+  testConnector: (projectId: string, service: ConnectorServiceId, client: string) =>
+    unwrap(commands.testConnector(projectId, service, client)),
   saveTool: (projectId: string, file: string, version: string, text: string | null) =>
     unwrap(commands.saveTool(projectId, file, version, text)),
   pluginLibrary: (projectId: string) => unwrap(commands.pluginLibrary(projectId)),
@@ -262,7 +268,8 @@ export type AgentSession = AgentSession_Serialize;
 export type AgentFiles = AgentFiles_Serialize;
 export type AgentDef = AgentDef_Serialize;
 export type AgentChange = AgentChange_Serialize;
-export type { AgentConnector, AgentInputKind, PluginUpdate };
+export type { AgentConnector, AgentInputKind, ConnectorServiceId, ConnectorWhen, PluginUpdate };
+export type ConnectorInfo = ConnectorInfo_Serialize;
 export type AgentInput = AgentInput_Serialize;
 export type PluginLibrary = PluginLibrary_Serialize;
 export type PluginInfo = PluginInfo_Serialize;

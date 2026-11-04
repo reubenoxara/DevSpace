@@ -1,8 +1,9 @@
 import type { AgentDef, PluginInfo, ToolInfo } from "@/lib/ipc";
-import { CONNECTOR_GROUPS, pluginItemIds } from "./model";
+import { CONNECTOR_GROUPS, duringReads, pluginItemIds } from "./model";
 
 /** What a box opens in the side panel: a panel name or a file path. */
-export type CanvasTarget = "settings" | "plugins" | "tools" | "inputs" | "guardrails" | string;
+export type CanvasTarget =
+  "settings" | "plugins" | "tools" | "inputs" | "connectors" | "guardrails" | string;
 
 export type BoxKind =
   | "ticket"
@@ -122,7 +123,7 @@ export function draggableTools(def: AgentDef): string[] {
   return [
     ...BASE_TOOLS,
     ...(def.permissions === "edit" ? EDIT_TOOLS : []),
-    ...def.connectors.map((c) => `mcp__devspace__${connectorTool(c)}`),
+    ...duringReads(def.connectors).map((c) => `mcp__devspace__${connectorTool(c)}`),
   ];
 }
 
@@ -196,14 +197,19 @@ export function canvasLayout(
     });
   }
   for (const group of CONNECTOR_GROUPS) {
-    const ticked = group.reads.filter((r) => def.connectors.includes(r.id));
+    const ticked = group.reads
+      .filter((r) => def.connectors[r.id])
+      .map((r) => ({
+        ...r,
+        label: def.connectors[r.id] === "before" ? `${r.label} (before)` : r.label,
+      }));
     if (ticked.length) {
       inputs.push({
         key: `connector-${group.service}`,
         kind: "connector",
         label: `${group.service} reads`,
         detail: ticked.map((r) => r.label).join(" · "),
-        target: "settings",
+        target: "connectors",
       });
     }
   }

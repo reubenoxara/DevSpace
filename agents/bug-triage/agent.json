@@ -4,7 +4,7 @@
   "workspace": "readOnly",
   "context": { "ticket": true, "images": true },
   "permissions": "readOnly",
-  "connectors": ["jiraIssue", "jiraAttachment", "githubPr"],
+  "connectors": { "jiraIssue": "during", "jiraAttachment": "during", "githubPr": "during" },
   "plugins": [{ "name": "pstack", "only": ["skills/interrogate"] }],
   "maxTurns": 40,
   "reportFields": ["size", "cause"]

@@ -8,6 +8,7 @@ import { AgentCrumb, ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { AgentsPage } from "@/features/agent-editor/AgentsPage";
 import { PluginCrumb, PluginPage } from "@/features/agent-editor/PluginLibrary";
 import { CustomToolCrumb, CustomToolPage } from "@/features/agent-editor/ToolLibrary";
+import { ConnectorCrumb, ConnectorPage } from "@/features/agent-editor/ConnectorLibrary";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
@@ -44,6 +45,11 @@ export const routes: RouteObject[] = [
         handle: { crumb: "Agents" },
         children: [
           { index: true, element: <AgentsPage /> },
+          {
+            path: ":projectId/connectors/:service",
+            element: <ConnectorPage />,
+            handle: { crumb: ConnectorCrumb },
+          },
           {
             path: ":projectId/tools/:file",
             element: <CustomToolPage />,

@@ -42,7 +42,7 @@ describe("canvas layout", () => {
         ...def,
         workspace: "ticket",
         permissions: "edit",
-        connectors: ["jiraIssue", "figmaImage", "figmaNode"],
+        connectors: { jiraIssue: "before", figmaImage: "during", figmaNode: "during" },
         plugins: [{ name: "kit", only: ["skills/tdd"] }, { name: "gone" }],
         tools: ["routes.sh", "gone.sh"],
         inputs: [{ name: "notes", label: "Notes", kind: "longText", required: true }],
@@ -53,7 +53,7 @@ describe("canvas layout", () => {
       [makeCustomTool()],
     );
     const detail = (key: string) => layout.boxes.find((b) => b.key === key)?.detail;
-    expect(detail("connector-Jira")).toBe("Issues");
+    expect(detail("connector-Jira")).toBe("Issues (before)");
     expect(detail("input-notes")).toBe("Notes, required · from you");
     expect(detail("connector-Figma")).toBe("Frames · Frame images");
     expect(detail("subagents/checker.md")).toBe("Read, Grep");
@@ -76,12 +76,12 @@ describe("the Tools box", () => {
     expect(chipRows([], 192)).toBe(0);
     const many = draggableTools({
       ...def,
-      connectors: ["jiraIssue", "jiraAttachment", "githubPr"],
+      connectors: { jiraIssue: "during", jiraAttachment: "during", githubPr: "during" },
     });
     expect(chipRows(many, 192)).toBeGreaterThanOrEqual(3);
     const small = canvasLayout(def, [], () => "", []).boxes.find((b) => b.key === "tools")!;
     const big = canvasLayout(
-      { ...def, connectors: ["jiraIssue", "jiraAttachment", "githubPr"] },
+      { ...def, connectors: { jiraIssue: "during", jiraAttachment: "during", githubPr: "during" } },
       [],
       () => "",
       [],
@@ -104,13 +104,9 @@ describe("sub-agents' tools", () => {
   });
 
   it("offers the agent's own tools and connector reads to drag", () => {
-    expect(draggableTools({ ...def, connectors: ["githubPr"] })).toEqual([
-      "Read",
-      "Grep",
-      "Glob",
-      "Bash",
-      "mcp__devspace__github_pr",
-    ]);
+    expect(
+      draggableTools({ ...def, connectors: { githubPr: "during", jiraIssue: "before" } }),
+    ).toEqual(["Read", "Grep", "Glob", "Bash", "mcp__devspace__github_pr"]);
     expect(draggableTools({ ...def, permissions: "edit" })).toContain("Edit");
   });
 });

@@ -240,6 +240,11 @@ impl EnvFile {
 /// symlink is refused: the rename would replace the link, not the file it
 /// points to.
 pub fn write_atomic(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+    write_bytes_atomic(path, text.as_bytes(), mode)
+}
+
+/// [`write_atomic`] for bytes (an image, say).
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -258,7 +263,7 @@ pub fn write_atomic(path: &Path, text: &str, mode: u32) -> io::Result<()> {
             .create_new(true)
             .mode(mode)
             .open(&tmp)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         // `mode` above is masked by the umask; set it exactly.
         fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;

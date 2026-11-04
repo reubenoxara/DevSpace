@@ -5,6 +5,7 @@ import {
   type AgentTemplate,
   type PluginLibrary,
   type ToolLibrary,
+  type ConnectorServiceId,
 } from "@/lib/ipc";
 import { queryKeys } from "@/lib/queries";
 import { formatAgentJson } from "./model";
@@ -155,5 +156,20 @@ export function useSaveTool(projectId: string) {
     mutationFn: (a: { file: string; version: string; text: string | null }) =>
       ipc.saveTool(projectId, a.file, a.version, a.text),
     onSuccess: (library: ToolLibrary) => client.setQueryData(toolKeys.library(projectId), library),
+  });
+}
+
+export function useConnectorLibrary(projectId: string | undefined) {
+  return useQuery({
+    queryKey: ["connectors", projectId ?? ""],
+    queryFn: () => ipc.connectorLibrary(projectId!),
+    enabled: !!projectId,
+  });
+}
+
+export function useTestConnector(projectId: string) {
+  return useMutation({
+    mutationFn: (a: { service: ConnectorServiceId; client: string }) =>
+      ipc.testConnector(projectId, a.service, a.client),
   });
 }

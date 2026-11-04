@@ -6,7 +6,7 @@ import {
   formatAgentJson,
   inputName,
   slugify,
-  toggleConnector,
+  setConnector,
   toolFile,
   toolTemplate,
   unifiedDiff,
@@ -28,11 +28,13 @@ describe("agent.json", () => {
   });
 
   it("keeps connectors in one order, and leaves them out when there are none", () => {
-    expect(toggleConnector(["figmaImage"], "jiraIssue", true)).toEqual(["jiraIssue", "figmaImage"]);
-    expect(toggleConnector(["jiraIssue", "figmaImage"], "jiraIssue", false)).toEqual([
-      "figmaImage",
-    ]);
-    expect(formatAgentJson({ ...makeAgentFiles().def!, connectors: [] })).not.toContain(
+    const uses = setConnector({ figmaImage: "during" }, "jiraIssue", "before");
+    expect(Object.keys(uses)).toEqual(["jiraIssue", "figmaImage"]);
+    expect(setConnector(uses, "jiraIssue", null)).toEqual({ figmaImage: "during" });
+    expect(formatAgentJson({ ...makeAgentFiles().def!, connectors: uses })).toContain(
+      '  "connectors": { "jiraIssue": "before", "figmaImage": "during" },\n',
+    );
+    expect(formatAgentJson({ ...makeAgentFiles().def!, connectors: {} })).not.toContain(
       "connectors",
     );
   });

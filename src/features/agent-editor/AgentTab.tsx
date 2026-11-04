@@ -8,6 +8,7 @@ import {
   Lock,
   MessageSquareText,
   Play,
+  Plug,
   Plus,
   Puzzle,
   RotateCcw,
@@ -36,24 +37,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { TagInput } from "@/components/ui/tag-input";
 import { toast } from "@/components/ui/toast-store";
 import { CodeEditor } from "@/features/config/CodeEditor";
 import { ConflictBanner } from "@/features/config/ConflictBanner";
 import { DiffView } from "@/features/outputs/DiffView";
-import {
-  IpcError,
-  ipc,
-  type AgentConnector,
-  type AgentDef,
-  type AgentFiles,
-  type AgentInput,
-} from "@/lib/ipc";
+import { IpcError, ipc, type AgentDef, type AgentFiles, type AgentInput } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
-  CONNECTOR_GROUPS,
   checkDef,
   formatAgentJson,
   isSlug,
@@ -61,13 +53,14 @@ import {
   samePlugins,
   sameTools,
   sameInputs,
+  sameConnectors,
   skillTemplate,
   subagentTemplate,
-  toggleConnector,
   unifiedDiff,
 } from "./model";
 import { AgentCanvas } from "./AgentCanvas";
 import { subagentTools, withSubagentTool } from "./canvas";
+import { ConnectorPicker } from "./ConnectorPicker";
 import { InputsEditor } from "./InputsEditor";
 import { PluginPicker } from "./PluginPicker";
 import { ToolPicker } from "./ToolPicker";
@@ -101,6 +94,7 @@ const GUARDRAILS = "guardrails";
 const PLUGINS = "plugins";
 const TOOLS = "tools";
 const INPUTS = "inputs";
+const CONNECTORS = "connectors";
 const CANVAS = "canvas";
 
 function panelTitle(target: string): string {
@@ -108,6 +102,7 @@ function panelTitle(target: string): string {
   if (target === PLUGINS) return "Plugins";
   if (target === TOOLS) return "Tools";
   if (target === INPUTS) return "Inputs";
+  if (target === CONNECTORS) return "Connectors";
   if (target === GUARDRAILS) return "Guardrails";
   return target;
 }
@@ -167,7 +162,7 @@ function AgentEditor({
     setDrafts({});
     setEditorKey((k) => k + 1);
     if (
-      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS, INPUTS].includes(selected) &&
+      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS, INPUTS, CONNECTORS].includes(selected) &&
       !original.has(selected)
     ) {
       setSelected(files.def ? CANVAS : "SKILL.md");
@@ -219,6 +214,17 @@ function AgentEditor({
             onChange={(inputs) => setDef({ ...def, inputs })}
           />
         </section>
+      ) : (
+        <EditedOutside projectId={projectId} files={files} />
+      )
+    ) : sel === CONNECTORS ? (
+      def ? (
+        <ConnectorPicker
+          projectId={projectId}
+          value={def.connectors}
+          ticket={def.context.ticket}
+          onChange={(connectors) => setDef({ ...def, connectors })}
+        />
       ) : (
         <EditedOutside projectId={projectId} files={files} />
       )
@@ -374,6 +380,19 @@ function AgentEditor({
               Inputs
               {!!def?.inputs.length && (
                 <span className="font-mono text-xs text-fg-subtle">{def.inputs.length}</span>
+              )}
+            </NavItem>
+            <NavItem
+              current={selected === CONNECTORS}
+              onClick={() => setSelected(CONNECTORS)}
+              changed={!!def && !!files.def && !sameConnectors(def, files.def)}
+            >
+              <Plug className="size-3.5" strokeWidth={1.5} />
+              Connectors
+              {!!def && Object.keys(def.connectors).length > 0 && (
+                <span className="font-mono text-xs text-fg-subtle">
+                  {Object.keys(def.connectors).length}
+                </span>
               )}
             </NavItem>
             <NavItem
@@ -1028,7 +1047,6 @@ function SettingsForm({
           />
         )}
       </Field>
-      <Connectors value={def.connectors} onChange={(connectors) => set({ connectors })} />
       <Field
         label="Report fields"
         hint="Lines the report must start with, e.g. size and cause, checked after each run."
@@ -1105,69 +1123,6 @@ function SettingsForm({
         )}
       </Field>
     </section>
-  );
-}
-
-function Connectors({
-  value,
-  onChange,
-}: {
-  value: AgentConnector[];
-  onChange: (connectors: AgentConnector[]) => void;
-}) {
-  return (
-    <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1.5 text-sm font-medium text-fg">Connectors</legend>
-      <div className="flex flex-col divide-y divide-border rounded-md border border-border">
-        {CONNECTOR_GROUPS.map((group) => (
-          <div
-            key={group.service}
-            role="group"
-            aria-label={group.service}
-            className="flex flex-col gap-2 px-3 py-2.5"
-          >
-            <div className="flex items-baseline justify-between gap-4">
-              <span className="text-sm text-fg">{group.service}</span>
-              <span className="text-xs text-fg-subtle">{group.hint}</span>
-            </div>
-            <div className="flex flex-wrap gap-x-5 gap-y-2">
-              {group.reads.map((read) => (
-                <ConnectorRead
-                  key={read.id}
-                  label={read.label}
-                  checked={value.includes(read.id)}
-                  onChange={(on) => onChange(toggleConnector(value, read.id, on))}
-                />
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-      <p className="text-xs text-fg-muted">
-        Reads the agent can make while it runs. DevSpace makes each one with the client's logins, so
-        the agent never holds a token; none of them can write.
-      </p>
-    </fieldset>
-  );
-}
-
-function ConnectorRead({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  const id = useId();
-  return (
-    <div className="flex items-center gap-2">
-      <Checkbox id={id} checked={checked} onCheckedChange={(c) => onChange(c === true)} />
-      <label htmlFor={id} className="text-sm text-fg-muted">
-        {label}
-      </label>
-    </div>
   );
 }
 

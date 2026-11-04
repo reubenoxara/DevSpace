@@ -1,5 +1,7 @@
 import type {
   AgentConnector,
+  ConnectorServiceId,
+  ConnectorWhen,
   AgentDef,
   AgentInput,
   PluginInfo,
@@ -52,7 +54,8 @@ export function formatAgentJson(def: AgentDef): string {
   if (def.inputs?.length) fields.push(["inputs", def.inputs.map(inputJson)]);
   fields.push(["permissions", def.permissions ?? "readOnly"]);
   if (def.extraTools?.length) fields.push(["extraTools", def.extraTools]);
-  if (def.connectors?.length) fields.push(["connectors", def.connectors]);
+  const connectors = connectorEntries(def.connectors ?? {});
+  if (connectors.length) fields.push(["connectors", Object.fromEntries(connectors)]);
   if (def.tools?.length) fields.push(["tools", def.tools]);
   if (def.plugins?.length) {
     fields.push([
@@ -110,6 +113,13 @@ export function inputName(label: string): string {
     .replace(/^[^a-z]+|_+$/g, "");
 }
 
+export function sameConnectors(a: AgentDef, b: AgentDef): boolean {
+  return (
+    JSON.stringify(connectorEntries(a.connectors ?? {})) ===
+    JSON.stringify(connectorEntries(b.connectors ?? {}))
+  );
+}
+
 export function sameInputs(a: AgentDef, b: AgentDef): boolean {
   return (
     JSON.stringify((a.inputs ?? []).map(inputJson)) ===
@@ -131,11 +141,13 @@ export function sameDef(a: AgentDef, b: AgentDef): boolean {
 
 /** The connectors' reads, by service, in the order `agent.json` lists them. */
 export const CONNECTOR_GROUPS: {
+  id: ConnectorServiceId;
   service: string;
   hint: string;
   reads: { id: AgentConnector; label: string }[];
 }[] = [
   {
+    id: "jira",
     service: "Jira",
     hint: "With the client's Jira login.",
     reads: [
@@ -145,6 +157,7 @@ export const CONNECTOR_GROUPS: {
     ],
   },
   {
+    id: "github",
     service: "GitHub",
     hint: "With your gh login, inside the client's repository (REPO_DIR).",
     reads: [
@@ -155,6 +168,7 @@ export const CONNECTOR_GROUPS: {
     ],
   },
   {
+    id: "figma",
     service: "Figma",
     hint: "With the client's FIGMA_TOKEN.",
     reads: [
@@ -167,16 +181,42 @@ export const CONNECTOR_GROUPS: {
 
 const CONNECTOR_ORDER = CONNECTOR_GROUPS.flatMap((g) => g.reads.map((r) => r.id));
 
-/** `connectors` with `id` turned on or off, kept in the canonical order. */
-export function toggleConnector(
-  connectors: AgentConnector[],
+export type ConnectorUses = Partial<Record<AgentConnector, ConnectorWhen>>;
+
+/** Reads that can be fetched before the run, from what the ticket links. */
+export const CAN_BE_BEFORE: AgentConnector[] = [
+  "jiraIssue",
+  "jiraAttachment",
+  "githubPr",
+  "figmaNode",
+  "figmaImage",
+];
+
+/** The reads an agent uses, in the canonical order. */
+export function connectorEntries(uses: ConnectorUses): [AgentConnector, ConnectorWhen][] {
+  return CONNECTOR_ORDER.flatMap((id) => {
+    const when = uses[id];
+    return when ? [[id, when] as [AgentConnector, ConnectorWhen]] : [];
+  });
+}
+
+/** `uses` with `id` off (`null`), Before or During. */
+export function setConnector(
+  uses: ConnectorUses,
   id: AgentConnector,
-  on: boolean,
-): AgentConnector[] {
-  const next = new Set(connectors);
-  if (on) next.add(id);
-  else next.delete(id);
-  return CONNECTOR_ORDER.filter((c) => next.has(c));
+  when: ConnectorWhen | null,
+): ConnectorUses {
+  const next: ConnectorUses = { ...uses };
+  if (when) next[id] = when;
+  else delete next[id];
+  return Object.fromEntries(connectorEntries(next));
+}
+
+/** The reads the agent calls during the run. */
+export function duringReads(uses: ConnectorUses): AgentConnector[] {
+  return connectorEntries(uses)
+    .filter(([, w]) => w === "during")
+    .map(([id]) => id);
 }
 
 /** Every skill, sub-agent and command a downloaded plugin offers, by id. */
@@ -245,6 +285,9 @@ You are a sub-agent of a larger agent. …
 
 /** The languages a custom tool may be written in, by extension. */
 export const TOOL_EXTENSIONS = ["sh", "bash", "zsh", "js", "mjs", "cjs", "py", "rb", "pl"];
+
+export const connectorPath = (projectId: string, service: string) =>
+  `/agents/${encodeURIComponent(projectId)}/connectors/${encodeURIComponent(service)}`;
 
 export const toolPath = (projectId: string, file: string) =>
   `/agents/${encodeURIComponent(projectId)}/tools/${encodeURIComponent(file)}`;

@@ -133,7 +133,7 @@ export function AgentCanvas({
               box={b}
               current={current === b.key}
               changed={
-                ["settings", "plugins", "tools", "inputs"].includes(b.target)
+                ["settings", "plugins", "tools", "inputs", "connectors"].includes(b.target)
                   ? false
                   : changed.has(b.target)
               }

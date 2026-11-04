@@ -12,7 +12,7 @@ export function Segmented<T extends string>({
 }: {
   value: T;
   onValueChange: (value: T) => void;
-  options: { value: T; label: ReactNode }[];
+  options: { value: T; label: ReactNode; disabled?: boolean; title?: string }[];
   className?: string;
   "aria-label": string;
 }) {
@@ -32,7 +32,9 @@ export function Segmented<T extends string>({
         <ToggleGroup.Item
           key={option.value}
           value={option.value}
-          className="focus-ring h-full rounded-[4px] px-2.5 text-sm text-fg-muted transition-colors hover:text-fg data-[state=on]:bg-bg-hover data-[state=on]:text-fg"
+          disabled={option.disabled}
+          title={option.title}
+          className="focus-ring h-full rounded-[4px] px-2.5 text-sm text-fg-muted transition-colors hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-fg-muted data-[state=on]:bg-bg-hover data-[state=on]:text-fg"
         >
           {option.label}
         </ToggleGroup.Item>

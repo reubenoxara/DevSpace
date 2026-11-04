@@ -14,8 +14,9 @@
 //! The agent gets results, never a token, and the client's secret values are
 //! masked in every result.
 
+use std::fs;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -127,9 +128,10 @@ fn start(args: &[String]) -> Result<(), String> {
         .ok_or_else(|| format!("The manifest has problems: {}", project.errors.join("; ")))?;
     let client = Client::load(m, &PathBuf::from(&project.dir), &args.client)?;
     let secrets = client.secrets();
+    let setup = Setup::from_env();
     let live = Live {
-        setup: Setup::from_env(),
-        client,
+        setup: &setup,
+        client: &client,
     };
     let server = Connectors::new(args.reads, args.repo, &live, secrets);
     let stdin = std::io::stdin();
@@ -138,9 +140,9 @@ fn start(args: &[String]) -> Result<(), String> {
 }
 
 /// The real reads: curl and gh.
-struct Live {
-    setup: Setup,
-    client: Client,
+pub struct Live<'a> {
+    pub setup: &'a Setup,
+    pub client: &'a Client,
 }
 
 fn query_args(query: &[(&str, String)]) -> Vec<String> {
@@ -164,13 +166,13 @@ fn on_jira(url: &str, base: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-impl Fetch for Live {
+impl Fetch for Live<'_> {
     fn jira(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
         let base = self.client.var("JIRA_URL")?.trim_end_matches('/');
         let mut args = query_args(query);
         args.extend(["-H".into(), "Accept: application/json".into()]);
         args.push(format!("{base}{path}"));
-        self.client.curl(&self.setup, &refs(&args))
+        self.client.curl(self.setup, &refs(&args))
     }
 
     fn jira_download(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -179,7 +181,7 @@ impl Fetch for Live {
         }
         let max = MAX_ATTACHMENT.to_string();
         self.client
-            .curl(&self.setup, &["-L", "--max-filesize", &max, url])
+            .curl(self.setup, &["-L", "--max-filesize", &max, url])
     }
 
     fn github(
@@ -216,7 +218,7 @@ impl Fetch for Live {
         );
         let mut args = query_args(query);
         args.push(format!("https://api.figma.com{path}"));
-        curl(&self.setup, &config, &refs(&args)).map_err(|e| format!("Figma: {e}"))
+        curl(self.setup, &config, &refs(&args)).map_err(|e| format!("Figma: {e}"))
     }
 
     fn download(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -224,7 +226,7 @@ impl Fetch for Live {
             return Err("Only https downloads.".into());
         }
         let max = MAX_IMAGE.to_string();
-        curl(&self.setup, "", &["-L", "--max-filesize", &max, url])
+        curl(self.setup, "", &["-L", "--max-filesize", &max, url])
     }
 }
 
@@ -631,6 +633,191 @@ impl<'a> Connectors<'a> {
             mime: "image/png".into(),
         })
     }
+}
+
+/// Most of each kind of link fetched before a run.
+const MAX_BEFORE: usize = 8;
+
+/// What the ticket links, for reads fetched before the run.
+fn ticket_links(ticket: &Value, repo: Option<&str>) -> TicketLinks {
+    let f = &ticket["fields"];
+    let mut text = String::new();
+    for v in [&f["summary"], &f["description"]] {
+        if let Some(t) = v.as_str() {
+            text.push_str(t);
+            text.push('\n');
+        }
+    }
+    for c in list(&f["comment"]["comments"]) {
+        if let Some(t) = c["body"].as_str() {
+            text.push_str(t);
+            text.push('\n');
+        }
+    }
+    let mut issues: Vec<String> = Vec::new();
+    for l in list(&f["issuelinks"]) {
+        for side in ["outwardIssue", "inwardIssue"] {
+            if let Some(k) = l[side]["key"].as_str() {
+                issues.push(k.to_string());
+            }
+        }
+    }
+    if let Some(k) = f["parent"]["key"].as_str() {
+        issues.push(k.to_string());
+    }
+    issues.extend(list(&f["subtasks"]).filter_map(|s| s["key"].as_str().map(String::from)));
+    issues.dedup();
+    let attachments = list(&f["attachment"])
+        .filter(|a| is_text_mime(a["mimeType"].as_str().unwrap_or_default()))
+        .filter_map(|a| a["filename"].as_str().map(String::from))
+        .collect();
+
+    static PR: OnceLock<Regex> = OnceLock::new();
+    let pr = PR.get_or_init(|| {
+        Regex::new(r"github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pull/(\d+)").expect("valid regex")
+    });
+    let mut prs: Vec<u64> = pr
+        .captures_iter(&text)
+        .filter(|c| repo.is_some_and(|r| r.eq_ignore_ascii_case(&c[1])))
+        .filter_map(|c| c[2].parse().ok())
+        .collect();
+    prs.sort_unstable();
+    prs.dedup();
+
+    static FIGMA: OnceLock<Regex> = OnceLock::new();
+    let figma = FIGMA.get_or_init(|| {
+        Regex::new(r#"https://(?:www\.)?figma\.com/[^\s"'<>|\]\)]+"#).expect("valid regex")
+    });
+    let mut frames: Vec<(String, String)> = Vec::new();
+    for m in figma.find_iter(&text) {
+        if let Ok((key, Some(node))) = figma_target(&json!({ "file": m.as_str() }))
+            && !frames.contains(&(key.clone(), node.clone()))
+        {
+            frames.push((key, node));
+        }
+    }
+    TicketLinks {
+        issues,
+        attachments,
+        prs,
+        frames,
+    }
+}
+
+struct TicketLinks {
+    issues: Vec<String>,
+    attachments: Vec<String>,
+    prs: Vec<u64>,
+    frames: Vec<(String, String)>,
+}
+
+/// One file fetched before the run, beside the ticket.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fetched {
+    pub path: PathBuf,
+    pub what: String,
+}
+
+impl Connectors<'_> {
+    /// One read for a file: text masked, or an image's bytes.
+    fn read_bytes(&self, c: Connector, args: &Value) -> Result<(Vec<u8>, bool), String> {
+        match self
+            .read(c, args)
+            .map_err(|e| self.redactor.mask_text(&e))?
+        {
+            Out::Text(t) => Ok((self.redactor.mask_text(&t).into_bytes(), false)),
+            Out::Image { png, .. } => Ok((png, true)),
+        }
+    }
+
+    /// Fetches the reads marked Before from what `ticket` links, into `dir`.
+    /// A read that fails is noted and skipped; the run goes on.
+    pub fn fetch_before(&self, ticket: &Value, dir: &Path) -> (Vec<Fetched>, Vec<String>) {
+        let links = ticket_links(ticket, self.repo.as_deref());
+        let key = ticket["key"].as_str().unwrap_or_default().to_string();
+        let mut fetched = Vec::new();
+        let mut notes = Vec::new();
+        if fs::create_dir_all(dir).is_err() {
+            notes.push("Couldn't make the folder for what's fetched before the run.".into());
+            return (fetched, notes);
+        }
+        let mut save = |c: Connector, args: Value, file: String, what: String| match self
+            .read_bytes(c, &args)
+        {
+            Ok((bytes, _)) => {
+                let path = dir.join(file.replace('/', "_"));
+                match crate::envfile::write_bytes_atomic(&path, &bytes, 0o600)
+                    .map_err(|e| e.to_string())
+                {
+                    Ok(()) => fetched.push(Fetched { path, what }),
+                    Err(e) => notes.push(format!("{what}: {e}")),
+                }
+            }
+            Err(e) => notes.push(format!("{what}: {e}")),
+        };
+        for c in self.reads.clone() {
+            match c {
+                Connector::JiraIssue => {
+                    for k in links.issues.iter().take(MAX_BEFORE) {
+                        save(
+                            c,
+                            json!({ "key": k }),
+                            format!("issue-{k}.json"),
+                            format!("Linked issue {k}"),
+                        );
+                    }
+                }
+                Connector::JiraAttachment => {
+                    for name in links.attachments.iter().take(MAX_BEFORE) {
+                        save(
+                            c,
+                            json!({ "key": key, "filename": name }),
+                            format!("attachment-{name}"),
+                            format!("Attachment {name}"),
+                        );
+                    }
+                }
+                Connector::GithubPr => {
+                    for n in links.prs.iter().take(MAX_BEFORE) {
+                        save(
+                            c,
+                            json!({ "number": n }),
+                            format!("pr-{n}.json"),
+                            format!("Pull request #{n}"),
+                        );
+                    }
+                }
+                Connector::FigmaNode | Connector::FigmaImage => {
+                    let image = c == Connector::FigmaImage;
+                    for (file_key, node) in links.frames.iter().take(MAX_BEFORE) {
+                        let n = node.replace(':', "-");
+                        save(
+                            c,
+                            json!({ "file": file_key, "node": node }),
+                            format!(
+                                "figma-{file_key}-{n}.{}",
+                                if image { "png" } else { "json" }
+                            ),
+                            format!("Figma frame {node}{}", if image { " (image)" } else { "" }),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        (fetched, notes)
+    }
+}
+
+/// The part of the skill that lists what was fetched before the run.
+pub fn before_section(fetched: &[Fetched]) -> String {
+    let mut s = String::from(
+        "\n\n## Fetched before the run\n\nDevSpace fetched these from what the ticket links; read the ones that help:\n\n",
+    );
+    for f in fetched {
+        s.push_str(&format!("- {}: `{}`\n", f.what, f.path.display()));
+    }
+    s
 }
 
 fn tool_definition(c: Connector) -> Value {
@@ -1352,5 +1539,76 @@ mod tests {
         let c = cap(&long, MAX_TEXT);
         assert!(c.len() < MAX_TEXT + 100);
         assert!(c.contains("cut:"));
+    }
+
+    #[test]
+    fn finds_what_a_ticket_links() {
+        let ticket = json!({
+            "key": "DE-7",
+            "fields": {
+                "summary": "Wrong weekday",
+                "description": "See https://github.com/acme/shop/pull/41 and https://github.com/other/repo/pull/9. Design: https://www.figma.com/design/AbCdEf123456/Shop?node-id=12-34&t=x",
+                "comment": { "comments": [{ "body": "Also https://github.com/ACME/shop/pull/41 again" }] },
+                "issuelinks": [{ "outwardIssue": { "key": "DE-8" } }, { "inwardIssue": { "key": "DE-9" } }],
+                "parent": { "key": "DE-1" },
+                "subtasks": [{ "key": "DE-10" }],
+                "attachment": [
+                    { "filename": "shot.png", "mimeType": "image/png" },
+                    { "filename": "crash.log", "mimeType": "text/plain" }
+                ]
+            }
+        });
+        let links = ticket_links(&ticket, Some("acme/shop"));
+        assert_eq!(links.issues, ["DE-8", "DE-9", "DE-1", "DE-10"]);
+        assert_eq!(links.attachments, ["crash.log"]);
+        assert_eq!(links.prs, [41], "only the client's repository, once");
+        assert_eq!(
+            links.frames,
+            [("AbCdEf123456".to_string(), "12:34".to_string())]
+        );
+        assert!(ticket_links(&ticket, None).prs.is_empty());
+    }
+
+    #[test]
+    fn fetches_what_the_ticket_links_before_the_run() {
+        let ticket = json!({
+            "key": "DE-7",
+            "fields": {
+                "description": "https://github.com/acme/shop/pull/41",
+                "issuelinks": [{ "outwardIssue": { "key": "DE-8" } }, { "outwardIssue": { "key": "DE-404" } }],
+                "attachment": [{ "filename": "crash.log", "mimeType": "text/plain", "size": 4, "content": "https://acme.atlassian.net/a/9" }]
+            }
+        });
+        let fake = Fake::default()
+            .with("jira /rest/api/2/issue/DE-8?", json!({ "key": "DE-8", "fields": { "summary": "Other", "description": "s3cret-token-value" } }))
+            .with("jira /rest/api/2/issue/DE-7?fields=attachment", ticket.clone())
+            .with("jira-download https://acme.atlassian.net/a/9", json!("boom"))
+            .with("gh repos/acme/shop/pulls/41/files", json!([]))
+            .with("gh repos/acme/shop/pulls/41/reviews", json!([]))
+            .with("gh repos/acme/shop/pulls/41/comments", json!([]))
+            .with("gh repos/acme/shop/issues/41/comments", json!([]))
+            .with("gh repos/acme/shop/pulls/41", json!({ "number": 41, "title": "Fix" }));
+        let s = server(
+            &[
+                Connector::JiraIssue,
+                Connector::JiraAttachment,
+                Connector::GithubPr,
+            ],
+            &fake,
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let (fetched, notes) = s.fetch_before(&ticket, tmp.path());
+        let files: Vec<String> = fetched
+            .iter()
+            .map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            files,
+            ["issue-DE-8.json", "attachment-crash.log", "pr-41.json"]
+        );
+        assert_eq!(notes.len(), 1, "DE-404 couldn't be read: {notes:?}");
+        let issue = fs::read_to_string(tmp.path().join("issue-DE-8.json")).unwrap();
+        assert!(!issue.contains("s3cret-token-value"), "secrets are masked");
+        assert!(before_section(&fetched).contains("Pull request #41"));
     }
 }

@@ -1,0 +1,304 @@
+//! The connector library on the Agents page: each service DevSpace reads for
+//! runner agents (Jira, GitHub, Figma), what it reads, which clients have its
+//! login set up (set or missing, never the values), which agents use it, and
+//! a test that makes one harmless read for a client.
+
+use std::path::Path;
+
+use serde::Serialize;
+use serde_json::Value;
+use specta::Type;
+
+use super::connect::{Fetch, Live};
+use super::run::{Client, Repo, Setup};
+use super::{Connector, Found, Service, When};
+use crate::manifest::types::Manifest;
+
+/// One read, as the library shows it.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadInfo {
+    pub id: Connector,
+    pub label: String,
+    pub description: String,
+    /// What it fetches when it's set to Before; `None` when it can only be
+    /// called during the run.
+    pub before: Option<String>,
+}
+
+/// Whether a client has what a service reads with.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientLogin {
+    pub client: String,
+    pub ready: bool,
+    /// The settings it still needs, e.g. `FIGMA_TOKEN`.
+    pub missing: Vec<String>,
+}
+
+/// An agent that uses a service, and how.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UsedBy {
+    pub agent: String,
+    pub before: u32,
+    pub during: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorInfo {
+    pub id: Service,
+    pub name: String,
+    pub description: String,
+    /// Where its login comes from, in words.
+    pub login: String,
+    pub reads: Vec<ReadInfo>,
+    pub clients: Vec<ClientLogin>,
+    pub used_by: Vec<UsedBy>,
+}
+
+impl Connector {
+    pub fn label(self) -> &'static str {
+        match self {
+            Connector::JiraIssue => "Issues",
+            Connector::JiraSearch => "Search",
+            Connector::JiraAttachment => "Attachments",
+            Connector::GithubPr => "Pull requests",
+            Connector::GithubIssue => "Issues",
+            Connector::GithubFile => "Files",
+            Connector::GithubSearch => "Code search",
+            Connector::FigmaFile => "Files",
+            Connector::FigmaNode => "Frames",
+            Connector::FigmaImage => "Frame images",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Connector::JiraIssue => {
+                "An issue's fields, description, comments, attachments and links."
+            }
+            Connector::JiraSearch => "Issues matching a JQL search.",
+            Connector::JiraAttachment => {
+                "One of an issue's attachments: images shown, text files read."
+            }
+            Connector::GithubPr => "A pull request with its files, patches, reviews and threads.",
+            Connector::GithubIssue => "A GitHub issue with its comments.",
+            Connector::GithubFile => "A file of the client's repository at any branch or commit.",
+            Connector::GithubSearch => "Code search in the client's repository.",
+            Connector::FigmaFile => "A file's pages and top-level frames.",
+            Connector::FigmaNode => "One frame's layers, text, layout, colours and fonts.",
+            Connector::FigmaImage => "A frame drawn as a PNG.",
+        }
+    }
+
+    fn before_from(self) -> Option<&'static str> {
+        match self {
+            Connector::JiraIssue => Some("The ticket's linked issues, parent and subtasks."),
+            Connector::JiraAttachment => Some("The ticket's text attachments (logs, exports)."),
+            Connector::GithubPr => {
+                Some("Pull requests the ticket links, in the client's repository.")
+            }
+            Connector::FigmaNode => Some("Figma frames the ticket links."),
+            Connector::FigmaImage => Some("Figma frames the ticket links, as images."),
+            _ => None,
+        }
+    }
+}
+
+fn about(service: Service) -> (&'static str, &'static str, &'static str) {
+    match service {
+        Service::Jira => (
+            "Jira",
+            "The client's Jira: issues, searches and attachments.",
+            "JIRA_URL, JIRA_EMAIL and JIRA_API_TOKEN in the client's settings.",
+        ),
+        Service::Github => (
+            "GitHub",
+            "The client's repository on GitHub: pull requests, issues, files and code search, never outside it.",
+            "Your own gh login, and REPO_DIR in the client's settings to find the repository.",
+        ),
+        Service::Figma => (
+            "Figma",
+            "Figma files and frames: their layers, text and layout, or a frame as an image.",
+            "FIGMA_TOKEN in the client's settings.",
+        ),
+    }
+}
+
+/// The settings a client needs for a service.
+pub fn needs(service: Service) -> &'static [&'static str] {
+    match service {
+        Service::Jira => &["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+        Service::Github => &["REPO_DIR"],
+        Service::Figma => &["FIGMA_TOKEN"],
+    }
+}
+
+/// Every service, with the project's clients' logins and agents.
+pub fn library(
+    m: &Manifest,
+    root: &Path,
+    clients: &[String],
+    agents: &[Found],
+) -> Vec<ConnectorInfo> {
+    let loaded: Vec<(String, Option<Client>)> = clients
+        .iter()
+        .map(|c| (c.clone(), Client::load(m, root, c).ok()))
+        .collect();
+    Service::ALL
+        .iter()
+        .map(|&service| {
+            let (name, description, login) = about(service);
+            ConnectorInfo {
+                id: service,
+                name: name.into(),
+                description: description.into(),
+                login: login.into(),
+                reads: Connector::ALL
+                    .into_iter()
+                    .filter(|c| c.service() == service)
+                    .map(|c| ReadInfo {
+                        id: c,
+                        label: c.label().into(),
+                        description: c.description().into(),
+                        before: c.before_from().map(String::from),
+                    })
+                    .collect(),
+                clients: loaded
+                    .iter()
+                    .map(|(name, client)| {
+                        let missing: Vec<String> = needs(service)
+                            .iter()
+                            .filter(|k| client.as_ref().is_none_or(|c| c.var(k).is_err()))
+                            .map(|k| k.to_string())
+                            .collect();
+                        ClientLogin {
+                            client: name.clone(),
+                            ready: missing.is_empty(),
+                            missing,
+                        }
+                    })
+                    .collect(),
+                used_by: agents
+                    .iter()
+                    .filter_map(|a| {
+                        let count = |w: When| {
+                            a.def
+                                .connectors
+                                .iter()
+                                .filter(|(c, when)| c.service() == service && **when == w)
+                                .count() as u32
+                        };
+                        let (before, during) = (count(When::Before), count(When::During));
+                        (before + during > 0).then(|| UsedBy {
+                            agent: a.id.clone(),
+                            before,
+                            during,
+                        })
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// Makes one harmless read for `client` and says what it found.
+pub fn test(m: &Manifest, root: &Path, service: Service, client: &str) -> Result<String, String> {
+    let client = Client::load(m, root, client)?;
+    let missing: Vec<&str> = needs(service)
+        .iter()
+        .copied()
+        .filter(|k| client.var(k).is_err())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "Set {} in the client's settings.",
+            missing.join(", ")
+        ));
+    }
+    let setup = Setup::from_env();
+    let live = Live {
+        setup: &setup,
+        client: &client,
+    };
+    let json = |bytes: Vec<u8>| serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+    match service {
+        Service::Jira => {
+            let me = json(live.jira("/rest/api/2/myself", &[])?);
+            Ok(format!(
+                "Signed in to Jira as {}.",
+                me["displayName"].as_str().unwrap_or("someone")
+            ))
+        }
+        Service::Github => {
+            let dir = client
+                .repo_dir
+                .clone()
+                .ok_or("Set REPO_DIR in the client's settings.")?;
+            let repo = Repo::open(&setup, &dir)?;
+            live.github(&format!("repos/{}", repo.slug), &[], None)?;
+            Ok(format!("Can read {} with your gh login.", repo.slug))
+        }
+        Service::Figma => {
+            let me = json(live.figma("/v1/me", &[])?);
+            Ok(format!(
+                "Signed in to Figma as {}.",
+                me["handle"].as_str().unwrap_or("someone")
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn lists_each_service_with_clients_logins_and_agents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clients = tmp.path().join("pickup/clients");
+        fs::create_dir_all(&clients).unwrap();
+        fs::write(
+            clients.join("acme.env"),
+            "JIRA_URL=https://acme.atlassian.net\nJIRA_EMAIL=me@example.com\nJIRA_API_TOKEN=tok-0123456789\n",
+        )
+        .unwrap();
+        let m: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "agents", "name": "Agents", "agents": "*/agent.json",
+            "clients": ["pickup/clients/*.env"]
+        }))
+        .unwrap();
+        let agent = Found {
+            id: "triage".into(),
+            dir: tmp.path().join("triage"),
+            def: serde_json::from_str(
+                r#"{"name":"T","connectors":{"jiraIssue":"before","jiraSearch":"during"}}"#,
+            )
+            .unwrap(),
+        };
+        let lib = library(&m, tmp.path(), &["ACME".into()], &[agent]);
+        let ids: Vec<Service> = lib.iter().map(|c| c.id).collect();
+        assert_eq!(ids, [Service::Jira, Service::Github, Service::Figma]);
+        let jira = &lib[0];
+        assert!(jira.clients[0].ready);
+        assert_eq!(jira.used_by[0].before, 1);
+        assert_eq!(jira.used_by[0].during, 1);
+        assert!(jira.reads[0].before.is_some());
+        assert!(jira.reads[1].before.is_none(), "search is during only");
+        let figma = &lib[2];
+        assert_eq!(figma.clients[0].missing, ["FIGMA_TOKEN"]);
+        assert!(figma.used_by.is_empty());
+        // Never a value, only names.
+        assert!(
+            !serde_json::to_string(&lib)
+                .unwrap()
+                .contains("tok-0123456789")
+        );
+
+        let err = test(&m, tmp.path(), Service::Figma, "ACME").unwrap_err();
+        assert!(err.contains("FIGMA_TOKEN"));
+    }
+}

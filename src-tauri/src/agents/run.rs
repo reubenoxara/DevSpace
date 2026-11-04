@@ -292,6 +292,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     // The ticket and its images, fetched with the client's token.
     let mut ticket_file = None;
     let mut images_dir = None;
+    let mut fetched = Vec::new();
     if let Some(k) = &key {
         let file = work.join("tickets").join(format!("{k}.json"));
         say(out, format!("Fetching {k} from Jira…"));
@@ -301,6 +302,33 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             let n = client.fetch_images(setup, &file, &dir, out);
             say(out, format!("  {n} image{}", if n == 1 { "" } else { "s" }));
             images_dir = Some(dir);
+        }
+        let before = def.before();
+        if !before.is_empty() {
+            let slug = connector_repo(setup, def, &client, repo.as_ref())?;
+            let ticket: Value = fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            let dir = work.join("tickets").join(format!("{k}-context"));
+            let _ = fs::remove_dir_all(&dir);
+            let live = super::connect::Live {
+                setup,
+                client: &client,
+            };
+            let reads = super::connect::Connectors::new(before, slug, &live, client.secrets());
+            let (got, notes) = reads.fetch_before(&ticket, &dir);
+            for n in notes {
+                say(out, format!("  couldn't fetch {n}"));
+            }
+            say(
+                out,
+                format!(
+                    "  {} fetched before the run from what the ticket links",
+                    got.len()
+                ),
+            );
+            fetched = got;
         }
         ticket_file = Some(file);
     }
@@ -352,6 +380,12 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     for w in &tool_warnings {
         say(out, format!("Note: {w}"));
     }
+    if !fetched.is_empty() {
+        let skill = plugin.join("skills").join(&agent.id).join("SKILL.md");
+        let mut text = fs::read_to_string(&skill).map_err(|e| e.to_string())?;
+        text.push_str(&super::connect::before_section(&fetched));
+        fs::write(&skill, text).map_err(|e| e.to_string())?;
+    }
     if !tools.is_empty() {
         let skill = plugin.join("skills").join(&agent.id).join("SKILL.md");
         let mut text = fs::read_to_string(&skill).map_err(|e| e.to_string())?;
@@ -386,7 +420,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         }
         say(out, format!("Plugins: {}", loaded.join(", ")));
     }
-    let mcp = if def.connectors.is_empty() {
+    let mcp = if def.during().is_empty() {
         None
     } else {
         let slug = connector_repo(setup, def, &client, repo.as_ref())?;
@@ -397,7 +431,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             out,
             format!(
                 "Connectors: {}",
-                def.connectors
+                def.during()
                     .iter()
                     .map(|c| c.tool())
                     .collect::<Vec<_>>()
@@ -904,14 +938,14 @@ pub fn ticket_key(target: &str) -> Result<String, String> {
     }
 }
 
-struct Repo {
+pub(super) struct Repo {
     dir: PathBuf,
-    slug: String,
+    pub(super) slug: String,
     base: String,
 }
 
 impl Repo {
-    fn open(setup: &Setup, dir: &Path) -> Result<Repo, String> {
+    pub(super) fn open(setup: &Setup, dir: &Path) -> Result<Repo, String> {
         if !dir.join(".git").exists() {
             return Err(format!(
                 "REPO_DIR isn't a git repository: {}",
@@ -1104,7 +1138,7 @@ pub fn allowed_tools(def: &AgentDef, client_extra: &[String]) -> String {
     if def.permissions == Permissions::Edit {
         tools.extend(EDIT_TOOLS.iter().map(|t| t.to_string()));
     }
-    tools.extend(def.connectors.iter().map(|c| c.allowed_tool()));
+    tools.extend(def.during().iter().map(|c| c.allowed_tool()));
     for t in def.extra_tools.iter().chain(client_extra) {
         // The web and timers stay off whatever an agent asks for.
         if !tools.contains(t) && !DENIED_TOOLS.contains(&t.as_str()) {
@@ -1223,7 +1257,7 @@ fn connector_repo(
     client: &Client,
     repo: Option<&Repo>,
 ) -> Result<Option<String>, String> {
-    let uses = |s: Service| def.connectors.iter().any(|c| c.service() == s);
+    let uses = |s: Service| def.connectors.keys().any(|c| c.service() == s);
     if uses(Service::Jira) {
         for key in ["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"] {
             client.var(key)?;
@@ -1252,7 +1286,7 @@ pub fn mcp_config(
     client: &str,
     repo: Option<&str>,
 ) -> Value {
-    let reads: Vec<String> = def.connectors.iter().map(|c| c.id()).collect();
+    let reads: Vec<String> = def.during().iter().map(|c| c.id()).collect();
     let mut args = vec![
         super::connect::CONNECTOR_ARG.to_string(),
         "--manifest".into(),
@@ -2083,6 +2117,33 @@ echo '{"type":"result","is_error":false,"num_turns":2,"permission_denials":[{"to
                 & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn fetches_before_reads_and_gives_them_no_tool() {
+        let w = world(r#"{"name":"Triage","connectors":{"jiraIssue":"before"}}"#);
+        script(
+            &w.dir.join("bin/curl"),
+            r#"cat > /dev/null
+case "$*" in
+  *"/issue/DE-1"*) printf '%s' '{"key":"DE-1","fields":{"summary":"Total wrong","issuelinks":[{"outwardIssue":{"key":"DE-2"}}]}}' ;;
+  *"/issue/DE-2"*) printf '%s' '{"key":"DE-2","fields":{"summary":"The other one"}}' ;;
+esac"#,
+        );
+        let mut out = Vec::new();
+        let code = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("1 fetched before the run"));
+        let file = w
+            .dir
+            .join("agents/triage/out/tickets/DE-1-context/issue-DE-2.json");
+        assert!(fs::read_to_string(&file).unwrap().contains("The other one"));
+        let skill = read(&w, "skill.md");
+        assert!(skill.contains("## Fetched before the run"));
+        assert!(skill.contains("Linked issue DE-2"));
+        // Fetched before, so the agent gets no connector of its own.
+        assert!(!read(&w, "claude-args").contains("--mcp-config"));
     }
 
     #[test]

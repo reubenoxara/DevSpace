@@ -14,6 +14,8 @@ import type {
   PluginUpdate,
   RunRefusals,
   ToolLibrary,
+  ConnectorInfo,
+  ConnectorServiceId,
   AppInfo,
   SessionView,
   CleanupReport,
@@ -104,6 +106,9 @@ export const ipc = {
     vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
   runRefusals: vi.fn<(id: string) => Promise<RunRefusals | null>>(),
   toolLibrary: vi.fn<(projectId: string) => Promise<ToolLibrary>>(),
+  connectorLibrary: vi.fn<(projectId: string) => Promise<ConnectorInfo[]>>(),
+  testConnector:
+    vi.fn<(projectId: string, service: ConnectorServiceId, client: string) => Promise<string>>(),
   saveTool:
     vi.fn<
       (
@@ -220,6 +225,8 @@ export function resetIpc() {
     .mockReset()
     .mockResolvedValue({ displayDir: "~/Workspace/oxara/DevSpace/agents/tools", tools: [] });
   ipc.saveTool.mockReset();
+  ipc.connectorLibrary.mockReset().mockResolvedValue([]);
+  ipc.testConnector.mockReset();
   ipc.pluginLibrary.mockReset().mockResolvedValue({
     displayFile: "~/Workspace/oxara/DevSpace/agents/plugins.json",
     plugins: [],

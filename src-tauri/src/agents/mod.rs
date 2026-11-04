@@ -10,11 +10,13 @@
 
 pub mod allow;
 pub mod connect;
+pub mod connectors;
 pub mod edit;
 pub mod plugins;
 pub mod run;
 pub mod tools;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -51,11 +53,13 @@ pub struct AgentDef {
     /// Tools it may use beyond its permissions, e.g. `Bash(composer:*)`.
     #[serde(default)]
     pub extra_tools: Vec<String>,
-    /// Read-only Jira, GitHub and Figma reads it may make while it runs,
-    /// served by DevSpace with the client's logins (the agent never holds a
-    /// token).
-    #[serde(default)]
-    pub connectors: Vec<Connector>,
+    /// Read-only Jira, GitHub and Figma reads, each fetched by DevSpace before
+    /// the run (from what the ticket links) or called by the agent during it,
+    /// with the client's logins (the agent never holds a token). The old list
+    /// form, `["jiraIssue"]`, still reads, as During.
+    #[serde(default, deserialize_with = "connectors_either")]
+    #[specta(type = BTreeMap<Connector, When>)]
+    pub connectors: BTreeMap<Connector, When>,
     /// Custom tools from the library beside the agents (`tools/`), by file
     /// name, e.g. `routes.sh`: each allowed by its exact path in a run.
     #[serde(default)]
@@ -219,6 +223,72 @@ pub fn check_inputs(inputs: &[AgentInput]) -> Option<String> {
     None
 }
 
+/// When a connector's read happens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "ConnectorWhen")]
+pub enum When {
+    /// DevSpace fetches it before the agent starts, from what the ticket links.
+    Before,
+    /// The agent calls it while it runs.
+    During,
+}
+
+fn connectors_either<'de, D>(d: D) -> Result<BTreeMap<Connector, When>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        List(Vec<Connector>),
+        Map(BTreeMap<Connector, When>),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::List(list) => list.into_iter().map(|c| (c, When::During)).collect(),
+        Either::Map(map) => map,
+    })
+}
+
+impl AgentDef {
+    /// The reads the agent calls while it runs.
+    pub fn during(&self) -> Vec<Connector> {
+        self.connectors
+            .iter()
+            .filter(|(_, w)| **w == When::During)
+            .map(|(c, _)| *c)
+            .collect()
+    }
+
+    /// The reads DevSpace fetches before it starts.
+    pub fn before(&self) -> Vec<Connector> {
+        self.connectors
+            .iter()
+            .filter(|(_, w)| **w == When::Before)
+            .map(|(c, _)| *c)
+            .collect()
+    }
+}
+
+/// What's wrong with an agent's connector choices, if anything.
+pub fn check_connectors(def: &AgentDef) -> Option<String> {
+    for c in def.before() {
+        if !c.can_be_before() {
+            return Some(format!(
+                "Connectors: {} can't be fetched before the run (there's nothing in the ticket to fetch it from), only during it.",
+                c.tool()
+            ));
+        }
+        if !def.context.ticket {
+            return Some(format!(
+                "Connectors: {} is fetched before the run from what the ticket links, so turn on Fetch the ticket.",
+                c.tool()
+            ));
+        }
+    }
+    None
+}
+
 /// One read a connector offers. None of them can write.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type, JsonSchema,
@@ -295,6 +365,19 @@ impl Connector {
         format!("mcp__{}__{}", connect::SERVER, self.tool())
     }
 
+    /// Whether it can be fetched before the run, from what the ticket links:
+    /// linked issues, text attachments, pull requests and Figma frames.
+    pub fn can_be_before(self) -> bool {
+        matches!(
+            self,
+            Connector::JiraIssue
+                | Connector::JiraAttachment
+                | Connector::GithubPr
+                | Connector::FigmaNode
+                | Connector::FigmaImage
+        )
+    }
+
     pub fn service(self) -> Service {
         match self {
             Connector::JiraIssue | Connector::JiraSearch | Connector::JiraAttachment => {
@@ -309,11 +392,17 @@ impl Connector {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "ConnectorServiceId")]
 pub enum Service {
     Jira,
     Github,
     Figma,
+}
+
+impl Service {
+    pub const ALL: [Service; 3] = [Service::Jira, Service::Github, Service::Figma];
 }
 
 /// An agent found under a manifest's `agents` glob.
@@ -370,7 +459,7 @@ pub fn find(root: &Path, pattern: &str) -> (Vec<Found>, Vec<AgentProblem>) {
                 if !dir.join("SKILL.md").is_file() {
                     problem("SKILL.md is missing.".into());
                 }
-                if let Some(p) = check_inputs(&def.inputs) {
+                if let Some(p) = check_inputs(&def.inputs).or_else(|| check_connectors(&def)) {
                     problem(p);
                     continue;
                 }
@@ -551,6 +640,42 @@ mod tests {
             errors
                 .iter()
                 .any(|e| e.starts_with("agents/bad: agent.json: unknown variant `anywhere`"))
+        );
+    }
+
+    #[test]
+    fn reads_connectors_in_both_forms_and_checks_before_reads() {
+        let old: AgentDef =
+            serde_json::from_str(r#"{"name":"T","connectors":["jiraIssue","githubPr"]}"#).unwrap();
+        assert_eq!(old.during(), [Connector::JiraIssue, Connector::GithubPr]);
+        assert!(old.before().is_empty());
+        let new: AgentDef = serde_json::from_str(
+            r#"{"name":"T","connectors":{"jiraIssue":"before","jiraSearch":"during"}}"#,
+        )
+        .unwrap();
+        assert_eq!(new.before(), [Connector::JiraIssue]);
+        assert_eq!(new.during(), [Connector::JiraSearch]);
+        assert!(check_connectors(&new).is_none());
+        assert_eq!(
+            serde_json::to_value(&new.connectors).unwrap(),
+            serde_json::json!({ "jiraIssue": "before", "jiraSearch": "during" })
+        );
+
+        let search_before: AgentDef =
+            serde_json::from_str(r#"{"name":"T","connectors":{"jiraSearch":"before"}}"#).unwrap();
+        assert!(
+            check_connectors(&search_before)
+                .unwrap()
+                .contains("only during")
+        );
+        let no_ticket: AgentDef = serde_json::from_str(
+            r#"{"name":"T","context":{"ticket":false},"connectors":{"githubPr":"before"}}"#,
+        )
+        .unwrap();
+        assert!(
+            check_connectors(&no_ticket)
+                .unwrap()
+                .contains("Fetch the ticket")
         );
     }
 

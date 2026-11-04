@@ -298,7 +298,7 @@ export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles 
       permissions: "readOnly",
       extraTools: [],
       inputs: [],
-      connectors: [],
+      connectors: {},
       tools: [],
       plugins: [],
       model: null,

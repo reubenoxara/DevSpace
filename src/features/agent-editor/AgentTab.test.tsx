@@ -253,26 +253,42 @@ describe("Agent tab", () => {
     localStorage.clear();
   });
 
-  it("ticks connectors' reads, kept in order in agent.json", async () => {
+  it("chooses Off, Before or During per connector read", async () => {
     const user = userEvent.setup();
     renderApp(PAGE);
+    const nav = await screen.findByRole("navigation", { name: "Agent files" });
+    await user.click(within(nav).getByRole("button", { name: /Connectors/ }));
 
-    await openSettings(user);
-    const figma = within(await screen.findByRole("group", { name: "Figma" }));
-    await user.click(figma.getByRole("checkbox", { name: "Frame images" }));
-    const jira = within(screen.getByRole("group", { name: "Jira" }));
-    await user.click(jira.getByRole("checkbox", { name: "Issues" }));
-    expect(jira.getByRole("checkbox", { name: "Issues" })).toBeChecked();
+    const jira = within(await screen.findByRole("group", { name: "Jira" }));
+    await user.click(
+      within(jira.getByRole("radiogroup", { name: "Issues (jiraIssue)" })).getByRole("radio", {
+        name: "Before",
+      }),
+    );
+    expect(
+      within(jira.getByRole("radiogroup", { name: "Search (jiraSearch)" })).getByRole("radio", {
+        name: "Before",
+      }),
+    ).toBeDisabled();
+    const figma = within(screen.getByRole("group", { name: "Figma" }));
+    await user.click(
+      within(figma.getByRole("radiogroup", { name: "Frame images (figmaImage)" })).getByRole("radio", {
+        name: "During",
+      }),
+    );
 
     await user.click(screen.getByRole("button", { name: "Review and save" }));
     const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
     expect(within(dialog).getByLabelText("Diff")).toHaveTextContent(
-      '+ "connectors": ["jiraIssue", "figmaImage"],',
+      '+ "connectors": { "jiraIssue": "before", "figmaImage": "during" },',
     );
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
     const changes = ipc.saveAgentFiles.mock.calls[0][2];
-    expect(JSON.parse(changes[0].text!).connectors).toEqual(["jiraIssue", "figmaImage"]);
+    expect(JSON.parse(changes[0].text!).connectors).toEqual({
+      jiraIssue: "before",
+      figmaImage: "during",
+    });
   });
 
   it("edits the skill, adds a sub-agent and removes one", async () => {

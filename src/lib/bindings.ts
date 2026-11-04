@@ -67,6 +67,13 @@ export const commands = {
 	 *  version it was opened at (`missing` for a new one).
 	 */
 	saveTool: (projectId: string, file: string, version: string, text: string | null) => typedError<ToolLibrary_Serialize, AppError>(__TAURI_INVOKE("save_tool", { projectId, file, version, text })),
+	/**
+	 *  The connectors runner agents can read with, each client's login (set or
+	 *  missing, never the values) and which agents use them.
+	 */
+	connectorLibrary: (projectId: string) => typedError<ConnectorInfo_Serialize[], AppError>(__TAURI_INVOKE("connector_library", { projectId })),
+	/**  One harmless read with a client's login, to check a connector works. */
+	testConnector: (projectId: string, service: ConnectorServiceId, client: string) => typedError<string, AppError>(__TAURI_INVOKE("test_connector", { projectId, service, client })),
 	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
 	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
 	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
@@ -261,11 +268,12 @@ export type AgentDef_Deserialize = {
 	/**  Tools it may use beyond its permissions, e.g. `Bash(composer:*)`. */
 	extraTools?: string[],
 	/**
-	 *  Read-only Jira, GitHub and Figma reads it may make while it runs,
-	 *  served by DevSpace with the client's logins (the agent never holds a
-	 *  token).
+	 *  Read-only Jira, GitHub and Figma reads, each fetched by DevSpace before
+	 *  the run (from what the ticket links) or called by the agent during it,
+	 *  with the client's logins (the agent never holds a token). The old list
+	 *  form, `["jiraIssue"]`, still reads, as During.
 	 */
-	connectors?: AgentConnector[],
+	connectors?: Partial<{ [key in AgentConnector]: ConnectorWhen }>,
 	/**
 	 *  Custom tools from the library beside the agents (`tools/`), by file
 	 *  name, e.g. `routes.sh`: each allowed by its exact path in a run.
@@ -316,11 +324,12 @@ export type AgentDef_Serialize = {
 	/**  Tools it may use beyond its permissions, e.g. `Bash(composer:*)`. */
 	extraTools: string[],
 	/**
-	 *  Read-only Jira, GitHub and Figma reads it may make while it runs,
-	 *  served by DevSpace with the client's logins (the agent never holds a
-	 *  token).
+	 *  Read-only Jira, GitHub and Figma reads, each fetched by DevSpace before
+	 *  the run (from what the ticket links) or called by the agent during it,
+	 *  with the client's logins (the agent never holds a token). The old list
+	 *  form, `["jiraIssue"]`, still reads, as During.
 	 */
-	connectors: AgentConnector[],
+	connectors: Partial<{ [key in AgentConnector]: ConnectorWhen }>,
 	/**
 	 *  Custom tools from the library beside the agents (`tools/`), by file
 	 *  name, e.g. `routes.sh`: each allowed by its exact path in a run.
@@ -683,6 +692,14 @@ export type CleanupReport = {
 	foldersDeleted: number,
 };
 
+/**  Whether a client has what a service reads with. */
+export type ClientLogin = {
+	client: string,
+	ready: boolean,
+	/**  The settings it still needs, e.g. `FIGMA_TOKEN`. */
+	missing: string[],
+};
+
 /**  One argument, or a group of arguments that stay or go together. */
 export type CommandPart = string | string[];
 
@@ -792,6 +809,39 @@ export type ConfigFiles_Serialize = {
 };
 
 export type ConfigFormat = "dotenv" | "json";
+
+export type ConnectorInfo = ConnectorInfo_Serialize | ConnectorInfo_Deserialize;
+
+export type ConnectorInfo_Deserialize = {
+	id: ConnectorServiceId,
+	name: string,
+	description: string,
+	/**  Where its login comes from, in words. */
+	login: string,
+	reads: ReadInfo_Deserialize[],
+	clients: ClientLogin[],
+	usedBy: UsedBy[],
+};
+
+export type ConnectorInfo_Serialize = {
+	id: ConnectorServiceId,
+	name: string,
+	description: string,
+	/**  Where its login comes from, in words. */
+	login: string,
+	reads: ReadInfo_Serialize[],
+	clients: ClientLogin[],
+	usedBy: UsedBy[],
+};
+
+export type ConnectorServiceId = "jira" | "github" | "figma";
+
+/**  When a connector's read happens. */
+export type ConnectorWhen = 
+/**  DevSpace fetches it before the agent starts, from what the ticket links. */
+"before" | 
+/**  The agent calls it while it runs. */
+"during";
 
 export type DefaultValue = Scalar | Scalar[];
 
@@ -1399,6 +1449,33 @@ export type Project_Serialize = {
 /**  The scanned projects changed: refetch them. */
 export type ProjectsChanged = null;
 
+/**  One read, as the library shows it. */
+export type ReadInfo = ReadInfo_Serialize | ReadInfo_Deserialize;
+
+/**  One read, as the library shows it. */
+export type ReadInfo_Deserialize = {
+	id: AgentConnector,
+	label: string,
+	description: string,
+	/**
+	 *  What it fetches when it's set to Before; `None` when it can only be
+	 *  called during the run.
+	 */
+	before?: string | null,
+};
+
+/**  One read, as the library shows it. */
+export type ReadInfo_Serialize = {
+	id: AgentConnector,
+	label: string,
+	description: string,
+	/**
+	 *  What it fetches when it's set to Before; `None` when it can only be
+	 *  called during the run.
+	 */
+	before: string | null,
+};
+
 export type RefusalView = RefusalView_Serialize | RefusalView_Deserialize;
 
 export type RefusalView_Deserialize = {
@@ -2002,6 +2079,13 @@ export type Tool_Serialize = {
 };
 
 export type Trigger = "manual" | "schedule" | "tray";
+
+/**  An agent that uses a service, and how. */
+export type UsedBy = {
+	agent: string,
+	before: number,
+	during: number,
+};
 
 export type Workspace = {
 	id: number,
