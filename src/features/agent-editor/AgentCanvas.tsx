@@ -1,0 +1,253 @@
+import { useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  Bot,
+  BookOpen,
+  FileText,
+  GitBranch,
+  GitCommitHorizontal,
+  Image,
+  Lock,
+  Plug,
+  Puzzle,
+  Ticket,
+  Users,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
+import type { AgentDef } from "@/lib/ipc";
+import { cn } from "@/lib/utils";
+import { canvasLayout, type Box, type BoxKind, type CanvasTarget } from "./canvas";
+import { usePluginLibrary } from "./queries";
+
+const ICONS: Record<BoxKind, LucideIcon> = {
+  ticket: Ticket,
+  images: Image,
+  connector: Plug,
+  repo: GitBranch,
+  agent: Bot,
+  skill: FileText,
+  subagent: Users,
+  extraSkill: BookOpen,
+  plugin: Puzzle,
+  tools: Wrench,
+  report: FileText,
+  commits: GitCommitHorizontal,
+};
+
+const TOOL_TYPE = "application/x-devspace-tool";
+
+/**
+ * The Agent tab's overview: what goes in, the agent and its parts inside
+ * the guardrails, and what comes out, drawn from the agent's own files.
+ * Clicking a box opens its editor; dragging a tool onto a sub-agent gives it
+ * that tool.
+ */
+export function AgentCanvas({
+  projectId,
+  def,
+  paths,
+  textOf,
+  changed,
+  current,
+  onOpen,
+  onAddTool,
+}: {
+  projectId: string;
+  def: AgentDef;
+  paths: string[];
+  textOf: (path: string) => string;
+  changed: Set<string>;
+  /** The open box's key, or `guardrails`. */
+  current: string | null;
+  onOpen: (key: string, target: CanvasTarget) => void;
+  onAddTool: (path: string, tool: string) => void;
+}) {
+  const library = usePluginLibrary(projectId);
+  const layout = useMemo(
+    () => canvasLayout(def, paths, textOf, library.data?.plugins ?? []),
+    [def, paths, textOf, library.data],
+  );
+  const byKey = new Map(layout.boxes.map((b) => [b.key, b]));
+  const { frame } = layout;
+  // Shrink to fit the column (down to 70%), rather than cut off what comes out.
+  const outer = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = outer.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setRoom(entry.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const scale = room ? Math.max(0.7, Math.min(1, room / layout.width)) : 1;
+
+  return (
+    <div ref={outer} className="overflow-auto rounded-md border border-border bg-bg p-6">
+      <div style={{ width: layout.width * scale, height: layout.height * scale }}>
+        <div
+          role="group"
+          aria-label="Agent canvas"
+          className="relative origin-top-left"
+          style={{ width: layout.width, height: layout.height, transform: `scale(${scale})` }}
+        >
+          <svg width={layout.width} height={layout.height} className="absolute inset-0" aria-hidden>
+            {layout.links.map((link) => {
+              const a = byKey.get(link.from);
+              const b = byKey.get(link.to);
+              if (!a || !b) return null;
+              return (
+                <path
+                  key={`${link.from}-${link.to}`}
+                  d={linkPath(link.kind, a, b)}
+                  fill="none"
+                  stroke="var(--border-strong)"
+                  strokeWidth={1}
+                />
+              );
+            })}
+          </svg>
+          <button
+            type="button"
+            onClick={() => onOpen("guardrails", "guardrails")}
+            aria-pressed={current === "guardrails"}
+            className={cn(
+              "focus-ring absolute rounded-lg border border-dashed border-border-strong text-left transition-colors hover:border-fg-muted",
+              current === "guardrails" && "border-fg",
+            )}
+            style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}
+          >
+            <span className="absolute -top-px left-3 flex -translate-y-1/2 items-center gap-1.5 bg-bg px-1.5 text-xs text-fg-muted">
+              <Lock className="size-3" strokeWidth={1.5} />
+              Guardrails
+            </span>
+            <span className="sr-only">Guardrails</span>
+          </button>
+          {layout.boxes.map((b) => (
+            <CanvasBox
+              key={b.key}
+              box={b}
+              current={current === b.key}
+              changed={
+                b.target === "settings" || b.target === "plugins" ? false : changed.has(b.target)
+              }
+              onOpen={() => onOpen(b.key, b.target)}
+              onAddTool={onAddTool}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function linkPath(kind: "in" | "part" | "out", a: Box, b: Box): string {
+  if (kind === "part") {
+    // From the agent's left edge down to the part.
+    const x = a.x + 12;
+    const y = b.y + b.h / 2;
+    return `M ${x} ${a.y + a.h} V ${y} H ${b.x}`;
+  }
+  const x1 = a.x + a.w;
+  const y1 = a.y + a.h / 2;
+  const x2 = b.x;
+  const y2 = b.y + b.h / 2;
+  const mid = (x1 + x2) / 2;
+  return `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`;
+}
+
+function CanvasBox({
+  box,
+  current,
+  changed,
+  onOpen,
+  onAddTool,
+}: {
+  box: Box;
+  current: boolean;
+  changed: boolean;
+  onOpen: () => void;
+  onAddTool: (path: string, tool: string) => void;
+}) {
+  const [over, setOver] = useState(false);
+  const Icon = ICONS[box.kind];
+  const drop = box.dropPath
+    ? {
+        onDragOver: (e: DragEvent) => {
+          if (!e.dataTransfer.types.includes(TOOL_TYPE)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          setOver(true);
+        },
+        onDragLeave: () => setOver(false),
+        onDrop: (e: DragEvent) => {
+          e.preventDefault();
+          setOver(false);
+          const tool = e.dataTransfer.getData(TOOL_TYPE);
+          if (tool && box.dropPath) onAddTool(box.dropPath, tool);
+        },
+      }
+    : {};
+
+  return (
+    <div
+      className={cn(
+        "absolute flex flex-col rounded-md border bg-bg-subtle transition-colors",
+        box.kind === "agent" ? "border-border-strong" : "border-border",
+        current && "border-fg",
+        over && "border-accent bg-accent/10",
+      )}
+      style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+      {...drop}
+    >
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-pressed={current}
+        aria-label={`${box.label}${box.detail ? `: ${box.detail}` : ""}`}
+        className="focus-ring flex h-[58px] w-full shrink-0 flex-col justify-center gap-1 rounded-md px-3 text-left transition-colors hover:bg-bg-hover"
+      >
+        <span className="flex w-full items-center gap-2 leading-5">
+          <Icon className="size-3.5 shrink-0 text-fg-muted" strokeWidth={1.5} />
+          <span
+            className={cn(
+              "truncate text-sm font-medium",
+              box.kind !== "agent" && "font-mono text-[13px]",
+            )}
+            title={box.label}
+          >
+            {box.label}
+          </span>
+          {changed && (
+            <span
+              aria-label="Unsaved"
+              className="ml-auto size-1.5 shrink-0 rounded-full bg-warning"
+            />
+          )}
+        </span>
+        {box.detail && (
+          <span className="truncate text-xs leading-4 text-fg-muted" title={box.detail}>
+            {box.detail}
+          </span>
+        )}
+      </button>
+      {box.chips && (
+        <div className="flex flex-wrap gap-1 px-3 pb-2">
+          {box.chips.map((tool) => (
+            <span
+              key={tool}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData(TOOL_TYPE, tool);
+                e.dataTransfer.effectAllowed = "copy";
+              }}
+              title={`Drag onto a sub-agent to give it ${tool}`}
+              className="h-5 max-w-full cursor-grab truncate rounded-sm border border-border bg-bg px-1.5 font-mono text-[11px] leading-[18px] text-fg-muted hover:border-border-strong hover:text-fg"
+            >
+              {tool.replace("mcp__devspace__", "")}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   makeAgentFiles,
@@ -28,6 +28,12 @@ const agents = () =>
 
 const PAGE = "/agents/agents/bug-triage?tab=agent";
 
+/** The Agent tab opens on its canvas; most tests start in Settings. */
+async function openSettings(user: ReturnType<typeof userEvent.setup>) {
+  const nav = await screen.findByRole("navigation", { name: "Agent files" });
+  await user.click(within(nav).getByRole("button", { name: "Settings" }));
+}
+
 describe("Agent tab", () => {
   beforeEach(() => {
     resetIpc();
@@ -47,6 +53,7 @@ describe("Agent tab", () => {
     const user = userEvent.setup();
     renderApp(PAGE);
 
+    await openSettings(user);
     const name = await screen.findByLabelText("Name");
     expect(screen.getByRole("tab", { name: "Agent" })).toHaveAttribute("aria-selected", "true");
     expect(
@@ -73,6 +80,54 @@ describe("Agent tab", () => {
     expect(changes).toHaveLength(1);
     expect(changes[0]).toMatchObject({ path: "agent.json", version: "1-100" });
     expect(JSON.parse(changes[0].text!)).toMatchObject({ name: "Triage", permissions: "edit" });
+  });
+
+  it("opens on the canvas, edits a box in its panel, and gives a sub-agent a tool", async () => {
+    const user = userEvent.setup();
+    const files = makeAgentFiles();
+    ipc.agentFiles.mockResolvedValue({
+      ...files,
+      files: files.files.map((f) =>
+        f.path === "subagents/checker.md"
+          ? { ...f, text: "---\nname: checker\ntools: Read\n---\n" }
+          : f,
+      ),
+    });
+    renderApp(PAGE);
+
+    const canvas = await screen.findByRole("group", { name: "Agent canvas" });
+    expect(within(canvas).getByRole("button", { name: "Ticket: Fetched from Jira" })).toBeVisible();
+    expect(
+      within(canvas).getByRole("button", { name: /^Report: Starts with size, cause/ }),
+    ).toBeVisible();
+
+    await user.click(within(canvas).getByRole("button", { name: "Skill: SKILL.md" }));
+    const panel = screen.getByRole("region", { name: "Canvas panel" });
+    expect(within(panel).getByRole("textbox", { name: "SKILL.md" })).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("region", { name: "Canvas panel" })).not.toBeInTheDocument();
+
+    // Drag Grep from Tools onto the checker sub-agent.
+    const data: Record<string, string> = {};
+    const dataTransfer = {
+      setData: (k: string, v: string) => (data[k] = v),
+      getData: (k: string) => data[k] ?? "",
+      get types() {
+        return Object.keys(data);
+      },
+      effectAllowed: "",
+      dropEffect: "",
+    };
+    fireEvent.dragStart(within(canvas).getByText("Grep"), { dataTransfer });
+    const checker = within(canvas).getByRole("button", { name: "checker: Read" });
+    fireEvent.dragOver(checker, { dataTransfer });
+    fireEvent.drop(checker, { dataTransfer });
+    expect(within(canvas).getByRole("button", { name: "checker: Read, Grep" })).toBeVisible();
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent("+tools: Read, Grep");
   });
 
   it("tries the agent on a client and ticket, saving first when it changed", async () => {
@@ -107,6 +162,7 @@ describe("Agent tab", () => {
     ipc.startRun.mockResolvedValue(makeRun({ id: "r9" }));
     renderApp(PAGE);
 
+    await openSettings(user);
     const name = await screen.findByLabelText("Name");
     await user.type(name, " v2");
     const bar = screen.getByRole("region", { name: "Try it" });
@@ -126,6 +182,7 @@ describe("Agent tab", () => {
     const user = userEvent.setup();
     renderApp(PAGE);
 
+    await openSettings(user);
     const figma = within(await screen.findByRole("group", { name: "Figma" }));
     await user.click(figma.getByRole("checkbox", { name: "Frame images" }));
     const jira = within(screen.getByRole("group", { name: "Jira" }));
@@ -183,6 +240,7 @@ describe("Agent tab", () => {
   it("discards changes", async () => {
     const user = userEvent.setup();
     renderApp(PAGE);
+    await openSettings(user);
     const name = await screen.findByLabelText("Name");
     await user.type(name, "!");
     await user.click(screen.getByRole("button", { name: "Discard" }));
@@ -196,6 +254,7 @@ describe("Agent tab", () => {
       new IpcError({ kind: "conflict", message: "SKILL.md changed since it was opened." }),
     );
     renderApp(PAGE);
+    await openSettings(user);
     await user.type(await screen.findByLabelText("Name"), "!");
     await user.click(screen.getByRole("button", { name: "Review and save" }));
     await user.click(

@@ -11,6 +11,7 @@ import {
   Puzzle,
   RotateCcw,
   Trash2,
+  Workflow,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -54,6 +55,8 @@ import {
   toggleConnector,
   unifiedDiff,
 } from "./model";
+import { AgentCanvas } from "./AgentCanvas";
+import { subagentTools, withSubagentTool } from "./canvas";
 import { PluginPicker } from "./PluginPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
 import { useStartRun } from "@/features/runs/queries";
@@ -83,6 +86,14 @@ type Change = { path: string; before: string | null; after: string | null };
 const SETTINGS = "settings";
 const GUARDRAILS = "guardrails";
 const PLUGINS = "plugins";
+const CANVAS = "canvas";
+
+function panelTitle(target: string): string {
+  if (target === SETTINGS) return "Settings";
+  if (target === PLUGINS) return "Plugins";
+  if (target === GUARDRAILS) return "Guardrails";
+  return target;
+}
 
 function AgentEditor({
   projectId,
@@ -98,7 +109,8 @@ function AgentEditor({
   const [def, setDef] = useState<AgentDef | null>(files.def);
   // Edited text by path; `null` is a file to remove.
   const [drafts, setDrafts] = useState<Record<string, string | null>>({});
-  const [selected, setSelected] = useState(files.def ? SETTINGS : "SKILL.md");
+  const [selected, setSelected] = useState(files.def ? CANVAS : "SKILL.md");
+  const [canvasOpen, setCanvasOpen] = useState<{ key: string; target: string } | null>(null);
   const [editorKey, setEditorKey] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   // Save and run: the review dialog saves, then starts the run.
@@ -137,8 +149,11 @@ function AgentEditor({
     setDef(files.def);
     setDrafts({});
     setEditorKey((k) => k + 1);
-    if (![SETTINGS, GUARDRAILS, PLUGINS].includes(selected) && !original.has(selected)) {
-      setSelected(files.def ? SETTINGS : "SKILL.md");
+    if (![CANVAS, SETTINGS, GUARDRAILS, PLUGINS].includes(selected) && !original.has(selected)) {
+      setSelected(files.def ? CANVAS : "SKILL.md");
+    }
+    if (canvasOpen && !original.has(canvasOpen.target) && !canvasOpen.target.match(/^[a-z]+$/)) {
+      setCanvasOpen(null);
     }
   };
 
@@ -167,6 +182,55 @@ function AgentEditor({
       delete next[path];
       return next;
     });
+
+  const panel = (sel: string) =>
+    sel === SETTINGS ? (
+      def ? (
+        <SettingsForm def={def} errors={errors} onChange={setDef} />
+      ) : (
+        <EditedOutside projectId={projectId} files={files} />
+      )
+    ) : sel === PLUGINS ? (
+      def ? (
+        <PluginPicker
+          projectId={projectId}
+          value={def.plugins}
+          onChange={(plugins) => setDef({ ...def, plugins })}
+        />
+      ) : (
+        <EditedOutside projectId={projectId} files={files} />
+      )
+    ) : sel === GUARDRAILS ? (
+      <Guardrails files={files} />
+    ) : (
+      <FilePanel
+        key={`${sel}#${editorKey}`}
+        path={sel}
+        text={textOf(sel)}
+        removed={drafts[sel] === null}
+        changed={changedPaths.has(sel)}
+        isNew={!exists(sel)}
+        onChange={(text) => setDrafts((d) => ({ ...d, [sel]: text }))}
+        onRemove={sel === "SKILL.md" ? undefined : () => remove(sel)}
+        onRestore={() => restore(sel)}
+      />
+    );
+
+  const addSubagentTool = (path: string, tool: string) => {
+    const next = withSubagentTool(textOf(path), tool);
+    if (next === null) {
+      toast(
+        subagentTools(textOf(path)) === null
+          ? `${path.slice("subagents/".length, -3)} already has every tool the agent has`
+          : `${path.slice("subagents/".length, -3)} already has ${tool}`,
+      );
+      return;
+    }
+    setDrafts((d) => ({ ...d, [path]: next }));
+    toast(`Gave ${path.slice("subagents/".length, -3)} ${tool}`, {
+      description: "Unsaved: review and save to keep it.",
+    });
+  };
 
   const submit = async () => {
     const running = andRun;
@@ -214,6 +278,12 @@ function AgentEditor({
       <div className="grid grid-cols-[200px_minmax(0,1fr)] gap-8">
         <nav aria-label="Agent files" className="flex flex-col gap-4 text-sm">
           <NavGroup>
+            {files.def && (
+              <NavItem current={selected === CANVAS} onClick={() => setSelected(CANVAS)}>
+                <Workflow className="size-3.5" strokeWidth={1.5} />
+                Canvas
+              </NavItem>
+            )}
             <NavItem
               current={selected === SETTINGS}
               onClick={() => setSelected(SETTINGS)}
@@ -272,36 +342,44 @@ function AgentEditor({
         </nav>
 
         <div className="flex min-w-0 flex-col gap-4">
-          {selected === SETTINGS ? (
-            def ? (
-              <SettingsForm def={def} errors={errors} onChange={setDef} />
-            ) : (
-              <EditedOutside projectId={projectId} files={files} />
-            )
-          ) : selected === PLUGINS ? (
-            def ? (
-              <PluginPicker
+          {selected === CANVAS && def ? (
+            <div className="flex flex-col gap-4">
+              <AgentCanvas
                 projectId={projectId}
-                value={def.plugins}
-                onChange={(plugins) => setDef({ ...def, plugins })}
+                def={def}
+                paths={docs}
+                textOf={textOf}
+                changed={changedPaths}
+                current={canvasOpen?.key ?? null}
+                onOpen={(key, target) =>
+                  setCanvasOpen((open) => (open?.key === key ? null : { key, target }))
+                }
+                onAddTool={addSubagentTool}
               />
-            ) : (
-              <EditedOutside projectId={projectId} files={files} />
-            )
-          ) : selected === GUARDRAILS ? (
-            <Guardrails files={files} />
+              {canvasOpen ? (
+                <section
+                  aria-label="Canvas panel"
+                  className="flex flex-col gap-3 rounded-md border border-border p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-fg-subtle">
+                      {panelTitle(canvasOpen.target)}
+                    </span>
+                    <Button size="sm" variant="ghost" onClick={() => setCanvasOpen(null)}>
+                      Close
+                    </Button>
+                  </div>
+                  {panel(canvasOpen.target)}
+                </section>
+              ) : (
+                <p className="text-xs text-fg-subtle">
+                  Click a box to edit it here. Drag a tool from Tools onto a sub-agent to give it
+                  that tool.
+                </p>
+              )}
+            </div>
           ) : (
-            <FilePanel
-              key={`${selected}#${editorKey}`}
-              path={selected}
-              text={textOf(selected)}
-              removed={drafts[selected] === null}
-              changed={changedPaths.has(selected)}
-              isNew={!exists(selected)}
-              onChange={(text) => setDrafts((d) => ({ ...d, [selected]: text }))}
-              onRemove={selected === "SKILL.md" ? undefined : () => remove(selected)}
-              onRestore={() => restore(selected)}
-            />
+            panel(selected)
           )}
 
           <div className="flex h-12 items-center justify-between gap-4 border-t border-border pt-3">

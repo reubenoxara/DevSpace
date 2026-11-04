@@ -62,7 +62,7 @@ src/                      React app
     outputs/              agent output browser (reports, PR drafts, diffs)
     services/             the service page (code-review's review UI) and its status hooks
     agents/               agent sessions: the Runs page's Agent sessions view, a run's sessions, and the session page (graph, timeline, inspector, playhead)
-    agent-editor/         the Agents page (runner agents, under `/agents/<project>/<id>`, the ones with problems, and the plugin library, under `/agents/<project>/plugins/<name>`), their Agent tab (settings form, skill, sub-agents, extra skills, guardrails, diff before saving) and New agent
+    agent-editor/         the Agents page (runner agents, under `/agents/<project>/<id>`, the ones with problems, and the plugin library, under `/agents/<project>/plugins/<name>`), their Agent tab (the canvas, settings form, skill, sub-agents, extra skills, guardrails, diff before saving) and New agent
     settings/             workspace folders and app details
   lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
   test/                   Vitest setup, renderApp(), ipc-mock.ts (stand-in for lib/ipc) and fixtures.ts
