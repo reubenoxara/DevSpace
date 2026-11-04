@@ -5,6 +5,7 @@
   "context": { "ticket": true, "images": true },
   "permissions": "readOnly",
   "connectors": ["jiraIssue", "jiraAttachment", "githubPr"],
+  "plugins": [{ "name": "pstack", "only": ["skills/interrogate"] }],
   "maxTurns": 40,
   "reportFields": ["size", "cause"]
 }

@@ -6,6 +6,7 @@ import { NotFound } from "./NotFound";
 import { ToolsPage } from "@/features/tools/ToolsPage";
 import { AgentCrumb, ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { AgentsPage } from "@/features/agent-editor/AgentsPage";
+import { PluginCrumb, PluginPage } from "@/features/agent-editor/PluginLibrary";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
@@ -42,6 +43,11 @@ export const routes: RouteObject[] = [
         handle: { crumb: "Agents" },
         children: [
           { index: true, element: <AgentsPage /> },
+          {
+            path: ":projectId/plugins/:name",
+            element: <PluginPage />,
+            handle: { crumb: PluginCrumb },
+          },
           // The same page as a tool's, with the Agent tab.
           { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: AgentCrumb } },
         ],

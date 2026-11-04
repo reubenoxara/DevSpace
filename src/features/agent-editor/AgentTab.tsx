@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Lock,
   Plus,
+  Puzzle,
   RotateCcw,
   Trash2,
 } from "lucide-react";
@@ -45,11 +46,13 @@ import {
   formatAgentJson,
   isSlug,
   sameDef,
+  samePlugins,
   skillTemplate,
   subagentTemplate,
   toggleConnector,
   unifiedDiff,
 } from "./model";
+import { PluginPicker } from "./PluginPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
 
 /** A runner agent's own files: its settings, skill, sub-agents and extra skills. */
@@ -75,6 +78,7 @@ type Change = { path: string; before: string | null; after: string | null };
 
 const SETTINGS = "settings";
 const GUARDRAILS = "guardrails";
+const PLUGINS = "plugins";
 
 function AgentEditor({
   projectId,
@@ -126,7 +130,7 @@ function AgentEditor({
     setDef(files.def);
     setDrafts({});
     setEditorKey((k) => k + 1);
-    if (!original.has(selected) && selected !== SETTINGS && selected !== GUARDRAILS) {
+    if (![SETTINGS, GUARDRAILS, PLUGINS].includes(selected) && !original.has(selected)) {
       setSelected(files.def ? SETTINGS : "SKILL.md");
     }
   };
@@ -220,6 +224,19 @@ function AgentEditor({
             onAdd={(name) => add("skills", name)}
           />
           <NavGroup>
+            <NavItem
+              current={selected === PLUGINS}
+              onClick={() => setSelected(PLUGINS)}
+              changed={!!def && !!files.def && !samePlugins(def, files.def)}
+            >
+              <Puzzle className="size-3.5" strokeWidth={1.5} />
+              Plugins
+              {!!def?.plugins.length && (
+                <span className="font-mono text-xs text-fg-subtle">{def.plugins.length}</span>
+              )}
+            </NavItem>
+          </NavGroup>
+          <NavGroup>
             <NavItem current={selected === GUARDRAILS} onClick={() => setSelected(GUARDRAILS)}>
               <Lock className="size-3.5" strokeWidth={1.5} />
               Guardrails
@@ -231,6 +248,16 @@ function AgentEditor({
           {selected === SETTINGS ? (
             def ? (
               <SettingsForm def={def} errors={errors} onChange={setDef} />
+            ) : (
+              <EditedOutside projectId={projectId} files={files} />
+            )
+          ) : selected === PLUGINS ? (
+            def ? (
+              <PluginPicker
+                projectId={projectId}
+                value={def.plugins}
+                onChange={(plugins) => setDef({ ...def, plugins })}
+              />
             ) : (
               <EditedOutside projectId={projectId} files={files} />
             )

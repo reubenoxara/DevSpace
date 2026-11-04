@@ -51,6 +51,15 @@ export const commands = {
 	createAgent: (projectId: string, agentId: string, name: string, template: AgentTemplate) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("create_agent", { projectId, agentId, name, template })),
 	/**  Opens one of an agent's files in its default app, or shows it in Finder. */
 	openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) => typedError<null, AppError>(__TAURI_INVOKE("open_agent_file", { projectId, agentId, path, reveal })),
+	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
+	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
+	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
+	addPlugin: (projectId: string, repo: string, name: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("add_plugin", { projectId, repo, name })),
+	downloadPlugin: (projectId: string, name: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("download_plugin", { projectId, name })),
+	/**  What changed since the pin, to review before updating. */
+	checkPluginUpdate: (projectId: string, name: string) => typedError<PluginUpdate, AppError>(__TAURI_INVOKE("check_plugin_update", { projectId, name })),
+	updatePlugin: (projectId: string, name: string, commit: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("update_plugin", { projectId, name, commit })),
+	removePlugin: (projectId: string, name: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("remove_plugin", { projectId, name })),
 	/**  The project's services and whether each is running. */
 	listServices: (projectId: string) => typedError<ServiceInfo_Serialize[], AppError>(__TAURI_INVOKE("list_services", { projectId })),
 	startService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("start_service", { projectId, serviceId })),
@@ -236,6 +245,11 @@ export type AgentDef_Deserialize = {
 	 *  token).
 	 */
 	connectors?: AgentConnector[],
+	/**
+	 *  Plugins from the library (`plugins.json`) it may use: their skills,
+	 *  sub-agents and commands, never their hooks or MCP servers.
+	 */
+	plugins?: PluginUse_Deserialize[],
 	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
 	model?: string | null,
 	effort?: string | null,
@@ -276,6 +290,11 @@ export type AgentDef_Serialize = {
 	 *  token).
 	 */
 	connectors: AgentConnector[],
+	/**
+	 *  Plugins from the library (`plugins.json`) it may use: their skills,
+	 *  sub-agents and commands, never their hooks or MCP servers.
+	 */
+	plugins: PluginUse_Serialize[],
 	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
 	model: string | null,
 	effort: string | null,
@@ -763,6 +782,21 @@ export type EnvVar_Serialize = {
 	comment: string | null,
 };
 
+/**  The plugins a repository offers. */
+export type FoundPlugins = FoundPlugins_Serialize | FoundPlugins_Deserialize;
+
+/**  The plugins a repository offers. */
+export type FoundPlugins_Deserialize = {
+	repo: string,
+	plugins: PluginCandidate_Deserialize[],
+};
+
+/**  The plugins a repository offers. */
+export type FoundPlugins_Serialize = {
+	repo: string,
+	plugins: PluginCandidate_Serialize[],
+};
+
 export type Guardrail = {
 	label: string,
 	detail: string,
@@ -1061,6 +1095,154 @@ export type Param_Serialize = {
 	/**  `file` only: glob relative to the tool's `cwd` listing suggested files. */
 	glob: string | null,
 	placeholder: string | null,
+};
+
+/**  One plugin in the library, pinned to a commit. */
+export type Pin = {
+	/**  The plugin's name, as its skills are called: `pstack:tdd`. */
+	name: string,
+	/**  `owner/name` on GitHub. */
+	repo: string,
+	/**  The plugin's folder in the repository; `.` for the repository itself. */
+	path: string,
+	/**  The full commit it's pinned to. */
+	commit: string,
+};
+
+/**  A plugin found in a repository, before it's added. */
+export type PluginCandidate = PluginCandidate_Serialize | PluginCandidate_Deserialize;
+
+/**  A plugin found in a repository, before it's added. */
+export type PluginCandidate_Deserialize = {
+	name: string,
+	path: string,
+	description?: string | null,
+	version?: string | null,
+	/**  The commit it would be pinned to: the default branch's latest. */
+	commit: string,
+	/**  Why it can't be added, if it can't. */
+	problem?: string | null,
+};
+
+/**  A plugin found in a repository, before it's added. */
+export type PluginCandidate_Serialize = {
+	name: string,
+	path: string,
+	description: string | null,
+	version: string | null,
+	/**  The commit it would be pinned to: the default branch's latest. */
+	commit: string,
+	/**  Why it can't be added, if it can't. */
+	problem: string | null,
+};
+
+export type PluginContents = PluginContents_Serialize | PluginContents_Deserialize;
+
+export type PluginContents_Deserialize = {
+	skills: PluginItem_Deserialize[],
+	agents: PluginItem_Deserialize[],
+	commands: PluginItem_Deserialize[],
+	/**  What the plugin has that never loads: hooks, MCP servers… */
+	notLoaded: string[],
+};
+
+export type PluginContents_Serialize = {
+	skills: PluginItem_Serialize[],
+	agents: PluginItem_Serialize[],
+	commands: PluginItem_Serialize[],
+	/**  What the plugin has that never loads: hooks, MCP servers… */
+	notLoaded: string[],
+};
+
+/**  A plugin as the library shows it. */
+export type PluginInfo = PluginInfo_Serialize | PluginInfo_Deserialize;
+
+/**  A plugin as the library shows it. */
+export type PluginInfo_Deserialize = {
+	/**  Whether the pinned commit is in DevSpace's data folder. */
+	downloaded: boolean,
+	version?: string | null,
+	description?: string | null,
+	contents?: PluginContents_Deserialize | null,
+} & Pin;
+
+/**  A plugin as the library shows it. */
+export type PluginInfo_Serialize = {
+	/**  Whether the pinned commit is in DevSpace's data folder. */
+	downloaded: boolean,
+	version: string | null,
+	description: string | null,
+	contents: PluginContents_Serialize | null,
+} & Pin;
+
+export type PluginItem = PluginItem_Serialize | PluginItem_Deserialize;
+
+export type PluginItem_Deserialize = {
+	/**  `skills/tdd`, `agents/code-reviewer`, `commands/build`. */
+	id: string,
+	name: string,
+	description?: string | null,
+	/**  What it seems to need that the guardrails refuse (a guess from its text). */
+	warnings: string[],
+};
+
+export type PluginItem_Serialize = {
+	/**  `skills/tdd`, `agents/code-reviewer`, `commands/build`. */
+	id: string,
+	name: string,
+	description: string | null,
+	/**  What it seems to need that the guardrails refuse (a guess from its text). */
+	warnings: string[],
+};
+
+/**  A project's plugin library. */
+export type PluginLibrary = PluginLibrary_Serialize | PluginLibrary_Deserialize;
+
+/**  A project's plugin library. */
+export type PluginLibrary_Deserialize = {
+	/**  Where the library file is, e.g. `~/Workspace/oxara/DevSpace/agents/plugins.json`. */
+	displayFile: string,
+	plugins: PluginInfo_Deserialize[],
+};
+
+/**  A project's plugin library. */
+export type PluginLibrary_Serialize = {
+	/**  Where the library file is, e.g. `~/Workspace/oxara/DevSpace/agents/plugins.json`. */
+	displayFile: string,
+	plugins: PluginInfo_Serialize[],
+};
+
+export type PluginUpdate = {
+	current: string,
+	latest: string,
+	/**  Commits touching the plugin between the two. */
+	commits: number,
+	/**  What changed in the plugin's folder, as a unified diff. */
+	diff: string,
+	truncated: boolean,
+};
+
+/**  How an agent uses a plugin (`agent.json`'s `plugins`). */
+export type PluginUse = PluginUse_Serialize | PluginUse_Deserialize;
+
+/**  How an agent uses a plugin (`agent.json`'s `plugins`). */
+export type PluginUse_Deserialize = {
+	name: string,
+	/**
+	 *  Only these skills, sub-agents and commands, e.g. `skills/tdd` or
+	 *  `agents/code-reviewer`; the whole plugin when left out.
+	 */
+	only?: string[] | null,
+};
+
+/**  How an agent uses a plugin (`agent.json`'s `plugins`). */
+export type PluginUse_Serialize = {
+	name: string,
+	/**
+	 *  Only these skills, sub-agents and commands, e.g. `skills/tdd` or
+	 *  `agents/code-reviewer`; the whole plugin when left out.
+	 */
+	only?: string[],
 };
 
 /**

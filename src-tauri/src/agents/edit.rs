@@ -434,6 +434,10 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
             "No MCP servers but DevSpace's own read-only Jira, GitHub and Figma reads, and only those ticked in Settings. DevSpace makes each read with the client's logins; nothing can write, and secret values are masked in what comes back.".into(),
         ),
         g(
+            "Plugins",
+            "Only the skills, sub-agents and commands ticked in Plugins, from the pinned version. A plugin's hooks, MCP and LSP servers never load, and nothing in a plugin can lift these guardrails.".into(),
+        ),
+        g(
             "Never publishes",
             "It never pushes, opens pull requests or writes to Jira or GitHub. Reports and commits that mention Claude or AI are flagged.".into(),
         ),

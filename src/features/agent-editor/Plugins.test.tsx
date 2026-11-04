@@ -1,0 +1,202 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  makeAgentFiles,
+  makeManifest,
+  makePlugin,
+  makeProject,
+  makeTool,
+  makeWorkspace,
+} from "@/test/fixtures";
+import { ipc, resetIpc } from "@/test/ipc-mock";
+import { renderApp } from "@/test/render";
+import type { PluginInfo } from "@/lib/ipc";
+
+vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
+vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"));
+
+const agents = () =>
+  makeProject({
+    manifest: makeManifest({
+      id: "agents",
+      name: "Agents",
+      agents: "*/agent.json",
+      tools: [makeTool({ id: "bug-triage", name: "Bug triage", params: [] })],
+    }),
+  });
+
+const library = (plugins: PluginInfo[]) => ({
+  displayFile: "~/Workspace/oxara/DevSpace/agents/plugins.json",
+  plugins,
+});
+
+const LATEST = "fedcba9876543210fedcba9876543210fedcba98";
+
+beforeEach(() => {
+  resetIpc();
+  ipc.listWorkspaces.mockResolvedValue([makeWorkspace()]);
+  ipc.listProjects.mockResolvedValue([agents()]);
+  ipc.agentFiles.mockResolvedValue(makeAgentFiles());
+  ipc.saveAgentFiles.mockImplementation(async () => makeAgentFiles());
+});
+
+describe("Plugin library", () => {
+  it("adds a plugin from a GitHub repository", async () => {
+    const user = userEvent.setup();
+    ipc.findPlugins.mockResolvedValue({
+      repo: "acme/kit",
+      plugins: [
+        {
+          name: "far",
+          path: ".",
+          description: null,
+          version: null,
+          commit: LATEST,
+          problem: "It lives in other/far: add that repository instead.",
+        },
+        {
+          name: "kit",
+          path: "plugins/kit",
+          description: "Engineering skills.",
+          version: "1.2.0",
+          commit: LATEST,
+          problem: null,
+        },
+      ],
+    });
+    ipc.addPlugin.mockResolvedValue(library([makePlugin()]));
+    renderApp("/agents");
+
+    const section = await screen.findByRole("region", { name: "Plugins" });
+    expect(await within(section).findByText(/No plugins yet/)).toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "Add plugin" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a plugin" });
+    await user.type(within(dialog).getByLabelText("GitHub repository"), "github.com/acme/kit");
+    await user.click(within(dialog).getByRole("button", { name: "Find plugins" }));
+
+    expect(ipc.findPlugins).toHaveBeenCalledWith("github.com/acme/kit");
+    expect(await within(dialog).findByText(/add that repository instead/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("radio", { name: /far/ })).toBeDisabled();
+    expect(within(dialog).getByRole("radio", { name: /kit/ })).toBeChecked();
+
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    await user.click(within(dialog).getByRole("button", { name: "Add plugin" }));
+    await waitFor(() => expect(ipc.addPlugin).toHaveBeenCalledWith("agents", "acme/kit", "kit"));
+    expect(await screen.findByRole("heading", { name: "kit" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
+      "DevSpace/Agents/kit",
+    );
+  });
+
+  it("shows what a plugin holds, what never loads, and updates it after a diff", async () => {
+    const user = userEvent.setup();
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    ipc.checkPluginUpdate.mockResolvedValue({
+      current: makePlugin().commit,
+      latest: LATEST,
+      commits: 2,
+      diff: "diff --git a/skills/tdd/SKILL.md b/skills/tdd/SKILL.md\n--- a/skills/tdd/SKILL.md\n+++ b/skills/tdd/SKILL.md\n@@ -1 +1 @@\n-Old\n+New",
+      truncated: false,
+    });
+    ipc.updatePlugin.mockResolvedValue(library([makePlugin({ commit: LATEST })]));
+    renderApp("/agents");
+
+    await user.click(await screen.findByRole("link", { name: /kit/ }));
+    const skills = await screen.findByRole("region", { name: "Skills" });
+    expect(within(skills).getByText("tdd")).toBeInTheDocument();
+    expect(
+      within(skills).getByText("Uses the GitHub CLI, which has no login in a run"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Never loaded" })).toHaveTextContent("Hooks");
+
+    await user.click(screen.getByRole("button", { name: "Check for updates" }));
+    const dialog = await screen.findByRole("dialog", { name: "Updates to kit" });
+    expect(dialog).toHaveTextContent("2 commits changed the plugin since 0123456");
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent("+New");
+    await user.click(within(dialog).getByRole("button", { name: "Update to fedcba9" }));
+    await waitFor(() => expect(ipc.updatePlugin).toHaveBeenCalledWith("agents", "kit", LATEST));
+  });
+
+  it("downloads a teammate's pin, and removes a plugin", async () => {
+    const user = userEvent.setup();
+    ipc.pluginLibrary.mockResolvedValue(
+      library([makePlugin({ downloaded: false, contents: null })]),
+    );
+    ipc.downloadPlugin.mockResolvedValue(library([makePlugin()]));
+    ipc.removePlugin.mockResolvedValue(library([]));
+    renderApp("/agents/agents/plugins/kit");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("doesn't have the pinned version yet");
+    await user.click(within(alert).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(ipc.downloadPlugin).toHaveBeenCalledWith("agents", "kit"));
+    expect(await screen.findByRole("region", { name: "Skills" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove kit?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(ipc.removePlugin).toHaveBeenCalledWith("agents", "kit"));
+    expect(await screen.findByRole("heading", { name: "Agents" })).toBeInTheDocument();
+  });
+});
+
+describe("Agent tab's plugins", () => {
+  it("uses some of a plugin, written to agent.json", async () => {
+    const user = userEvent.setup();
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    renderApp("/agents/agents/bug-triage?tab=agent");
+
+    const nav = await screen.findByRole("navigation", { name: "Agent files" });
+    await user.click(within(nav).getByRole("button", { name: "Plugins" }));
+    const kit = await screen.findByRole("group", { name: "kit" });
+    await user.click(within(kit).getByRole("checkbox", { name: "Use kit" }));
+    expect(within(kit).getByText(/including ones added in later versions/)).toBeInTheDocument();
+
+    await user.click(within(kit).getByRole("switch"));
+    const skills = within(kit).getByRole("group", { name: "Skills" });
+    expect(within(skills).getByRole("checkbox", { name: /tdd/ })).not.toBeChecked();
+    expect(within(skills).getByRole("checkbox", { name: /babysit/ })).not.toBeChecked();
+    expect(within(kit).getByText(/Nothing ticked yet/)).toBeInTheDocument();
+    expect(
+      within(skills).getByText("Uses the GitHub CLI, which has no login in a run"),
+    ).toBeVisible();
+    await user.click(within(skills).getByRole("checkbox", { name: /tdd/ }));
+    await user.click(
+      within(within(kit).getByRole("group", { name: "Sub-agents" })).getByRole("checkbox", {
+        name: /reviewer/,
+      }),
+    );
+    expect(within(kit).queryByText(/Nothing ticked yet/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent(
+      '+ "plugins": [{ "name": "kit", "only": ["skills/tdd", "agents/reviewer"] }]',
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    const changes = ipc.saveAgentFiles.mock.calls[0][2];
+    expect(JSON.parse(changes[0].text!).plugins).toEqual([
+      { name: "kit", only: ["skills/tdd", "agents/reviewer"] },
+    ]);
+  });
+
+  it("says when an agent uses a plugin that isn't in the library", async () => {
+    const user = userEvent.setup();
+    const files = makeAgentFiles();
+    ipc.agentFiles.mockResolvedValue({
+      ...files,
+      def: { ...files.def!, plugins: [{ name: "gone" }] },
+    });
+    renderApp("/agents/agents/bug-triage?tab=agent");
+
+    const nav = await screen.findByRole("navigation", { name: "Agent files" });
+    await user.click(within(nav).getByRole("button", { name: /Plugins/ }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("gone isn't in the library");
+    await user.click(within(alert).getByRole("button", { name: "Stop using it" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+  });
+});

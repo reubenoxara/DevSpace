@@ -1,0 +1,10 @@
+{
+  "plugins": [
+    {
+      "name": "pstack",
+      "repo": "michael-denyer/pstack-claude",
+      "path": "plugins/pstack",
+      "commit": "d58d761098864239f5593c9d6653d3d93f59d0a7"
+    }
+  ]
+}

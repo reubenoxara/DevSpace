@@ -10,6 +10,7 @@
 
 pub mod connect;
 pub mod edit;
+pub mod plugins;
 pub mod run;
 
 use std::path::{Path, PathBuf};
@@ -49,6 +50,10 @@ pub struct AgentDef {
     /// token).
     #[serde(default)]
     pub connectors: Vec<Connector>,
+    /// Plugins from the library (`plugins.json`) it may use: their skills,
+    /// sub-agents and commands, never their hooks or MCP servers.
+    #[serde(default)]
+    pub plugins: Vec<plugins::PluginUse>,
     /// Claude Code's `--model` and `--effort`; Claude Code's defaults when empty.
     #[serde(default)]
     pub model: Option<String>,

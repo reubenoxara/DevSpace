@@ -9,6 +9,9 @@ import type {
   AgentFiles,
   AgentSession,
   AgentTemplate,
+  FoundPlugins,
+  PluginLibrary,
+  PluginUpdate,
   AppInfo,
   SessionView,
   CleanupReport,
@@ -96,6 +99,14 @@ export const ipc = {
     >(),
   openAgentFile:
     vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
+  pluginLibrary: vi.fn<(projectId: string) => Promise<PluginLibrary>>(),
+  findPlugins: vi.fn<(repo: string) => Promise<FoundPlugins>>(),
+  addPlugin: vi.fn<(projectId: string, repo: string, name: string) => Promise<PluginLibrary>>(),
+  downloadPlugin: vi.fn<(projectId: string, name: string) => Promise<PluginLibrary>>(),
+  checkPluginUpdate: vi.fn<(projectId: string, name: string) => Promise<PluginUpdate>>(),
+  updatePlugin:
+    vi.fn<(projectId: string, name: string, commit: string) => Promise<PluginLibrary>>(),
+  removePlugin: vi.fn<(projectId: string, name: string) => Promise<PluginLibrary>>(),
   listServices: vi.fn<(projectId: string) => Promise<ServiceInfo[]>>(),
   startService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
   stopService: vi.fn<(projectId: string, serviceId: string) => Promise<null>>(),
@@ -189,6 +200,18 @@ export function resetIpc() {
   ipc.saveAgentFiles.mockReset();
   ipc.createAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
+  ipc.pluginLibrary
+    .mockReset()
+    .mockResolvedValue({
+      displayFile: "~/Workspace/oxara/DevSpace/agents/plugins.json",
+      plugins: [],
+    });
+  ipc.findPlugins.mockReset();
+  ipc.addPlugin.mockReset();
+  ipc.downloadPlugin.mockReset();
+  ipc.checkPluginUpdate.mockReset();
+  ipc.updatePlugin.mockReset();
+  ipc.removePlugin.mockReset();
   ipc.listServices.mockReset().mockResolvedValue([]);
   ipc.startService.mockReset();
   ipc.stopService.mockReset().mockResolvedValue(null);

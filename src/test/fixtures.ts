@@ -1,5 +1,6 @@
 import type {
   AgentFiles,
+  PluginInfo,
   AgentSession,
   AgentView,
   CallView,
@@ -296,6 +297,7 @@ export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles 
       permissions: "readOnly",
       extraTools: [],
       connectors: [],
+      plugins: [],
       model: null,
       effort: null,
       maxTurns: 40,
@@ -312,6 +314,34 @@ export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles 
       { label: "Sandbox", detail: "Every command runs in Claude Code's sandbox." },
       { label: "Never allowed", detail: "WebFetch, WebSearch" },
     ],
+    ...overrides,
+  };
+}
+
+/** A downloaded plugin in the library, like pstack. */
+export function makePlugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
+  return {
+    name: "kit",
+    repo: "acme/kit",
+    path: "plugins/kit",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    downloaded: true,
+    version: "1.2.0",
+    description: "Engineering skills.",
+    contents: {
+      skills: [
+        { id: "skills/tdd", name: "tdd", description: "Test first.", warnings: [] },
+        {
+          id: "skills/babysit",
+          name: "babysit",
+          description: "Watch CI.",
+          warnings: ["Uses the GitHub CLI, which has no login in a run"],
+        },
+      ],
+      agents: [{ id: "agents/reviewer", name: "reviewer", description: null, warnings: [] }],
+      commands: [],
+      notLoaded: ["Hooks"],
+    },
     ...overrides,
   };
 }

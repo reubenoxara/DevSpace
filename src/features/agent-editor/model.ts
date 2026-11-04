@@ -1,4 +1,4 @@
-import type { AgentConnector, AgentDef, Project } from "@/lib/ipc";
+import type { AgentConnector, AgentDef, PluginInfo, PluginUse, Project } from "@/lib/ipc";
 
 /** The only `agents` glob New agent adds folders to (as the runner checks). */
 export const NEW_AGENT_PATTERN = "*/agent.json";
@@ -22,7 +22,7 @@ export function slugify(name: string): string {
 }
 
 const inline = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map((v) => JSON.stringify(v)).join(", ")}]`;
+  if (Array.isArray(value)) return `[${value.map(inline).join(", ")}]`;
   if (value && typeof value === "object") {
     const entries = Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${inline(v)}`);
     return `{ ${entries.join(", ")} }`;
@@ -45,6 +45,12 @@ export function formatAgentJson(def: AgentDef): string {
   );
   if (def.extraTools?.length) fields.push(["extraTools", def.extraTools]);
   if (def.connectors?.length) fields.push(["connectors", def.connectors]);
+  if (def.plugins?.length) {
+    fields.push([
+      "plugins",
+      def.plugins.map((p) => (p.only ? { name: p.name, only: p.only } : { name: p.name })),
+    ]);
+  }
   if (def.model) fields.push(["model", def.model]);
   if (def.effort) fields.push(["effort", def.effort]);
   if (def.account) fields.push(["account", def.account]);
@@ -52,6 +58,10 @@ export function formatAgentJson(def: AgentDef): string {
   if (def.reportFields?.length) fields.push(["reportFields", def.reportFields]);
   const lines = fields.map(([k, v]) => `  ${JSON.stringify(k)}: ${inline(v)}`);
   return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+export function samePlugins(a: AgentDef, b: AgentDef): boolean {
+  return JSON.stringify(a.plugins ?? []) === JSON.stringify(b.plugins ?? []);
 }
 
 export function sameDef(a: AgentDef, b: AgentDef): boolean {
@@ -106,6 +116,46 @@ export function toggleConnector(
   if (on) next.add(id);
   else next.delete(id);
   return CONNECTOR_ORDER.filter((c) => next.has(c));
+}
+
+/** Every skill, sub-agent and command a downloaded plugin offers, by id. */
+export function pluginItemIds(plugin: PluginInfo): string[] {
+  const c = plugin.contents;
+  return c ? [...c.skills, ...c.agents, ...c.commands].map((i) => i.id) : [];
+}
+
+/** `plugins` with `name` used (the whole plugin) or not. */
+export function withPlugin(plugins: PluginUse[], name: string, on: boolean): PluginUse[] {
+  const rest = plugins.filter((p) => p.name !== name);
+  return on ? [...rest, { name }] : rest;
+}
+
+/** `plugins` with the whole of `name` used, or only what's ticked (nothing yet). */
+export function setPluginEverything(
+  plugins: PluginUse[],
+  name: string,
+  everything: boolean,
+): PluginUse[] {
+  return plugins.map((p) =>
+    p.name !== name ? p : everything ? { name: p.name } : { name: p.name, only: [] },
+  );
+}
+
+/** `plugins` with one item of `name` ticked or not, in the plugin's order. */
+export function togglePluginItem(
+  plugins: PluginUse[],
+  plugin: PluginInfo,
+  id: string,
+  on: boolean,
+): PluginUse[] {
+  return plugins.map((p) => {
+    if (p.name !== plugin.name) return p;
+    const all = pluginItemIds(plugin);
+    const now = new Set(p.only ?? all);
+    if (on) now.add(id);
+    else now.delete(id);
+    return { name: p.name, only: all.filter((i) => now.has(i)) };
+  });
 }
 
 /** Problems with the form, by field. */
@@ -210,4 +260,24 @@ export function unifiedDiff(path: string, before: string | null, after: string |
     k++;
   }
   return out.join("\n");
+}
+
+export const pluginPath = (projectId: string, name: string) =>
+  `/agents/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(name)}`;
+
+export const shortCommit = (commit: string) => commit.slice(0, 7);
+
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "12 skills · 2 sub-agents · 1 command". */
+export function pluginCounts(plugin: PluginInfo): string {
+  const c = plugin.contents;
+  if (!c) return "";
+  return [
+    c.skills.length && plural(c.skills.length, "skill", "skills"),
+    c.agents.length && plural(c.agents.length, "sub-agent", "sub-agents"),
+    c.commands.length && plural(c.commands.length, "command", "commands"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }

@@ -6,6 +6,7 @@ pub mod agents;
 pub mod app;
 pub mod config;
 pub mod outputs;
+pub mod plugins;
 pub mod runs;
 pub mod schedules;
 pub mod services;

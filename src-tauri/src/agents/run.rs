@@ -105,6 +105,8 @@ pub struct Setup {
     pub git: PathBuf,
     /// Where runner agents' worktrees go, in DevSpace's data folder.
     pub worktrees: PathBuf,
+    /// Where downloaded plugins are kept, in DevSpace's data folder.
+    pub plugins: PathBuf,
     /// Prepare everything but don't start the agent.
     pub dry_run: bool,
     /// The run's folder in DevSpace's data folder, where a copy of the report
@@ -128,6 +130,7 @@ impl Setup {
             git: "git".into(),
             worktrees: crate::paths::home_dir()
                 .join("Library/Application Support/DevSpace/worktrees"),
+            plugins: crate::paths::home_dir().join("Library/Application Support/DevSpace/plugins"),
             dry_run: std::env::var("DRY_RUN").is_ok_and(|v| !v.is_empty() && v != "0"),
             run_dir: std::env::var_os(RUN_DIR_ENV).map(PathBuf::from),
         }
@@ -313,12 +316,26 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     let plugin = work.join(format!(".plugin-{pid}"));
     let settings_file = work.join(format!(".settings-{pid}.json"));
     let mcp_file = work.join(format!(".mcp-{pid}.json"));
+    let library = work.join(format!(".plugins-{pid}"));
     let _cleanup = Cleanup(vec![
         plugin.clone(),
         settings_file.clone(),
         mcp_file.clone(),
+        library.clone(),
     ]);
     write_plugin(&agent, &plugin)?;
+    let mut plugin_dirs = vec![plugin.clone()];
+    if !def.plugins.is_empty() {
+        let pins = super::plugins::read_pins(&root).map_err(|e| e.to_string())?;
+        let mut loaded = Vec::new();
+        for usage in &def.plugins {
+            let dir = library.join(&usage.name);
+            let n = super::plugins::build_for_run(&setup.plugins, &pins, usage, &dir)?;
+            loaded.push(format!("{} ({n})", usage.name));
+            plugin_dirs.push(dir);
+        }
+        say(out, format!("Plugins: {}", loaded.join(", ")));
+    }
     let mcp = if def.connectors.is_empty() {
         None
     } else {
@@ -369,7 +386,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     let claude_args = claude_args(
         def,
         &prompt,
-        &plugin,
+        &plugin_dirs,
         &settings_file,
         mcp,
         &work,
@@ -1063,7 +1080,7 @@ pub fn mcp_config(
 fn claude_args(
     def: &AgentDef,
     prompt: &str,
-    plugin: &Path,
+    plugins: &[PathBuf],
     settings: &Path,
     mcp: Option<&Path>,
     work: &Path,
@@ -1080,9 +1097,10 @@ fn claude_args(
     if let Some(m) = mcp {
         a.extend(["--mcp-config".into(), m.to_string_lossy().into_owned()]);
     }
+    for p in plugins {
+        a.extend(["--plugin-dir".into(), p.to_string_lossy().into_owned()]);
+    }
     a.extend([
-        "--plugin-dir".into(),
-        plugin.to_string_lossy().into_owned(),
         "--settings".into(),
         settings.to_string_lossy().into_owned(),
         // Only the connectors' --mcp-config, if any: no other MCP servers, and
@@ -1256,6 +1274,7 @@ fn clean_leftovers(work: &Path) {
         let name = e.file_name().to_string_lossy().into_owned();
         let pid = name
             .strip_prefix(".plugin-")
+            .or_else(|| name.strip_prefix(".plugins-"))
             .or_else(|| {
                 name.strip_prefix(".settings-")
                     .or_else(|| name.strip_prefix(".mcp-"))
@@ -1467,7 +1486,7 @@ esac"#,
             &bin.join("claude"),
             &format!(
                 r#"for a in "$@"; do echo "$a"; done > "{rec}/claude-args"
-prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "{rec}/mcp.json"; prev="$a"; done
+prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "{rec}/mcp.json"; [ "$prev" = "--plugin-dir" ] && (cd "$a" && find . -type f | sort) >> "{rec}/plugin-files"; prev="$a"; done
 echo "$ENABLE_CLAUDEAI_MCP_SERVERS $CLAUDE_CONFIG_DIR" > "{rec}/claude-env"
 pwd > "{rec}/claude-cwd"
 report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
@@ -1480,6 +1499,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         let setup = Setup {
             claude: bin.join("claude"),
             devspace: bin.join("DevSpace"),
+            plugins: dir.join("plugin-store"),
             gh: bin.join("gh"),
             curl: bin.join("curl"),
             git: "git".into(),
@@ -1726,6 +1746,60 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             .filter(|e| e.file_name().to_string_lossy().starts_with(".mcp-"))
             .collect();
         assert!(left.is_empty());
+    }
+
+    #[test]
+    fn loads_only_the_ticked_parts_of_a_pinned_plugin() {
+        let w = world(
+            r#"{"name":"Triage","plugins":[{"name":"kit","only":["skills/tdd","agents/reviewer"]}]}"#,
+        );
+        let commit = "c".repeat(40);
+        fs::write(
+            w.dir.join("agents/plugins.json"),
+            format!(r#"{{"plugins":[{{"name":"kit","repo":"acme/kit","path":".","commit":"{commit}"}}]}}"#),
+        )
+        .unwrap();
+        let kit = w.setup.plugins.join("kit").join(&commit);
+        for (path, text) in [
+            (
+                ".claude-plugin/plugin.json",
+                r#"{"name":"kit","hooks":"./hooks/hooks.json"}"#,
+            ),
+            ("skills/tdd/SKILL.md", "Test first."),
+            ("skills/babysit/SKILL.md", "Watch CI."),
+            ("agents/reviewer.md", "Review."),
+            ("hooks/hooks.json", "{}"),
+        ] {
+            fs::create_dir_all(kit.join(path).parent().unwrap()).unwrap();
+            fs::write(kit.join(path), text).unwrap();
+        }
+        let mut out = Vec::new();
+        let code = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("Plugins: kit (2)"));
+
+        let claude = read(&w, "claude-args");
+        assert_eq!(claude.lines().filter(|l| *l == "--plugin-dir").count(), 2);
+        let files = read(&w, "plugin-files");
+        assert!(files.contains("./skills/tdd/SKILL.md"));
+        assert!(files.contains("./agents/reviewer.md"));
+        assert!(!files.contains("babysit"));
+        assert!(!files.contains("hooks"));
+        // The run's copy is gone afterwards; the store is untouched.
+        assert!(
+            !fs::read_dir(w.dir.join("agents/triage/out"))
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(".plugins-"))
+        );
+        assert!(kit.join("hooks/hooks.json").is_file());
+
+        // A plugin that isn't in the library stops the run before it starts.
+        fs::write(w.dir.join("agents/plugins.json"), r#"{"plugins":[]}"#).unwrap();
+        let mut out = Vec::new();
+        let err = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap_err();
+        assert!(err.contains("isn't in the library"), "{err}");
     }
 
     #[test]

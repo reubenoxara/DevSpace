@@ -7,6 +7,13 @@ import {
   events,
   type AgentChange_Serialize,
   type AgentConnector,
+  type FoundPlugins_Serialize,
+  type PluginCandidate_Serialize,
+  type PluginInfo_Serialize,
+  type PluginItem_Serialize,
+  type PluginLibrary_Serialize,
+  type PluginUpdate,
+  type PluginUse_Serialize,
   type AgentDef_Serialize,
   type AgentFiles_Serialize,
   type AgentSession_Serialize,
@@ -119,6 +126,17 @@ export const ipc = {
     unwrap(commands.createAgent(projectId, agentId, name, template)),
   openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) =>
     unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
+  pluginLibrary: (projectId: string) => unwrap(commands.pluginLibrary(projectId)),
+  findPlugins: (repo: string) => unwrap(commands.findPlugins(repo)),
+  addPlugin: (projectId: string, repo: string, name: string) =>
+    unwrap(commands.addPlugin(projectId, repo, name)),
+  downloadPlugin: (projectId: string, name: string) =>
+    unwrap(commands.downloadPlugin(projectId, name)),
+  checkPluginUpdate: (projectId: string, name: string) =>
+    unwrap(commands.checkPluginUpdate(projectId, name)),
+  updatePlugin: (projectId: string, name: string, commit: string) =>
+    unwrap(commands.updatePlugin(projectId, name, commit)),
+  removePlugin: (projectId: string, name: string) => unwrap(commands.removePlugin(projectId, name)),
 
   listServices: (projectId: string) => unwrap(commands.listServices(projectId)),
   startService: (projectId: string, serviceId: string) =>
@@ -233,7 +251,13 @@ export type AgentSession = AgentSession_Serialize;
 export type AgentFiles = AgentFiles_Serialize;
 export type AgentDef = AgentDef_Serialize;
 export type AgentChange = AgentChange_Serialize;
-export type { AgentConnector };
+export type { AgentConnector, PluginUpdate };
+export type PluginLibrary = PluginLibrary_Serialize;
+export type PluginInfo = PluginInfo_Serialize;
+export type PluginItem = PluginItem_Serialize;
+export type PluginCandidate = PluginCandidate_Serialize;
+export type FoundPlugins = FoundPlugins_Serialize;
+export type PluginUse = PluginUse_Serialize;
 export type SessionView = SessionView_Serialize;
 export type AgentView = AgentView_Serialize;
 export type CallView = CallView_Serialize;

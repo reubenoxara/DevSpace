@@ -9,6 +9,7 @@ import type { Project } from "@/lib/ipc";
 import { useProjects } from "@/lib/queries";
 import { canAddAgents } from "./model";
 import { NewAgentButton } from "./NewAgentDialog";
+import { PluginsSection } from "./PluginLibrary";
 
 const agentPath = (projectId: string, agentId: string) =>
   `/agents/${encodeURIComponent(projectId)}/${encodeURIComponent(agentId)}`;
@@ -46,13 +47,12 @@ export function AgentsPage() {
           }
         />
       ) : (
-        <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-10">
           {withAgents.map((project) => (
-            <AgentList
-              key={project.manifestPath}
-              project={project}
-              titled={withAgents.length > 1}
-            />
+            <div key={project.manifestPath} className="flex flex-col gap-10">
+              <AgentList project={project} titled={withAgents.length > 1} />
+              {!project.errors.length && <PluginsSection project={project} />}
+            </div>
           ))}
         </div>
       )}
