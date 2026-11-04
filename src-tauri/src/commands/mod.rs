@@ -2,6 +2,7 @@
 //! module, convert errors to `AppError`.
 
 pub mod agentlogs;
+pub mod agents;
 pub mod app;
 pub mod config;
 pub mod outputs;

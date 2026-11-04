@@ -292,6 +292,18 @@ pub fn reveal_run_log(app: AppHandle, id: String) -> AppResult<()> {
     Ok(())
 }
 
+/// The report the run kept, for runs of DevSpace's own agents; `None` when it
+/// has none (yet).
+#[tauri::command]
+#[specta::specta]
+pub fn run_report(app: AppHandle, id: String) -> AppResult<Option<runs::RunReport>> {
+    let log_path = run_log_path(&app, &id)?;
+    let Some(dir) = log_path.parent() else {
+        return Ok(None);
+    };
+    Ok(runs::report(dir)?)
+}
+
 fn run_log_path(app: &AppHandle, id: &str) -> AppResult<PathBuf> {
     let run = runs::get(&*app.state::<Db>().lock()?, id)?
         .ok_or_else(|| AppError::NotFound(format!("run {id}")))?;

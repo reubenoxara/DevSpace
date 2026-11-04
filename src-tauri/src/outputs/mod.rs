@@ -352,6 +352,7 @@ mod tests {
             workspace_id: 1,
             manifest: Some(manifest.clone()),
             errors: vec![],
+            agent_problems: Vec::new(),
             clients: vec![],
         };
         (project, manifest)

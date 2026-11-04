@@ -130,21 +130,29 @@ type Visible = { project: Project; tools: Tool[]; services: Service[] };
 /** Projects with the tools and services matching `query`. Broken projects match on their name only. */
 function filterProjects(projects: Project[], query: string): Visible[] {
   const q = query.trim().toLowerCase();
-  return projects
-    .map((project) => {
-      const ok = !project.errors.length;
-      const tools = ok ? (project.manifest?.tools ?? []) : [];
-      const services = ok ? (project.manifest?.services ?? []) : [];
-      if (!q) return { project, tools, services };
-      const projectMatches = project.name.toLowerCase().includes(q);
-      const matches = (x: { name: string; description: string | null }) =>
-        projectMatches ||
-        x.name.toLowerCase().includes(q) ||
-        (x.description ?? "").toLowerCase().includes(q);
-      const visible = { project, tools: tools.filter(matches), services: services.filter(matches) };
-      return projectMatches || visible.tools.length || visible.services.length ? visible : null;
-    })
-    .filter((x): x is Visible => x !== null);
+  return (
+    projects
+      // Runner agents have their own page.
+      .filter((project) => !project.manifest?.agents)
+      .map((project) => {
+        const ok = !project.errors.length;
+        const tools = ok ? (project.manifest?.tools ?? []) : [];
+        const services = ok ? (project.manifest?.services ?? []) : [];
+        if (!q) return { project, tools, services };
+        const projectMatches = project.name.toLowerCase().includes(q);
+        const matches = (x: { name: string; description: string | null }) =>
+          projectMatches ||
+          x.name.toLowerCase().includes(q) ||
+          (x.description ?? "").toLowerCase().includes(q);
+        const visible = {
+          project,
+          tools: tools.filter(matches),
+          services: services.filter(matches),
+        };
+        return projectMatches || visible.tools.length || visible.services.length ? visible : null;
+      })
+      .filter((x): x is Visible => x !== null)
+  );
 }
 
 function ProjectSection({ project, tools, services }: Visible) {

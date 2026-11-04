@@ -20,6 +20,14 @@
       ],
       "default": null
     },
+    "agents": {
+      "description": "DevSpace's own runner agents, as a glob of `agent.json` files relative\nto `root`, e.g. `*/agent.json`. Each becomes a tool run by DevSpace's\nrunner, named after its folder.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "clients": {
       "description": "Globs, relative to `root`, whose matching file names (without extension)\nare the client names offered by `client` params, e.g. `clients/*.env`.",
       "type": "array",
@@ -86,6 +94,7 @@
     "tools": {
       "description": "The commands this project offers. At least one.",
       "type": "array",
+      "default": [],
       "items": {
         "$ref": "#/$defs/Tool"
       }
@@ -102,8 +111,7 @@
   "additionalProperties": false,
   "required": [
     "id",
-    "name",
-    "tools"
+    "name"
   ],
   "$defs": {
     "CommandPart": {

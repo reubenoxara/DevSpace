@@ -27,6 +27,7 @@ pub struct Manifest {
     #[serde(default)]
     pub root: Option<String>,
     /// The commands this project offers. At least one.
+    #[serde(default)]
     pub tools: Vec<Tool>,
     /// Globs, relative to `root`, whose matching file names (without extension)
     /// are the client names offered by `client` params, e.g. `clients/*.env`.
@@ -52,6 +53,11 @@ pub struct Manifest {
     /// wrote them.
     #[serde(default)]
     pub agent_logs: Option<String>,
+    /// DevSpace's own runner agents, as a glob of `agent.json` files relative
+    /// to `root`, e.g. `*/agent.json`. Each becomes a tool run by DevSpace's
+    /// runner, named after its folder.
+    #[serde(default)]
+    pub agents: Option<String>,
     /// Paths, relative to `root`, that DevSpace must never open, list or index,
     /// e.g. `accounts`.
     #[serde(default)]

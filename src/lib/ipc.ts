@@ -5,7 +5,11 @@ import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
   events,
+  type AgentChange_Serialize,
+  type AgentDef_Serialize,
+  type AgentFiles_Serialize,
   type AgentSession_Serialize,
+  type AgentTemplate,
   type AgentView_Serialize,
   type CallView_Serialize,
   type SessionView_Serialize,
@@ -106,6 +110,14 @@ export const ipc = {
     unwrap(commands.listAgentSessions(projectId, runId ?? null)),
   /** One session for the Agent view, its log's text with secrets masked. */
   agentSession: (projectId: string, id: string) => unwrap(commands.agentSession(projectId, id)),
+  agentFiles: (projectId: string, agentId: string) =>
+    unwrap(commands.agentFiles(projectId, agentId)),
+  saveAgentFiles: (projectId: string, agentId: string, changes: AgentChange[]) =>
+    unwrap(commands.saveAgentFiles(projectId, agentId, changes)),
+  createAgent: (projectId: string, agentId: string, name: string, template: AgentTemplate) =>
+    unwrap(commands.createAgent(projectId, agentId, name, template)),
+  openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) =>
+    unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
 
   listServices: (projectId: string) => unwrap(commands.listServices(projectId)),
   startService: (projectId: string, serviceId: string) =>
@@ -194,6 +206,7 @@ export const ipc = {
   sendRunInput: (id: string, data: string) => unwrap(commands.sendRunInput(id, data)),
   resizeRun: (id: string, cols: number, rows: number) => unwrap(commands.resizeRun(id, cols, rows)),
   revealRunLog: (id: string) => unwrap(commands.revealRunLog(id)),
+  runReport: (id: string) => unwrap(commands.runReport(id)),
 };
 
 // Commands return the serialized shapes; name them plainly for the UI.
@@ -216,6 +229,9 @@ export type WorktreeDiff = WorktreeDiff_Serialize;
 export type DiffStat = DiffStat_Serialize;
 export type ServiceInfo = ServiceInfo_Serialize;
 export type AgentSession = AgentSession_Serialize;
+export type AgentFiles = AgentFiles_Serialize;
+export type AgentDef = AgentDef_Serialize;
+export type AgentChange = AgentChange_Serialize;
 export type SessionView = SessionView_Serialize;
 export type AgentView = AgentView_Serialize;
 export type CallView = CallView_Serialize;
@@ -251,7 +267,11 @@ export type {
   ShowIn,
   Retention,
   RunCursor,
+  AgentFile,
+  AgentTemplate,
+  Guardrail,
   RunFacets,
+  RunReport,
   RunStatus,
   ToolFacet,
   Trigger,

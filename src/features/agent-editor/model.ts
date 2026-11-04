@@ -1,0 +1,162 @@
+import type { AgentDef, Project } from "@/lib/ipc";
+
+/** The only `agents` glob New agent adds folders to (as the runner checks). */
+export const NEW_AGENT_PATTERN = "*/agent.json";
+
+/** Whether New agent can add folders to the project. */
+export function canAddAgents(project: Project): boolean {
+  return project.errors.length === 0 && project.manifest?.agents === NEW_AGENT_PATTERN;
+}
+
+/** Lowercase letters, digits and dashes, starting with a letter or digit. */
+export function isSlug(s: string): boolean {
+  return /^[a-z0-9][a-z0-9-]*$/.test(s);
+}
+
+/** `Release notes` → `release-notes`. */
+export function slugify(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+const inline = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map((v) => JSON.stringify(v)).join(", ")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${inline(v)}`);
+    return `{ ${entries.join(", ")} }`;
+  }
+  return JSON.stringify(value);
+};
+
+/**
+ * `agent.json` as DevSpace writes it: the main settings always, the optional
+ * ones only when set, one per line with arrays and objects inline (the way
+ * the bundled agents are written, so saving one unchanged changes nothing).
+ */
+export function formatAgentJson(def: AgentDef): string {
+  const fields: [string, unknown][] = [["name", def.name]];
+  if (def.description) fields.push(["description", def.description]);
+  fields.push(
+    ["workspace", def.workspace ?? "readOnly"],
+    ["context", { ticket: def.context?.ticket ?? true, images: def.context?.images ?? true }],
+    ["permissions", def.permissions ?? "readOnly"],
+  );
+  if (def.extraTools?.length) fields.push(["extraTools", def.extraTools]);
+  if (def.model) fields.push(["model", def.model]);
+  if (def.effort) fields.push(["effort", def.effort]);
+  if (def.account) fields.push(["account", def.account]);
+  fields.push(["maxTurns", def.maxTurns ?? 40]);
+  if (def.reportFields?.length) fields.push(["reportFields", def.reportFields]);
+  const lines = fields.map(([k, v]) => `  ${JSON.stringify(k)}: ${inline(v)}`);
+  return `{\n${lines.join(",\n")}\n}\n`;
+}
+
+export function sameDef(a: AgentDef, b: AgentDef): boolean {
+  return formatAgentJson(a) === formatAgentJson(b);
+}
+
+/** Problems with the form, by field. */
+export function checkDef(def: AgentDef): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (!def.name.trim()) errors.name = "Give it a name.";
+  const turns = def.maxTurns ?? 40;
+  if (!Number.isInteger(turns) || turns < 1 || turns > 500) {
+    errors.maxTurns = "A whole number from 1 to 500.";
+  }
+  return errors;
+}
+
+export function helperTemplate(name: string): string {
+  return `---
+name: ${name}
+description: What this helper does, so the agent knows when to hand work to it.
+tools: Read, Grep, Glob
+---
+
+You are a helper of a larger agent. …
+`;
+}
+
+export function skillTemplate(name: string): string {
+  return `---
+name: ${name}
+description: When the agent should use this skill.
+---
+
+# ${name}
+
+…
+`;
+}
+
+type Op = { kind: " " | "-" | "+"; line: string; a: number; b: number };
+
+/** Line-by-line edit script; whole-file replacement past ~4M comparisons. */
+function diffLines(a: string[], b: string[]): Op[] {
+  const n = a.length;
+  const m = b.length;
+  if (n * m > 4_000_000) {
+    return [
+      ...a.map((line, i) => ({ kind: "-" as const, line, a: i, b: 0 })),
+      ...b.map((line, j) => ({ kind: "+" as const, line, a: n, b: j })),
+    ];
+  }
+  // lcs[i][j]: the longest common subsequence of a[i..] and b[j..].
+  const lcs = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+  const ops: Op[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) {
+      ops.push({ kind: " ", line: a[i], a: i++, b: j++ });
+    } else if (i < n && (j === m || lcs[i + 1][j] >= lcs[i][j + 1])) {
+      // Removed lines before added ones, as git shows them.
+      ops.push({ kind: "-", line: a[i], a: i++, b: j });
+    } else {
+      ops.push({ kind: "+", line: b[j], a: i, b: j++ });
+    }
+  }
+  return ops;
+}
+
+const splitLines = (text: string | null) =>
+  text === null || text === "" ? [] : text.replace(/\n$/, "").split("\n");
+
+/**
+ * A unified diff of one file, with three lines of context, in the shape
+ * `DiffView` colours. `null` is a file that doesn't exist on that side.
+ */
+export function unifiedDiff(path: string, before: string | null, after: string | null): string {
+  const ops = diffLines(splitLines(before), splitLines(after));
+  const out = [
+    `diff --git a/${path} b/${path}`,
+    `--- ${before === null ? "/dev/null" : `a/${path}`}`,
+    `+++ ${after === null ? "/dev/null" : `b/${path}`}`,
+  ];
+  const changed = ops.map((o, k) => (o.kind !== " " ? k : -1)).filter((k) => k >= 0);
+  let k = 0;
+  while (k < changed.length) {
+    const start = Math.max(0, changed[k] - 3);
+    let end = Math.min(ops.length, changed[k] + 4);
+    while (k + 1 < changed.length && changed[k + 1] - 3 <= end) {
+      k++;
+      end = Math.min(ops.length, changed[k] + 4);
+    }
+    const hunk = ops.slice(start, end);
+    const aLen = hunk.filter((o) => o.kind !== "+").length;
+    const bLen = hunk.filter((o) => o.kind !== "-").length;
+    const aStart = aLen ? hunk[0].a + 1 : hunk[0].a;
+    const bStart = bLen ? hunk[0].b + 1 : hunk[0].b;
+    out.push(`@@ -${aStart},${aLen} +${bStart},${bLen} @@`);
+    for (const o of hunk) out.push(`${o.kind}${o.line}`);
+    k++;
+  }
+  return out.join("\n");
+}

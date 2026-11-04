@@ -1,0 +1,156 @@
+import { Link } from "react-router";
+import { Bot, ChevronRight, CircleAlert, TriangleAlert } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Page } from "@/components/ui/page";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ToolIcon } from "@/features/tools/ToolBadges";
+import type { Project } from "@/lib/ipc";
+import { useProjects } from "@/lib/queries";
+import { canAddAgents } from "./model";
+import { NewAgentButton } from "./NewAgentDialog";
+
+const agentPath = (projectId: string, agentId: string) =>
+  `/agents/${encodeURIComponent(projectId)}/${encodeURIComponent(agentId)}`;
+
+/** DevSpace's own agents, from every manifest with an `agents` glob. */
+export function AgentsPage() {
+  const projects = useProjects();
+  const withAgents = (projects.data ?? []).filter((p) => p.manifest?.agents);
+  const target = withAgents.find(canAddAgents);
+
+  return (
+    <Page
+      title="Agents"
+      description="Your own agents, run by DevSpace with every guardrail."
+      actions={target && <NewAgentButton project={target} />}
+    >
+      {projects.isPending ? (
+        <div className="flex flex-col gap-2" aria-busy="true">
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+        </div>
+      ) : projects.error ? (
+        <p className="text-sm text-error">Couldn't scan for agents: {projects.error.message}</p>
+      ) : withAgents.length === 0 ? (
+        <EmptyState
+          icon={Bot}
+          title="No agents yet"
+          description={
+            <>
+              Agents come from a manifest with{" "}
+              <code className="font-mono text-fg">"agents": "*/agent.json"</code>, like DevSpace's
+              own <code className="font-mono text-fg">manifests/agents.devspace.json</code>. Add the
+              folder that holds it as a workspace in Settings.
+            </>
+          }
+        />
+      ) : (
+        <div className="flex flex-col gap-8">
+          {withAgents.map((project) => (
+            <AgentList
+              key={project.manifestPath}
+              project={project}
+              titled={withAgents.length > 1}
+            />
+          ))}
+        </div>
+      )}
+    </Page>
+  );
+}
+
+function AgentList({ project, titled }: { project: Project; titled: boolean }) {
+  const tools = project.errors.length ? [] : (project.manifest?.tools ?? []);
+  const problems = project.agentProblems;
+
+  return (
+    <section aria-label={project.name} className="flex flex-col gap-3">
+      <header className="flex items-baseline justify-between gap-4">
+        <div className="flex min-w-0 items-baseline gap-3">
+          {titled && <h2 className="text-base font-semibold tracking-tight">{project.name}</h2>}
+          <span className="truncate font-mono text-xs text-fg-subtle">{project.displayDir}</span>
+        </div>
+        {!project.errors.length && (
+          <span className="shrink-0 text-xs text-fg-muted">
+            {tools.length} {tools.length === 1 ? "agent" : "agents"}
+          </span>
+        )}
+      </header>
+
+      {project.errors.length > 0 ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-md border border-error/40 bg-error/5 px-4 py-3 text-sm"
+        >
+          <span className="flex items-center gap-2 font-medium text-error">
+            <CircleAlert className="size-4" strokeWidth={1.5} />
+            {project.displayManifestPath} has{" "}
+            {project.errors.length === 1 ? "a problem" : "problems"}
+          </span>
+          <ul className="flex flex-col gap-1 pl-6 font-mono text-xs text-fg-muted">
+            {project.errors.map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+        </div>
+      ) : tools.length === 0 && problems.length === 0 ? (
+        <p className="text-sm text-fg-muted">No agents in this folder yet.</p>
+      ) : (
+        <ul className="divide-y divide-border overflow-hidden rounded-md border border-border bg-bg-subtle">
+          {tools.map((tool) => {
+            const problem = problems.find((p) => p.id === tool.id);
+            return (
+              <li key={tool.id}>
+                <Link
+                  to={agentPath(project.id, tool.id)}
+                  className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
+                >
+                  <ToolIcon kind="agent" />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-sm font-medium text-fg">{tool.name}</span>
+                    {tool.description && (
+                      <span className="truncate text-sm text-fg-muted">{tool.description}</span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {problem && <Badge variant="warning">{problem.message}</Badge>}
+                    {tool.params.some((p) => p.name === "target") && <Badge>Ticket</Badge>}
+                  </div>
+                  <ChevronRight
+                    className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
+                    strokeWidth={1.5}
+                  />
+                </Link>
+              </li>
+            );
+          })}
+          {problems
+            .filter((p) => !tools.some((t) => t.id === p.id))
+            .map((problem) => (
+              <li key={problem.id}>
+                <Link
+                  to={`${agentPath(project.id, problem.id)}?tab=agent`}
+                  className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
+                >
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-warning/40 bg-bg">
+                    <TriangleAlert className="size-4 text-warning" strokeWidth={1.5} />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="font-mono text-sm text-fg">{problem.id}</span>
+                    <span className="truncate font-mono text-xs text-warning">
+                      {problem.message}
+                    </span>
+                  </div>
+                  <ChevronRight
+                    className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
+                    strokeWidth={1.5}
+                  />
+                </Link>
+              </li>
+            ))}
+        </ul>
+      )}
+    </section>
+  );
+}

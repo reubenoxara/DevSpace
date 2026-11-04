@@ -576,7 +576,7 @@ fn cap(text: &str, max: usize) -> String {
 
 /// What a tool call was made on, on one line: the file it read or edited,
 /// the command it ran, the pattern it searched for.
-fn summarise(name: &str, input: &Value) -> String {
+pub(crate) fn summarise(name: &str, input: &Value) -> String {
     let field = |key: &str| input[key].as_str().map(str::to_string);
     let summary = match name {
         "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => field("file_path"),

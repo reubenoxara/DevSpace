@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { Bell, BellRing, Play, SearchX, Star, TriangleAlert } from "lucide-react";
+import { AgentTab } from "@/features/agent-editor/AgentTab";
 import { ConfigTab } from "@/features/config/ConfigTab";
 import {
   useFavourites,
@@ -38,8 +39,10 @@ import { ToolBadges } from "./ToolBadges";
 
 export function ToolPage() {
   const { projectId, toolId } = useParams();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { project, tool, isPending } = useTool(projectId, toolId);
+  const isAgent = !!project?.manifest?.agents;
 
   if (isPending) {
     return (
@@ -50,7 +53,36 @@ export function ToolPage() {
     );
   }
 
+  // Runner agents live under Agents; older links (runs, schedules, the menu bar) still work.
+  if (isAgent && location.pathname.startsWith("/tools/")) {
+    return (
+      <Navigate
+        replace
+        to={`/agents/${encodeURIComponent(projectId ?? "")}/${encodeURIComponent(toolId ?? "")}${location.search}`}
+      />
+    );
+  }
+
+  const problem = project?.agentProblems.find((p) => p.id === toolId);
+  if (project && !tool && problem && !project.errors.length) {
+    return (
+      <Page title={toolId ?? ""} description="This agent can't run until it's fixed.">
+        <div
+          role="alert"
+          className="mb-6 flex items-start gap-2 rounded-sm border border-warning/40 bg-warning/5 px-3 py-2 text-sm text-warning"
+        >
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />
+          <span className="font-mono text-xs break-words">{problem.message}</span>
+        </div>
+        <AgentTab projectId={project.id} agentId={problem.id} />
+      </Page>
+    );
+  }
+
   if (!project || !tool || project.errors.length) {
+    const back = isAgent
+      ? { to: "/agents", label: "Back to Agents" }
+      : { to: "/tools", label: "Back to Tools" };
     return (
       <Page title="Tool not found">
         <EmptyState
@@ -59,7 +91,7 @@ export function ToolPage() {
           description="It may have been renamed or removed, or its manifest has a problem. The Tools page lists every manifest it found."
           action={
             <Button asChild variant="primary">
-              <Link to="/tools">Back to Tools</Link>
+              <Link to={back.to}>{back.label}</Link>
             </Button>
           }
         />
@@ -71,6 +103,7 @@ export function ToolPage() {
   const hasOutputs = (project.manifest?.outputs.length ?? 0) > 0 || !!project.manifest?.worktrees;
   const available: Record<TabName, boolean> = {
     overview: true,
+    agent: isAgent,
     run: true,
     runs: true,
     schedules: true,
@@ -103,6 +136,7 @@ export function ToolPage() {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
+          {isAgent && <TabsTrigger value="agent">Agent</TabsTrigger>}
           <TabsTrigger value="run">Run</TabsTrigger>
           <TabsTrigger value="runs">Runs</TabsTrigger>
           <TabsTrigger value="schedules">Schedules</TabsTrigger>
@@ -112,6 +146,11 @@ export function ToolPage() {
         <TabsContent value="overview">
           <Overview project={project} tool={tool} />
         </TabsContent>
+        {isAgent && (
+          <TabsContent value="agent">
+            <AgentTab projectId={project.id} agentId={tool.id} />
+          </TabsContent>
+        )}
         <TabsContent value="run">
           <RunForm project={project} tool={tool} />
         </TabsContent>
@@ -187,7 +226,7 @@ function ToolToggles({ projectId, toolId }: { projectId: string; toolId: string 
   );
 }
 
-const TABS = ["overview", "run", "runs", "schedules", "config", "outputs"] as const;
+const TABS = ["overview", "agent", "run", "runs", "schedules", "config", "outputs"] as const;
 type TabName = (typeof TABS)[number];
 
 function ToolRuns({ projectId, toolId }: { projectId: string; toolId: string }) {
@@ -389,6 +428,17 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Breadcrumb for the tool route: `Project / Tool`, from the scanned projects. */
+/** An agent's crumb under Agents: just its name. */
+export function AgentCrumb() {
+  const { projectId, toolId } = useParams();
+  const { tool } = useTool(projectId, toolId);
+  return (
+    <span data-tauri-drag-region className="font-medium text-fg">
+      {tool?.name ?? toolId}
+    </span>
+  );
+}
+
 export function ToolCrumb() {
   const { projectId, toolId } = useParams();
   const { project, tool } = useTool(projectId, toolId);

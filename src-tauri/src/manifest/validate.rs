@@ -35,7 +35,7 @@ pub fn validate(m: &Manifest) -> Vec<String> {
     if m.name.trim().is_empty() {
         issues.push("name: can't be empty".into());
     }
-    if m.tools.is_empty() {
+    if m.tools.is_empty() && m.agents.is_none() {
         issues.push("tools: add at least one tool".into());
     }
 
@@ -85,6 +85,9 @@ pub fn validate(m: &Manifest) -> Vec<String> {
     }
     if let Some(pattern) = &m.agent_logs {
         check_glob(pattern, "agentLogs", &mut issues);
+    }
+    if let Some(pattern) = &m.agents {
+        check_glob(pattern, "agents", &mut issues);
     }
     for (i, path) in m.private.iter().enumerate() {
         let at = format!("private[{i}]");

@@ -5,7 +5,10 @@
 // output or status with `emitRunEvent(…)`.
 import { vi } from "vitest";
 import type {
+  AgentChange,
+  AgentFiles,
   AgentSession,
+  AgentTemplate,
   AppInfo,
   SessionView,
   CleanupReport,
@@ -31,6 +34,7 @@ import type {
   RunFacets,
   RunFilter,
   RunInputs,
+  RunReport,
   ScheduleInput,
   ScheduleView,
   RunStreamEvent,
@@ -78,6 +82,20 @@ export const ipc = {
   openUrl: vi.fn<(url: string) => Promise<null>>(),
   listAgentSessions: vi.fn<(projectId: string, runId?: string) => Promise<AgentSession[]>>(),
   agentSession: vi.fn<(projectId: string, id: string) => Promise<SessionView>>(),
+  agentFiles: vi.fn<(projectId: string, agentId: string) => Promise<AgentFiles>>(),
+  saveAgentFiles:
+    vi.fn<(projectId: string, agentId: string, changes: AgentChange[]) => Promise<AgentFiles>>(),
+  createAgent:
+    vi.fn<
+      (
+        projectId: string,
+        agentId: string,
+        name: string,
+        template: AgentTemplate,
+      ) => Promise<AgentFiles>
+    >(),
+  openAgentFile:
+    vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
   listServices: vi.fn<(projectId: string) => Promise<ServiceInfo[]>>(),
   startService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
   stopService: vi.fn<(projectId: string, serviceId: string) => Promise<null>>(),
@@ -117,6 +135,7 @@ export const ipc = {
   sendRunInput: vi.fn<(id: string, data: string) => Promise<null>>(),
   resizeRun: vi.fn<(id: string, cols: number, rows: number) => Promise<null>>(),
   revealRunLog: vi.fn<(id: string) => Promise<null>>(),
+  runReport: vi.fn<(id: string) => Promise<RunReport | null>>(),
 };
 
 export const appInfo: AppInfo = {
@@ -166,6 +185,10 @@ export function resetIpc() {
   ipc.openUrl.mockReset().mockResolvedValue(null);
   ipc.listAgentSessions.mockReset().mockResolvedValue([]);
   ipc.agentSession.mockReset();
+  ipc.agentFiles.mockReset();
+  ipc.saveAgentFiles.mockReset();
+  ipc.createAgent.mockReset();
+  ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.listServices.mockReset().mockResolvedValue([]);
   ipc.startService.mockReset();
   ipc.stopService.mockReset().mockResolvedValue(null);
@@ -217,4 +240,5 @@ export function resetIpc() {
   ipc.sendRunInput.mockReset().mockResolvedValue(null);
   ipc.resizeRun.mockReset().mockResolvedValue(null);
   ipc.revealRunLog.mockReset().mockResolvedValue(null);
+  ipc.runReport.mockReset().mockResolvedValue(null);
 }

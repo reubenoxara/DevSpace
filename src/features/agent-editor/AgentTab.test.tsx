@@ -1,0 +1,284 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  makeAgentFiles,
+  makeManifest,
+  makeProject,
+  makeTool,
+  makeWorkspace,
+} from "@/test/fixtures";
+import { ipc, resetIpc } from "@/test/ipc-mock";
+import { renderApp } from "@/test/render";
+import { IpcError } from "@/lib/ipc-error";
+
+vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
+vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"));
+
+const agents = () =>
+  makeProject({
+    manifest: makeManifest({
+      id: "agents",
+      name: "Agents",
+      agents: "*/agent.json",
+      tools: [makeTool({ id: "bug-triage", name: "Bug triage", params: [] })],
+    }),
+  });
+
+const PAGE = "/agents/agents/bug-triage?tab=agent";
+
+describe("Agent tab", () => {
+  beforeEach(() => {
+    resetIpc();
+    ipc.listProjects.mockResolvedValue([agents()]);
+    ipc.agentFiles.mockResolvedValue(makeAgentFiles());
+    ipc.saveAgentFiles.mockImplementation(async () => makeAgentFiles());
+  });
+
+  it("is only on runner agents' pages", async () => {
+    ipc.listProjects.mockResolvedValue([agents(), makeProject()]);
+    renderApp("/tools/jira-pickup/pickup");
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(screen.queryByRole("tab", { name: "Agent" })).not.toBeInTheDocument();
+  });
+
+  it("edits the settings and shows the diff before saving", async () => {
+    const user = userEvent.setup();
+    renderApp(PAGE);
+
+    const name = await screen.findByLabelText("Name");
+    expect(screen.getByRole("tab", { name: "Agent" })).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByText("Saved in ~/Workspace/oxara/DevSpace/agents/bug-triage"),
+    ).toBeInTheDocument();
+    await user.clear(name);
+    expect(screen.getByText("Give it a name.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review and save" })).toBeDisabled();
+    await user.type(name, "Triage");
+    await user.click(screen.getByRole("radio", { name: "Edit" }));
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    const diff = within(dialog).getByLabelText("Diff");
+    expect(diff).toHaveTextContent('- "name": "Bug triage",+ "name": "Triage",');
+    expect(diff).toHaveTextContent('- "permissions": "readOnly",+ "permissions": "edit",');
+    expect(diff).not.toHaveTextContent('maxTurns": 40,+');
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    const [projectId, agentId, changes] = ipc.saveAgentFiles.mock.calls[0];
+    expect([projectId, agentId]).toEqual(["agents", "bug-triage"]);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ path: "agent.json", version: "1-100" });
+    expect(JSON.parse(changes[0].text!)).toMatchObject({ name: "Triage", permissions: "edit" });
+  });
+
+  it("edits the skill, adds a helper and removes one", async () => {
+    const user = userEvent.setup();
+    renderApp(PAGE);
+    const nav = await screen.findByRole("navigation", { name: "Agent files" });
+
+    await user.click(within(nav).getByRole("button", { name: "Skill" }));
+    await user.type(screen.getByRole("textbox", { name: "SKILL.md" }), "More.");
+
+    await user.click(within(nav).getByRole("button", { name: "Add helper" }));
+    await user.type(within(nav).getByLabelText("New helper's name"), "Bad Name");
+    expect(within(nav).getByText("Lowercase letters, digits and dashes.")).toBeInTheDocument();
+    const input = within(nav).getByLabelText("New helper's name");
+    await user.clear(input);
+    await user.type(input, "spec-reviewer{Enter}");
+    expect(
+      (screen.getByRole("textbox", { name: "helpers/spec-reviewer.md" }) as HTMLTextAreaElement)
+        .value,
+    ).toContain("name: spec-reviewer");
+
+    await user.click(within(nav).getByRole("button", { name: /checker/ }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.getByText("This file is removed when you save.")).toBeInTheDocument();
+    expect(screen.getByText("3 unsaved changes")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }),
+    );
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    const changes = ipc.saveAgentFiles.mock.calls[0][2];
+    expect(changes.map((c) => [c.path, c.version, c.text === null])).toEqual([
+      ["SKILL.md", "2-30", false],
+      ["helpers/spec-reviewer.md", "missing", false],
+      ["helpers/checker.md", "3-20", true],
+    ]);
+  });
+
+  it("discards changes", async () => {
+    const user = userEvent.setup();
+    renderApp(PAGE);
+    const name = await screen.findByLabelText("Name");
+    await user.type(name, "!");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("Bug triage");
+    expect(screen.getByRole("button", { name: "Review and save" })).toBeDisabled();
+  });
+
+  it("says when a file changed on disk since it was opened", async () => {
+    const user = userEvent.setup();
+    ipc.saveAgentFiles.mockRejectedValue(
+      new IpcError({ kind: "conflict", message: "SKILL.md changed since it was opened." }),
+    );
+    renderApp(PAGE);
+    await user.type(await screen.findByLabelText("Name"), "!");
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("changed on disk");
+    expect(screen.getByRole("button", { name: "Review and save" })).toBeDisabled();
+  });
+
+  it("leaves an agent.json edited outside DevSpace alone", async () => {
+    const user = userEvent.setup();
+    ipc.agentFiles.mockResolvedValue(
+      makeAgentFiles({ def: null, outside: "unknown field `colour`" }),
+    );
+    renderApp(PAGE);
+    const nav = await screen.findByRole("navigation", { name: "Agent files" });
+    // It opens on the skill, which can still be edited.
+    expect(screen.getByRole("textbox", { name: "SKILL.md" })).toBeInTheDocument();
+    await user.click(within(nav).getByRole("button", { name: "Settings" }));
+    expect(screen.getByText("Edited outside DevSpace")).toBeInTheDocument();
+    expect(screen.getByText("unknown field `colour`")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show in Finder" }));
+    expect(ipc.openAgentFile).toHaveBeenCalledWith("agents", "bug-triage", "agent.json", true);
+  });
+
+  it("shows the guardrails, padlocked", async () => {
+    const user = userEvent.setup();
+    renderApp(PAGE);
+    const nav = await screen.findByRole("navigation", { name: "Agent files" });
+    await user.click(within(nav).getByRole("button", { name: "Guardrails" }));
+    const list = screen.getByRole("region", { name: "Guardrails" });
+    expect(list).toHaveTextContent("Sandbox");
+    expect(list).toHaveTextContent("WebFetch, WebSearch");
+    expect(within(list).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+});
+
+describe("New agent", () => {
+  beforeEach(() => {
+    resetIpc();
+    ipc.listWorkspaces.mockResolvedValue([makeWorkspace()]);
+    ipc.listProjects.mockResolvedValue([agents(), makeProject()]);
+    ipc.agentFiles.mockResolvedValue(makeAgentFiles());
+  });
+
+  it("creates one from a template, on the Agents page", async () => {
+    const user = userEvent.setup();
+    ipc.createAgent.mockImplementation(async (_p, agentId, name) => {
+      ipc.listProjects.mockResolvedValue([
+        makeProject({
+          manifest: makeManifest({
+            id: "agents",
+            name: "Agents",
+            agents: "*/agent.json",
+            tools: [makeTool({ id: agentId, name, params: [] })],
+          }),
+        }),
+      ]);
+      return makeAgentFiles({ id: agentId });
+    });
+    renderApp("/agents");
+
+    await user.click(await screen.findByRole("button", { name: "New agent" }));
+    const dialog = await screen.findByRole("dialog", { name: "New agent" });
+    await user.type(within(dialog).getByLabelText("Name"), "Release notes");
+    expect(within(dialog).getByLabelText("Id")).toHaveValue("release-notes");
+    await user.click(within(dialog).getByRole("radio", { name: /Works on a ticket/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Create agent" }));
+
+    expect(ipc.createAgent).toHaveBeenCalledWith(
+      "agents",
+      "release-notes",
+      "Release notes",
+      "ticket",
+    );
+    expect(await screen.findByRole("tab", { name: "Agent" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("won't reuse an existing agent's id", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents");
+    await user.click(await screen.findByRole("button", { name: "New agent" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Bug triage");
+    expect(within(dialog).getByText("There's already an agent with this id.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Create agent" })).toBeDisabled();
+  });
+});
+
+describe("Agents page", () => {
+  beforeEach(() => {
+    resetIpc();
+    ipc.listWorkspaces.mockResolvedValue([makeWorkspace()]);
+    ipc.agentFiles.mockResolvedValue(makeAgentFiles());
+  });
+
+  it("is in the sidebar and lists the agents, which are no longer under Tools", async () => {
+    const user = userEvent.setup();
+    ipc.listProjects.mockResolvedValue([agents(), makeProject()]);
+    renderApp("/tools");
+
+    await screen.findByRole("region", { name: "Jira pickup" });
+    expect(screen.queryByRole("region", { name: "Agents" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New agent" })).not.toBeInTheDocument();
+
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", {
+        name: "Agents",
+      }),
+    );
+    const link = await screen.findByRole("link", { name: /Bug triage/ });
+    expect(link).toHaveAttribute("href", "/agents/agents/bug-triage");
+    await user.click(link);
+    expect(await screen.findByRole("tab", { name: "Agent" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
+      "DevSpace/Agents/Bug triage",
+    );
+  });
+
+  it("sends old links to an agent's page under Agents", async () => {
+    ipc.listProjects.mockResolvedValue([agents()]);
+    renderApp("/tools/agents/bug-triage?tab=agent");
+    expect(await screen.findByRole("tab", { name: "Agent" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Agents");
+  });
+
+  it("lists a broken agent with its problem, and opens it to be fixed", async () => {
+    const user = userEvent.setup();
+    const project = agents();
+    project.agentProblems = [{ id: "broken", message: "agent.json: unknown field `colour`" }];
+    ipc.listProjects.mockResolvedValue([project]);
+    ipc.agentFiles.mockResolvedValue(
+      makeAgentFiles({ id: "broken", def: null, outside: "unknown field `colour`" }),
+    );
+    renderApp("/agents");
+
+    await user.click(await screen.findByRole("link", { name: /broken/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("unknown field `colour`");
+    expect(screen.getByRole("textbox", { name: "SKILL.md" })).toBeInTheDocument();
+    expect(ipc.agentFiles).toHaveBeenCalledWith("agents", "broken");
+  });
+
+  it("explains where agents come from when there are none", async () => {
+    ipc.listProjects.mockResolvedValue([makeProject()]);
+    renderApp("/agents");
+    expect(await screen.findByText("No agents yet")).toBeInTheDocument();
+  });
+});

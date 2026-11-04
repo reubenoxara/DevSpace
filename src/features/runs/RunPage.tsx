@@ -7,6 +7,7 @@ import {
   ChevronUp,
   CircleAlert,
   Copy,
+  FileText,
   FolderOpen,
   RotateCw,
   SearchX,
@@ -28,14 +29,16 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Markdown } from "@/features/outputs/Markdown";
 import { StatusDot } from "@/components/ui/status-dot";
 import { toast } from "@/components/ui/toast-store";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ipc, type Run } from "@/lib/ipc";
+import { ipc, type Run, type RunReport } from "@/lib/ipc";
 import { useTool } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { ConfirmRunDialog } from "./ConfirmRunDialog";
-import { formatArgv, formatDateTime, formatRelative, runDuration } from "./format";
+import { formatArgv, formatDateTime, formatRelative, isAgentRun, runDuration } from "./format";
 import { isActive, runKeys, useDeleteRun, useStartRun, useStopRun } from "./queries";
 import { Terminal, type TerminalHandle } from "./Terminal";
 import { useNow } from "./useNow";
@@ -111,10 +114,8 @@ function RunView({ run }: { run: Run }) {
     if (run.interactive) terminal.current?.focus();
   }, [run.status, run.id, run.interactive]);
 
-  return (
-    <div className="flex h-full flex-col">
-      <RunHeader run={run} now={now} />
-      <AgentSessions run={run} />
+  const output = (
+    <>
       <Toolbar
         runId={run.id}
         terminal={terminal}
@@ -137,6 +138,94 @@ function RunView({ run }: { run: Run }) {
           }}
         />
       </div>
+    </>
+  );
+
+  return (
+    <div className="flex h-full flex-col">
+      <RunHeader run={run} now={now} />
+      <AgentSessions run={run} />
+      {isAgentRun(run) ? <AgentRunTabs run={run} output={output} /> : output}
+    </div>
+  );
+}
+
+/**
+ * Output and Report, for runs of DevSpace's own agents. Opens on the report
+ * once there is one, unless a tab was picked. The output stays mounted, so the
+ * terminal keeps streaming while the report is shown.
+ */
+function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
+  const finished = !isActive(run);
+  const report = useQuery({
+    queryKey: [...runKeys.report(run.id), finished],
+    queryFn: () => ipc.runReport(run.id),
+    enabled: finished,
+  });
+  const [picked, setPicked] = useState<string | null>(null);
+  const tab = picked ?? (report.data ? "report" : "output");
+
+  return (
+    <Tabs value={tab} onValueChange={setPicked} className="flex min-h-0 flex-1 flex-col">
+      <TabsList className="shrink-0 px-6">
+        <TabsTrigger value="output">Output</TabsTrigger>
+        <TabsTrigger value="report">Report</TabsTrigger>
+      </TabsList>
+      <TabsContent
+        value="output"
+        forceMount
+        className="flex min-h-0 flex-1 flex-col pt-0 data-[state=inactive]:hidden"
+      >
+        {output}
+      </TabsContent>
+      <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+        <RunReportView finished={finished} report={report} />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function RunReportView({
+  finished,
+  report,
+}: {
+  finished: boolean;
+  report: { data?: RunReport | null; isPending: boolean; error: Error | null };
+}) {
+  if (!finished) {
+    return (
+      <EmptyState
+        icon={FileText}
+        title="No report yet"
+        description="The agent's report appears here when it finishes."
+      />
+    );
+  }
+  if (report.isPending) return <Skeleton className="h-40 w-full max-w-[78ch]" />;
+  if (report.error) {
+    return (
+      <EmptyState
+        icon={CircleAlert}
+        title="Couldn't read the report"
+        description={report.error.message}
+      />
+    );
+  }
+  if (!report.data) {
+    return (
+      <EmptyState
+        icon={FileText}
+        title="No report"
+        description="This run didn't write one. Its output says why."
+      />
+    );
+  }
+  return (
+    <div className="mx-auto flex max-w-[1200px] flex-col gap-3">
+      {report.data.truncated && (
+        <p className="text-xs text-fg-muted">Only the first 2 MB of the report is shown.</p>
+      )}
+      <Markdown text={report.data.text} />
     </div>
   );
 }

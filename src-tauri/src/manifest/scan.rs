@@ -50,6 +50,9 @@ pub struct Project {
     pub workspace_id: u32,
     pub manifest: Option<Manifest>,
     pub errors: Vec<String>,
+    /// Runner agents that can't be run as they are (a broken `agent.json`,
+    /// no `SKILL.md`), without making the project's other agents unusable.
+    pub agent_problems: Vec<crate::agents::AgentProblem>,
     /// Names matched by the manifest's `clients` globs.
     pub clients: Vec<String>,
 }
@@ -144,10 +147,17 @@ fn private_dirs(manifest: &Path) -> Vec<PathBuf> {
 
 pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
     let mut errors = Vec::new();
+    let mut agent_problems = Vec::new();
 
     let manifest = match read_manifest(manifest_path) {
         Ok(text) => match validate::parse(&text) {
-            Ok(m) => {
+            Ok(mut m) => {
+                // Runner agents become tools before validation checks them.
+                if m.agents.is_some() {
+                    let root = resolve_root(manifest_path, m.root.as_deref());
+                    let exe = std::env::current_exe().unwrap_or_default();
+                    agent_problems = crate::agents::add_tools(&mut m, &root, manifest_path, &exe);
+                }
                 errors.extend(validate::validate(&m));
                 Some(m)
             }
@@ -195,6 +205,7 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
         workspace_id,
         manifest,
         errors,
+        agent_problems,
         clients,
     }
 }

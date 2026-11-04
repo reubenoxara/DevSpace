@@ -9,6 +9,7 @@ export function CodeEditor({
   value: string;
   onChange: (value: string) => void;
   label: string;
+  language?: "json" | "markdown";
   className?: string;
 }) {
   return (

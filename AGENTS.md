@@ -15,7 +15,9 @@ The tools it manages live in their own repos next to this one, for example:
 | code-review                                     | `../Agents/code-review`                   | agent  | `./agent-review.sh <client> <KEY>`, plus `./review-ui.sh` (local web UI, `PORT`, default 4780) |
 | QA automation                                   | `../QA-Automation/cardfactory-playwright` | script | Playwright tests                                                                               |
 
-DevSpace is a launcher and viewer. **Never change how a wrapped tool behaves from inside this repo.** If a tool needs a change, it happens in that tool's own repo, following that repo's own `CLAUDE.md`/`AGENTS.md`.
+DevSpace is a launcher and viewer for those tools. **Never change how a wrapped tool behaves from inside this repo.** If a tool needs a change, it happens in that tool's own repo, following that repo's own `CLAUDE.md`/`AGENTS.md`.
+
+Since Phase 10 DevSpace also runs agents of its own, **runner agents**: an agent is a folder in `agents/` here (`agent.json`, `SKILL.md`, helpers), run by DevSpace's runner (`src-tauri/src/agents/`), which carries the guardrails the hand-written agents carry in Bash. Runner agents are DevSpace's own, so DevSpace creates and edits them; jira-pickup and code-review stay hand-written in their repo. A runner agent's run keeps a copy of its report in its run folder (`runs/<id>/report.md`, from `DEVSPACE_RUN_DIR`), shown in the run page's Report tab.
 
 ## Stack
 
@@ -60,6 +62,7 @@ src/                      React app
     outputs/              agent output browser (reports, PR drafts, diffs)
     services/             the service page (code-review's review UI) and its status hooks
     agents/               agent sessions: the Runs page's Agent sessions view, a run's sessions, and the session page (graph, timeline, inspector, playhead)
+    agent-editor/         the Agents page (runner agents, under `/agents/<project>/<id>`, and the ones with problems), their Agent tab (settings form, skill, helpers, extra skills, guardrails, diff before saving) and New agent
     settings/             workspace folders and app details
   lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
   test/                   Vitest setup, renderApp(), ipc-mock.ts (stand-in for lib/ipc) and fixtures.ts
@@ -79,13 +82,15 @@ src-tauri/
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/config/             the Config tab's files: listing configFiles, masked dotenv views, saving, new clients, JSON
   src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
+  src/agents/             runner agents: agent.json and finding agents (mod.rs), agent mode, `DevSpace __agent`, which runs one with every guardrail (run.rs), and the Agent tab's reading, saving and creating of their own files (edit.rs)
   src/agentlogs/          Claude Code's stream-json agent logs: parsing and the context estimate (mod.rs), listing, caching and matching sessions to runs (sessions.rs), one session for the Agent view with its text masked (view.rs)
   src/services/           manifest services: free port, process group, ready check, link from output, stop on quit
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations
 schemas/devspace.schema.json   JSON Schema for tool manifests (generated, don't edit)
 scripts/make-icon.py           draws the app icon from the sidebar logo (see the file for regenerating src-tauri/icons)
-manifests/                     the manifests for the user's tools, one <id>.devspace.json each
+manifests/                     the manifests for the user's tools, one <id>.devspace.json each (agents.devspace.json is DevSpace's own runner agents)
+agents/                        runner agents, one folder each: agent.json, SKILL.md, helpers/<name>.md (named helpers), skills/<name>.md (extra skills) (out/ holds their client data and is git-ignored)
 ```
 
 ## How it works
@@ -103,7 +108,7 @@ A manifest has `id` (unique across workspaces), `name`, `description`, `root` an
 - `tools`: each with `id`, `name`, `kind` (`script` or `agent`), `description`, `command`, `cwd`, `params`, `env`, `setEnv` (fixed variables), `interactive` (needs the terminal) and `confirm` (a warning DevSpace shows and asks about before every run, for destructive tools).
 - `command` is an argv array run without a shell. `{name}` is replaced by a param's value; a plain argument whose placeholder is empty is dropped. A nested array is a group, e.g. `["--only", "{only}"]`, dropped when empty and repeated for each value of a `multiple` param. Booleans insert their `flag` when on.
 - `params` and `env` are typed inputs: `string`, `number`, `boolean`, `enum` (with `options`), `client` (names from the project's `clients` globs, matched case-insensitively) or `file` (with a suggestion `glob`), each optionally `required`, `multiple` and with a `default`. Env inputs set the variable; a boolean sets it to `1`.
-- `clients`, `configFiles`, `outputs`, `services` (long-running processes; `port.env` gets a free port, `urlPattern` finds a tokenised link in their output), `worktrees` (the agent's git worktree folders, e.g. `worktrees/*`), `agentLogs` (Claude Code's `stream-json` session logs, e.g. `logs/*.jsonl`) and `private`.
+- `agents` (a glob of runner agents' `agent.json`, e.g. `*/agent.json`; each becomes a tool run by `DevSpace __agent`), `clients`, `configFiles`, `outputs`, `services` (long-running processes; `port.env` gets a free port, `urlPattern` finds a tokenised link in their output), `worktrees` (the agent's git worktree folders, e.g. `worktrees/*`), `agentLogs` (Claude Code's `stream-json` session logs, e.g. `logs/*.jsonl`) and `private`.
 
 Validation reports every problem as `field.path: message` (e.g. `tools[0].params[1].flag: …`), including placeholders that aren't declared, params that aren't used, and programs given as paths (`./run.sh`) that are missing or not executable. A project with any error is listed with its errors and none of its tools can be opened.
 
@@ -177,9 +182,9 @@ These are the user's requirements. Keep them intact.
 - **Secrets never reach the frontend.** Values of keys that look secret (`*TOKEN*`, `*KEY*`, `*SECRET*`, `*PASSWORD*`, or marked `secret` in the manifest) are sent to the UI masked (last 4 characters at most). The UI can replace a secret but never read it back. Don't log them, don't put them in SQLite, and redact them from run output.
 - **Env files are written safely.** Preserve comments, order and unknown lines; single-quote values; write to a temp file and rename; `chmod 600` the result.
 - **Never read `private` paths.** `accounts/` (Claude logins) and anything a manifest lists as `private` is never opened, listed or indexed. Run logs, `tickets/`, `reports/`, `prs/`, `pulls/` and `drafts/` hold client data: show them in the app, but never send them anywhere.
-- **Nothing is added to client repos.** DevSpace only reads agent worktrees (diffs, files). It never writes files, commits or pushes in a client repo or worktree.
-- **DevSpace doesn't push, open PRs or call Jira/GitHub itself.** The wrapped tools do that, and keep their own attribution filters and confirmations. Interactive tools like `agent-ticket.sh` run in the PTY so the user answers their prompts.
-- **No network calls from the app** beyond what a wrapped tool does itself. No telemetry, no remote fonts or CDNs: Geist ships with the app via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (the `geist` package is a Next.js loader and doesn't work with Vite).
+- **Nothing is added to client repos.** DevSpace only reads the wrapped tools' worktrees (diffs, files). The one exception is the runner: it creates worktrees of client repos for runner agents (in DevSpace's data folder), and an agent that works on a ticket may commit locally on its own branch there. Nothing is ever pushed.
+- **DevSpace doesn't push, open PRs or write to Jira or GitHub.** The wrapped tools do that, and keep their own attribution filters and confirmations. Interactive tools like `agent-ticket.sh` run in the PTY so the user answers their prompts. The runner only **reads** from them for runner agents: the ticket, its images, and a PR with its threads, so the agent gets the context without ever holding a token. It reads the Jira token from the client's `.env` for the request alone and never logs, stores, shows or passes it on.
+- **No network calls from the app** beyond what a wrapped tool does itself, and the runner's reads from Jira and GitHub for runner agents (made by the runner process, never the window). No telemetry, no remote fonts or CDNs: Geist ships with the app via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (the `geist` package is a Next.js loader and doesn't work with Vite).
 - **Tauri capabilities stay minimal.** Expose only the commands in `src-tauri/capabilities/`; no general `shell:allow-execute` or broad `fs` scope for the webview. All process and file access goes through Rust commands that check paths against the scanned tool folders.
 - **UI copy is in British English** ("colour", "organise", "cancelled").
 
@@ -208,7 +213,7 @@ There is one theme: Vercel's dark dashboard. There is no light mode and no theme
 - **Primary button:** white background, black text (`--fg` on `--bg` inverted), 32px high, 6px radius. Secondary: transparent with a 1px `--border`. Destructive: `--error` text, filled only in confirm dialogs.
 - **Shape:** 6px radius for buttons and inputs, 8px for cards, 12px for dialogs. Separation comes from 1px borders, not shadows; only popovers, menus and dialogs get a soft shadow.
 - **Status:** a small coloured dot plus a label (`● Running`, `● Succeeded`, `● Failed`, `● Cancelled`, `● Scheduled`), like Vercel's deployment status.
-- **Layout:** left sidebar (Tools, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
+- **Layout:** left sidebar (Tools, Agents, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
 - **Icons:** `lucide-react`, 16px, stroke width 1.5.
 - **Motion:** 150ms ease for hover and focus; no page transitions. Respect `prefers-reduced-motion`.
 

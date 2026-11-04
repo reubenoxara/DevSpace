@@ -17,6 +17,39 @@ use specta::Type;
 
 use crate::manifest::command::RunInputs;
 
+/// The report a runner agent's run wrote, kept in the run's folder.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RunReport {
+    pub text: String,
+    /// Only the first 2 MB is sent.
+    pub truncated: bool,
+}
+
+const MAX_REPORT: u64 = 2 * 1024 * 1024;
+
+/// Reads `report.md` from a run's folder, if the run kept one. A symlink is
+/// never followed.
+pub fn report(run_dir: &Path) -> std::io::Result<Option<RunReport>> {
+    use std::io::Read;
+    let path = run_dir.join(crate::agents::run::RUN_REPORT);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            let mut bytes = Vec::new();
+            std::fs::File::open(&path)?
+                .take(MAX_REPORT)
+                .read_to_end(&mut bytes)?;
+            Ok(Some(RunReport {
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                truncated: meta.len() > MAX_REPORT,
+            }))
+        }
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RunStatus {
@@ -598,6 +631,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conn = db::open(&dir.path().join("t.db")).unwrap();
         (dir, conn)
+    }
+
+    #[test]
+    fn reads_the_report_a_run_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path();
+        assert!(report(run).unwrap().is_none());
+        std::fs::write(run.join("report.md"), "size: S\n").unwrap();
+        let r = report(run).unwrap().unwrap();
+        assert_eq!(r.text, "size: S\n");
+        assert!(!r.truncated);
+
+        // Never through a symlink.
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("secret.md"), "no").unwrap();
+        std::fs::remove_file(run.join("report.md")).unwrap();
+        std::os::unix::fs::symlink(other.path().join("secret.md"), run.join("report.md")).unwrap();
+        assert!(report(run).unwrap().is_none());
     }
 
     #[test]

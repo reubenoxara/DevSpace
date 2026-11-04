@@ -80,3 +80,8 @@ export function defaultInputs(params: Param[], env: Param[]): RunInputs {
     );
   return { params: values(params), env: values(env) };
 }
+
+/** A run of one of DevSpace's own agents (`DevSpace __agent …`), which keeps its report. */
+export function isAgentRun(run: { argv: string[] }): boolean {
+  return run.argv[1] === "__agent";
+}

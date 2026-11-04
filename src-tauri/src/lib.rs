@@ -1,4 +1,5 @@
 mod agentlogs;
+mod agents;
 mod commands;
 mod config;
 mod db;
@@ -45,6 +46,10 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::outputs::open_url,
             commands::agentlogs::list_agent_sessions,
             commands::agentlogs::agent_session,
+            commands::agents::agent_files,
+            commands::agents::save_agent_files,
+            commands::agents::create_agent,
+            commands::agents::open_agent_file,
             commands::services::list_services,
             commands::services::start_service,
             commands::services::stop_service,
@@ -82,6 +87,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::runs::send_run_input,
             commands::runs::resize_run,
             commands::runs::reveal_run_log,
+            commands::runs::run_report,
         ])
         .events(tauri_specta::collect_events![
             events::ProjectsChanged,
@@ -120,6 +126,7 @@ pub fn run_runner(args: &[String]) -> i32 {
     runs::runner::main(args)
 }
 
+pub use agents::AGENT_ARG;
 pub use notify::NOTIFY_ARG;
 pub use runs::runner::RUNNER_ARG;
 pub use schedule::launchd::SCHEDULE_ARG;
@@ -130,6 +137,11 @@ pub fn run_notify(args: &[String]) -> i32 {
 }
 
 /// `DevSpace __schedule <id> --db <path>`, run by a schedule's LaunchAgent.
+/// Runs a runner agent: `DevSpace __agent <id> --manifest <path> --client <name> [--target <KEY>]`.
+pub fn run_agent(args: &[String]) -> i32 {
+    agents::run::main(args)
+}
+
 pub fn run_schedule(args: &[String]) -> i32 {
     schedule::fire::main(args)
 }

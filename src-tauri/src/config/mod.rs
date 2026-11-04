@@ -266,7 +266,7 @@ pub fn find(
 
 /// Changes whenever the file does, so a save can tell it's editing what the
 /// user saw. Made from the modification time and size, nothing in the file.
-fn version(path: &Path) -> String {
+pub(crate) fn version(path: &Path) -> String {
     match fs::metadata(path) {
         Ok(m) => format!("{}.{}-{}", m.mtime(), m.mtime_nsec(), m.size()),
         Err(_) => "missing".into(),
@@ -645,6 +645,7 @@ mod tests {
             workspace_id: 1,
             manifest: Some(manifest.clone()),
             errors: vec![],
+            agent_problems: Vec::new(),
             clients: vec![],
         };
         Fixture {

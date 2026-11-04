@@ -60,16 +60,21 @@ const highlight = HighlightStyle.define([
   { tag: tags.punctuation, color: "var(--fg-muted)" },
 ]);
 
-/** A JSON code editor. Uncontrolled after mount: `value` sets the starting text. */
+/**
+ * A code editor for JSON, or for Markdown as wrapped plain text. Uncontrolled
+ * after mount: `value` sets the starting text.
+ */
 export function CodeEditor({
   value,
   onChange,
   label,
+  language = "json",
   className,
 }: {
   value: string;
   onChange: (value: string) => void;
   label: string;
+  language?: "json" | "markdown";
   className?: string;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -94,7 +99,7 @@ export function CodeEditor({
           drawSelection(),
           indentOnInput(),
           bracketMatching(),
-          json(),
+          language === "json" ? json() : EditorView.lineWrapping,
           syntaxHighlighting(highlight),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           theme,
@@ -106,7 +111,7 @@ export function CodeEditor({
       }),
     });
     return () => view.destroy();
-  }, [label]);
+  }, [label, language]);
 
   return <div ref={container} className={className} />;
 }

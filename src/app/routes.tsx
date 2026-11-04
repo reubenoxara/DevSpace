@@ -4,7 +4,8 @@ import { Navigate } from "react-router";
 import { AppShell } from "./AppShell";
 import { NotFound } from "./NotFound";
 import { ToolsPage } from "@/features/tools/ToolsPage";
-import { ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
+import { AgentCrumb, ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
+import { AgentsPage } from "@/features/agent-editor/AgentsPage";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
@@ -34,6 +35,15 @@ export const routes: RouteObject[] = [
             element: <ServicePage />,
             handle: { crumb: ServiceCrumb },
           },
+        ],
+      },
+      {
+        path: "agents",
+        handle: { crumb: "Agents" },
+        children: [
+          { index: true, element: <AgentsPage /> },
+          // The same page as a tool's, with the Agent tab.
+          { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: AgentCrumb } },
         ],
       },
       {

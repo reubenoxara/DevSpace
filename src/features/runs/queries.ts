@@ -11,6 +11,7 @@ import { ipc, type Retention, type Run, type RunFilter, type RunInputs } from "@
 export const runKeys = {
   all: ["runs"] as const,
   get: (id: string) => ["runs", "get", id] as const,
+  report: (id: string) => ["runs", "report", id] as const,
   list: (filter: RunFilter) => ["runs", "list", filter] as const,
   facets: (projectId?: string) => ["runs", "facets", projectId] as const,
   lastInputs: (projectId: string, toolId: string) =>

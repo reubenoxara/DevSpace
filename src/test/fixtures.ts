@@ -1,4 +1,5 @@
 import type {
+  AgentFiles,
   AgentSession,
   AgentView,
   CallView,
@@ -94,6 +95,7 @@ export function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
     services: [],
     worktrees: null,
     agentLogs: null,
+    agents: null,
     private: ["accounts"],
     ...overrides,
   };
@@ -110,6 +112,7 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     displayDir: "~/Workspace/oxara/Agents/jira-pickup",
     workspaceId: 1,
     errors: [],
+    agentProblems: [],
     clients: ["FP_BAU", "CHILL_FE_CMS"],
     ...overrides,
     manifest,
@@ -266,6 +269,48 @@ export function makeSessionView(overrides: Partial<SessionView> = {}): SessionVi
       }),
     ],
     refusals: [{ toolName: "Bash", agent: 0 }],
+    ...overrides,
+  };
+}
+
+/** Bug triage's files, as the Agent tab reads them. */
+export function makeAgentFiles(overrides: Partial<AgentFiles> = {}): AgentFiles {
+  const json = `{
+  "name": "Bug triage",
+  "description": "Reports the likely cause.",
+  "workspace": "readOnly",
+  "context": { "ticket": true, "images": true },
+  "permissions": "readOnly",
+  "maxTurns": 40,
+  "reportFields": ["size", "cause"]
+}
+`;
+  return {
+    id: "bug-triage",
+    displayDir: "~/Workspace/oxara/DevSpace/agents/bug-triage",
+    def: {
+      name: "Bug triage",
+      description: "Reports the likely cause.",
+      workspace: "readOnly",
+      context: { ticket: true, images: true },
+      permissions: "readOnly",
+      extraTools: [],
+      model: null,
+      effort: null,
+      maxTurns: 40,
+      account: null,
+      reportFields: ["size", "cause"],
+    },
+    outside: null,
+    files: [
+      { path: "agent.json", text: json, version: "1-100" },
+      { path: "SKILL.md", text: "# Bug triage\n\nFind the cause.\n", version: "2-30" },
+      { path: "helpers/checker.md", text: "---\nname: checker\n---\n", version: "3-20" },
+    ],
+    guardrails: [
+      { label: "Sandbox", detail: "Every command runs in Claude Code's sandbox." },
+      { label: "Never allowed", detail: "WebFetch, WebSearch" },
+    ],
     ...overrides,
   };
 }

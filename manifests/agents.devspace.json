@@ -1,0 +1,33 @@
+{
+  "$schema": "../schemas/devspace.schema.json",
+  "id": "agents",
+  "root": "../agents",
+  "name": "Agents",
+  "description": "DevSpace's own agents, run by its runner with every guardrail: tickets fetched for them, a worktree, the sandbox, no MCP or web.",
+  "agents": "*/agent.json",
+  "clients": ["../../Agents/jira-pickup/clients/*.env"],
+  "configFiles": [
+    {
+      "path": "../../Agents/jira-pickup/clients/*.env",
+      "label": "Client settings (jira-pickup)",
+      "format": "dotenv"
+    },
+    {
+      "path": "../../Agents/jira-pickup/env",
+      "label": "Shared settings (jira-pickup)",
+      "format": "dotenv"
+    },
+    {
+      "path": "../../Agents/code-review/clients/*.env",
+      "label": "Client settings (code-review)",
+      "format": "dotenv"
+    },
+    {
+      "path": "../../Agents/code-review/env",
+      "label": "Shared settings (code-review)",
+      "format": "dotenv"
+    }
+  ],
+  "outputs": [{ "label": "Reports", "glob": "*/out/reports/*.md" }],
+  "agentLogs": "*/out/logs/*.jsonl"
+}

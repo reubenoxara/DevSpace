@@ -1,0 +1,3 @@
+# What runner agents fetch and write holds client data: tickets, images,
+# reports and session logs. It stays on this Mac, never in git.
+*/out/

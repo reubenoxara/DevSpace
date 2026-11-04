@@ -43,6 +43,14 @@ export const commands = {
 	 *  login-shell environment's and the project's dotenv secrets masked.
 	 */
 	agentSession: (projectId: string, id: string) => typedError<SessionView_Serialize, AppError>(__TAURI_INVOKE("agent_session", { projectId, id })),
+	/**  An agent's files, its form and the guardrails every run of it gets. */
+	agentFiles: (projectId: string, agentId: string) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("agent_files", { projectId, agentId })),
+	/**  Writes or removes an agent's files, each opened at the version given. */
+	saveAgentFiles: (projectId: string, agentId: string, changes: AgentChange_Deserialize[]) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("save_agent_files", { projectId, agentId, changes })),
+	/**  Makes a new agent folder from a template. */
+	createAgent: (projectId: string, agentId: string, name: string, template: AgentTemplate) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("create_agent", { projectId, agentId, name, template })),
+	/**  Opens one of an agent's files in its default app, or shows it in Finder. */
+	openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) => typedError<null, AppError>(__TAURI_INVOKE("open_agent_file", { projectId, agentId, path, reveal })),
 	/**  The project's services and whether each is running. */
 	listServices: (projectId: string) => typedError<ServiceInfo_Serialize[], AppError>(__TAURI_INVOKE("list_services", { projectId })),
 	startService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("start_service", { projectId, serviceId })),
@@ -121,6 +129,11 @@ export const commands = {
 	resizeRun: (id: string, cols: number, rows: number) => typedError<null, AppError>(__TAURI_INVOKE("resize_run", { id, cols, rows })),
 	/**  Shows the run's log file in Finder. */
 	revealRunLog: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("reveal_run_log", { id })),
+	/**
+	 *  The report the run kept, for runs of DevSpace's own agents; `None` when it
+	 *  has none (yet).
+	 */
+	runReport: (id: string) => typedError<RunReport | null, AppError>(__TAURI_INVOKE("run_report", { id })),
 };
 
 /** Events */
@@ -131,6 +144,184 @@ export const events = {
 };
 
 /* Types */
+/**
+ *  One file to write (`text`) or remove (`text: None`), with the version the
+ *  editor opened (`missing` for a new file).
+ */
+export type AgentChange = AgentChange_Serialize | AgentChange_Deserialize;
+
+/**
+ *  One file to write (`text`) or remove (`text: None`), with the version the
+ *  editor opened (`missing` for a new file).
+ */
+export type AgentChange_Deserialize = {
+	path: string,
+	version: string,
+	text?: string | null,
+};
+
+/**
+ *  One file to write (`text`) or remove (`text: None`), with the version the
+ *  editor opened (`missing` for a new file).
+ */
+export type AgentChange_Serialize = {
+	path: string,
+	version: string,
+	text: string | null,
+};
+
+export type AgentContext = AgentContext_Serialize | AgentContext_Deserialize;
+
+export type AgentContext_Deserialize = {
+	/**  The Jira ticket the run names, saved as JSON for the agent to read. */
+	ticket?: boolean,
+	/**  The ticket's image attachments (10 MB at most each). */
+	images?: boolean,
+};
+
+export type AgentContext_Serialize = {
+	/**  The Jira ticket the run names, saved as JSON for the agent to read. */
+	ticket: boolean,
+	/**  The ticket's image attachments (10 MB at most each). */
+	images: boolean,
+};
+
+/**  An agent's `agent.json`. */
+export type AgentDef = AgentDef_Serialize | AgentDef_Deserialize;
+
+/**  An agent's `agent.json`. */
+export type AgentDef_Deserialize = {
+	name: string,
+	description?: string | null,
+	/**
+	 *  Where it works: no repository, a read-only worktree of the client's
+	 *  default branch, or a worktree on its own branch for the ticket.
+	 */
+	workspace?: AgentWorkspace,
+	/**  What the runner fetches for it before it starts. */
+	context?: AgentContext_Deserialize,
+	/**
+	 *  Which tools it may use: read-only, or edit (and run the project's npm
+	 *  scripts) in its worktree.
+	 */
+	permissions?: AgentPermissions,
+	/**  Tools it may use beyond its permissions, e.g. `Bash(composer:*)`. */
+	extraTools?: string[],
+	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
+	model?: string | null,
+	effort?: string | null,
+	maxTurns?: number,
+	/**
+	 *  A Claude login made with jira-pickup's `login.sh`; the client's
+	 *  `CLAUDE_ACCOUNT`, else the normal login, when empty.
+	 */
+	account?: string | null,
+	/**
+	 *  Fields its report must start with, e.g. `size` and `cause`, written as
+	 *  `field: value` lines at the top of the report.
+	 */
+	reportFields?: string[],
+};
+
+/**  An agent's `agent.json`. */
+export type AgentDef_Serialize = {
+	name: string,
+	description: string | null,
+	/**
+	 *  Where it works: no repository, a read-only worktree of the client's
+	 *  default branch, or a worktree on its own branch for the ticket.
+	 */
+	workspace: AgentWorkspace,
+	/**  What the runner fetches for it before it starts. */
+	context: AgentContext_Serialize,
+	/**
+	 *  Which tools it may use: read-only, or edit (and run the project's npm
+	 *  scripts) in its worktree.
+	 */
+	permissions: AgentPermissions,
+	/**  Tools it may use beyond its permissions, e.g. `Bash(composer:*)`. */
+	extraTools: string[],
+	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
+	model: string | null,
+	effort: string | null,
+	maxTurns: number,
+	/**
+	 *  A Claude login made with jira-pickup's `login.sh`; the client's
+	 *  `CLAUDE_ACCOUNT`, else the normal login, when empty.
+	 */
+	account: string | null,
+	/**
+	 *  Fields its report must start with, e.g. `size` and `cause`, written as
+	 *  `field: value` lines at the top of the report.
+	 */
+	reportFields: string[],
+};
+
+export type AgentFile = {
+	/**  Relative to the agent's folder, e.g. `helpers/spec-reviewer.md`. */
+	path: string,
+	text: string,
+	/**  Changes whenever the file does; `missing` when it doesn't exist. */
+	version: string,
+};
+
+/**  An agent's files, for the Agent tab. */
+export type AgentFiles = AgentFiles_Serialize | AgentFiles_Deserialize;
+
+/**  An agent's files, for the Agent tab. */
+export type AgentFiles_Deserialize = {
+	id: string,
+	/**  The agent's folder, with the home folder as `~`. */
+	displayDir: string,
+	/**
+	 *  `agent.json` as the form edits it; `None` when the form can't
+	 *  represent it (see `outside`).
+	 */
+	def?: AgentDef_Deserialize | null,
+	/**
+	 *  Why the form can't represent `agent.json`: it was edited outside
+	 *  DevSpace into something that isn't a valid agent.
+	 */
+	outside?: string | null,
+	/**  `agent.json`, `SKILL.md`, then helpers and extra skills by name. */
+	files: AgentFile[],
+	/**  What every run of it gets, whatever its files say. */
+	guardrails: Guardrail[],
+};
+
+/**  An agent's files, for the Agent tab. */
+export type AgentFiles_Serialize = {
+	id: string,
+	/**  The agent's folder, with the home folder as `~`. */
+	displayDir: string,
+	/**
+	 *  `agent.json` as the form edits it; `None` when the form can't
+	 *  represent it (see `outside`).
+	 */
+	def: AgentDef_Serialize | null,
+	/**
+	 *  Why the form can't represent `agent.json`: it was edited outside
+	 *  DevSpace into something that isn't a valid agent.
+	 */
+	outside: string | null,
+	/**  `agent.json`, `SKILL.md`, then helpers and extra skills by name. */
+	files: AgentFile[],
+	/**  What every run of it gets, whatever its files say. */
+	guardrails: Guardrail[],
+};
+
+export type AgentPermissions = "readOnly" | "edit";
+
+/**
+ *  An agent that can't be run as it is: listed on the Agents page with the
+ *  problem, without stopping the project's other agents.
+ */
+export type AgentProblem = {
+	/**  The agent's folder name. */
+	id: string,
+	message: string,
+};
+
 /**  One agent session, as the run page and the tool page list it. */
 export type AgentSession = AgentSession_Serialize | AgentSession_Deserialize;
 
@@ -212,6 +403,15 @@ export type AgentState =
 /**  Its plist is missing, out of date or not loaded. */
 "needsRepair";
 
+/**  What New agent starts from. */
+export type AgentTemplate = 
+/**  No repository and no ticket: a skill and a report. */
+"blank" | 
+/**  A read-only report per ticket, like bug triage. */
+"report" | 
+/**  Works on a ticket in its own branch of a worktree, committing locally. */
+"ticket";
+
 export type AgentView = AgentView_Serialize | AgentView_Deserialize;
 
 export type AgentView_Deserialize = {
@@ -279,6 +479,8 @@ export type AgentView_Serialize = {
 	calls: CallView_Serialize[],
 	tools: ToolView_Serialize[],
 };
+
+export type AgentWorkspace = "none" | "readOnly" | "ticket";
 
 /**
  *  Error returned to the frontend from every command.
@@ -526,6 +728,11 @@ export type EnvVar_Serialize = {
 	comment: string | null,
 };
 
+export type Guardrail = {
+	label: string,
+	detail: string,
+};
+
 export type HistorySettings = {
 	retention: Retention,
 	stats: HistoryStats,
@@ -591,7 +798,7 @@ export type Manifest_Deserialize = {
 	 */
 	root?: string | null,
 	/**  The commands this project offers. At least one. */
-	tools: Tool_Deserialize[],
+	tools?: Tool_Deserialize[],
 	/**
 	 *  Globs, relative to `root`, whose matching file names (without extension)
 	 *  are the client names offered by `client` params, e.g. `clients/*.env`.
@@ -616,6 +823,12 @@ export type Manifest_Deserialize = {
 	 *  wrote them.
 	 */
 	agentLogs?: string | null,
+	/**
+	 *  DevSpace's own runner agents, as a glob of `agent.json` files relative
+	 *  to `root`, e.g. `*\/agent.json`. Each becomes a tool run by DevSpace's
+	 *  runner, named after its folder.
+	 */
+	agents?: string | null,
 	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.
@@ -667,6 +880,12 @@ export type Manifest_Serialize = {
 	 *  wrote them.
 	 */
 	agentLogs: string | null,
+	/**
+	 *  DevSpace's own runner agents, as a glob of `agent.json` files relative
+	 *  to `root`, e.g. `*\/agent.json`. Each becomes a tool run by DevSpace's
+	 *  runner, named after its folder.
+	 */
+	agents: string | null,
 	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.
@@ -833,6 +1052,11 @@ export type Project_Deserialize = {
 	workspaceId: number,
 	manifest?: Manifest_Deserialize | null,
 	errors: string[],
+	/**
+	 *  Runner agents that can't be run as they are (a broken `agent.json`,
+	 *  no `SKILL.md`), without making the project's other agents unusable.
+	 */
+	agentProblems: AgentProblem[],
 	/**  Names matched by the manifest's `clients` globs. */
 	clients: string[],
 };
@@ -855,6 +1079,11 @@ export type Project_Serialize = {
 	workspaceId: number,
 	manifest: Manifest_Serialize | null,
 	errors: string[],
+	/**
+	 *  Runner agents that can't be run as they are (a broken `agent.json`,
+	 *  no `SKILL.md`), without making the project's other agents unusable.
+	 */
+	agentProblems: AgentProblem[],
 	/**  Names matched by the manifest's `clients` globs. */
 	clients: string[],
 };
@@ -965,6 +1194,13 @@ export type RunInputs_Deserialize = {
 export type RunInputs_Serialize = {
 	params: { [key in string]: InputValue },
 	env: { [key in string]: InputValue },
+};
+
+/**  The report a runner agent's run wrote, kept in the run's folder. */
+export type RunReport = {
+	text: string,
+	/**  Only the first 2 MB is sent. */
+	truncated: boolean,
 };
 
 export type RunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | 

@@ -120,6 +120,83 @@ describe("Run page", () => {
   });
 });
 
+describe("A run of DevSpace's own agent", () => {
+  const agentRun = (overrides: Parameters<typeof makeRun>[0] = {}) =>
+    makeRun({
+      projectId: "agents",
+      toolId: "bug-triage",
+      toolName: "Bug triage",
+      argv: ["/Apps/DevSpace", "__agent", "bug-triage", "--client", "FP_BAU", "--target", "DE-1"],
+      ...overrides,
+    });
+  const ended = { status: "succeeded" as const, exitCode: 0, endedAt: new Date().toISOString() };
+
+  beforeEach(() => {
+    resetIpc();
+    ipc.listProjects.mockResolvedValue([makeProject()]);
+  });
+
+  it("opens on the report it kept, with the output a tab away", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    ipc.runReport.mockResolvedValue({
+      text: "size: S\ncause: Rounding\n\n## Summary\n\nIt rounds before the discount.\n",
+      truncated: false,
+    });
+    renderApp(`/runs/${RUN_ID}`);
+
+    expect(await screen.findByRole("heading", { name: "Summary" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Report" })).toHaveAttribute("aria-selected", "true");
+    expect(ipc.runReport).toHaveBeenCalledWith(RUN_ID);
+
+    await user.click(screen.getByRole("tab", { name: "Output" }));
+    expect(screen.getByTestId("terminal")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Summary" })).not.toBeInTheDocument();
+  });
+
+  it("shows the output while it runs, and keeps a picked tab when it ends", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(agentRun());
+    renderApp(`/runs/${RUN_ID}`);
+
+    const output = await screen.findByRole("tab", { name: "Output" });
+    expect(output).toHaveAttribute("aria-selected", "true");
+    expect(ipc.runReport).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("tab", { name: "Report" }));
+    expect(screen.getByText("No report yet")).toBeInTheDocument();
+    await user.click(output);
+
+    ipc.runReport.mockResolvedValue({ text: "## Likely cause\n", truncated: false });
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    act(() => emitRunEvent(RUN_ID, { kind: "status", run: agentRun(ended) }));
+    // A tab was picked, so it stays on the output.
+    await waitFor(() => expect(ipc.runReport).toHaveBeenCalled());
+    expect(output).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "Report" }));
+    expect(await screen.findByRole("heading", { name: "Likely cause" })).toBeInTheDocument();
+  });
+
+  it("says when a finished run wrote no report", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    renderApp(`/runs/${RUN_ID}`);
+
+    await waitFor(() => expect(ipc.runReport).toHaveBeenCalled());
+    expect(screen.getByRole("tab", { name: "Output" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: "Report" }));
+    expect(screen.getByText("This run didn't write one. Its output says why.")).toBeInTheDocument();
+  });
+
+  it("isn't offered for other tools' runs", async () => {
+    ipc.getRun.mockResolvedValue(makeRun(ended));
+    renderApp(`/runs/${RUN_ID}`);
+
+    expect(await screen.findByTestId("terminal")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Report" })).not.toBeInTheDocument();
+    expect(ipc.runReport).not.toHaveBeenCalled();
+  });
+});
+
 describe("Runs page", () => {
   beforeEach(resetIpc);
 

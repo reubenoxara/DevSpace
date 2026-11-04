@@ -1,0 +1,9 @@
+{
+  "name": "Bug triage",
+  "description": "Reads a bug ticket and the code, and reports the likely cause and how big the fix is. Changes nothing.",
+  "workspace": "readOnly",
+  "context": { "ticket": true, "images": true },
+  "permissions": "readOnly",
+  "maxTurns": 40,
+  "reportFields": ["size", "cause"]
+}

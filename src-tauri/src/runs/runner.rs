@@ -131,6 +131,10 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    // DevSpace's own agents keep a copy of their report with the run.
+    if spec.argv.get(1).map(String::as_str) == Some(crate::agents::AGENT_ARG) {
+        cmd.env(crate::agents::run::RUN_DIR_ENV, &run_dir);
+    }
 
     let program = spec.argv.first().cloned().unwrap_or_default();
     let mut child = match pty.slave.spawn_command(cmd) {
@@ -341,6 +345,23 @@ mod tests {
         assert_eq!(r.status, RunStatus::Failed);
         assert_eq!(r.exit_code, Some(3));
         assert!(r.started_at.is_some() && r.ended_at.is_some());
+    }
+
+    #[test]
+    fn tells_only_devspace_agents_where_the_run_folder_is() {
+        let f = fixture();
+        script(&f, "show.sh", "echo \"dir=[$DEVSPACE_RUN_DIR]\"");
+        let agent = create(&f, "r1", &["./show.sh", crate::agents::AGENT_ARG], &[], &[]);
+        let tool = create(&f, "r2", &["./show.sh", "other"], &[], &[]);
+        execute(&f.db_path, "r1").unwrap();
+        execute(&f.db_path, "r2").unwrap();
+        let dir = f.root.join("runs/r1");
+        assert!(
+            fs::read_to_string(agent)
+                .unwrap()
+                .contains(&format!("dir=[{}]", dir.display()))
+        );
+        assert!(fs::read_to_string(tool).unwrap().contains("dir=[]"));
     }
 
     #[test]

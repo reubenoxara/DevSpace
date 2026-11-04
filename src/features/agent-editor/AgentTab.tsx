@@ -1,0 +1,811 @@
+import { useId, useMemo, useState, type ReactNode } from "react";
+import {
+  CircleAlert,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Lock,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { TagInput } from "@/components/ui/tag-input";
+import { toast } from "@/components/ui/toast-store";
+import { CodeEditor } from "@/features/config/CodeEditor";
+import { ConflictBanner } from "@/features/config/ConflictBanner";
+import { DiffView } from "@/features/outputs/DiffView";
+import { IpcError, ipc, type AgentDef, type AgentFiles } from "@/lib/ipc";
+import { cn } from "@/lib/utils";
+import {
+  checkDef,
+  formatAgentJson,
+  helperTemplate,
+  isSlug,
+  sameDef,
+  skillTemplate,
+  unifiedDiff,
+} from "./model";
+import { useAgentFiles, useSaveAgentFiles } from "./queries";
+
+/** A runner agent's own files: its settings, skill, helpers and extra skills. */
+export function AgentTab({ projectId, agentId }: { projectId: string; agentId: string }) {
+  const query = useAgentFiles(projectId, agentId);
+  if (query.isPending) return <Skeleton className="h-96 w-full" />;
+  if (query.error) {
+    return <p className="text-sm text-error">Couldn't read this agent: {query.error.message}</p>;
+  }
+  // A new read (after a save or a reload) starts the editor afresh.
+  const key = query.data.files.map((f) => `${f.path}@${f.version}`).join("|");
+  return (
+    <AgentEditor
+      key={key}
+      projectId={projectId}
+      files={query.data}
+      onReload={() => void query.refetch()}
+    />
+  );
+}
+
+type Change = { path: string; before: string | null; after: string | null };
+
+const SETTINGS = "settings";
+const GUARDRAILS = "guardrails";
+
+function AgentEditor({
+  projectId,
+  files,
+  onReload,
+}: {
+  projectId: string;
+  files: AgentFiles;
+  onReload: () => void;
+}) {
+  const save = useSaveAgentFiles(projectId, files.id);
+  const original = useMemo(() => new Map(files.files.map((f) => [f.path, f])), [files]);
+  const [def, setDef] = useState<AgentDef | null>(files.def);
+  // Edited text by path; `null` is a file to remove.
+  const [drafts, setDrafts] = useState<Record<string, string | null>>({});
+  const [selected, setSelected] = useState(files.def ? SETTINGS : "SKILL.md");
+  const [editorKey, setEditorKey] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
+  const [conflict, setConflict] = useState(false);
+
+  const exists = (path: string) => original.get(path)?.version !== "missing";
+  const textOf = (path: string) =>
+    path in drafts ? (drafts[path] ?? "") : (original.get(path)?.text ?? "");
+
+  const changes: Change[] = [];
+  if (def && files.def && !sameDef(def, files.def)) {
+    changes.push({
+      path: "agent.json",
+      before: original.get("agent.json")?.text ?? null,
+      after: formatAgentJson(def),
+    });
+  }
+  for (const [path, after] of Object.entries(drafts)) {
+    const before = exists(path) ? (original.get(path)?.text ?? null) : null;
+    if (after !== before) changes.push({ path, before, after });
+  }
+  const changedPaths = new Set(changes.map((c) => c.path));
+  const errors = def ? checkDef(def) : {};
+  const invalid = Object.keys(errors).length > 0;
+
+  const docs = [
+    ...files.files.map((f) => f.path).filter((p) => p !== "agent.json"),
+    ...Object.keys(drafts).filter((p) => !original.has(p)),
+  ];
+  const helpers = docs.filter((p) => p.startsWith("helpers/")).sort();
+  const skills = docs.filter((p) => p.startsWith("skills/")).sort();
+
+  const discard = () => {
+    setDef(files.def);
+    setDrafts({});
+    setEditorKey((k) => k + 1);
+    if (!original.has(selected) && selected !== SETTINGS && selected !== GUARDRAILS) {
+      setSelected(files.def ? SETTINGS : "SKILL.md");
+    }
+  };
+
+  const add = (folder: "helpers" | "skills", name: string) => {
+    const path = `${folder}/${name}.md`;
+    setDrafts((d) => ({
+      ...d,
+      [path]: folder === "helpers" ? helperTemplate(name) : skillTemplate(name),
+    }));
+    setSelected(path);
+  };
+
+  const remove = (path: string) => {
+    setDrafts((d) => {
+      const next = { ...d };
+      if (original.has(path) && exists(path)) next[path] = null;
+      else delete next[path];
+      return next;
+    });
+    if (!original.has(path)) setSelected("SKILL.md");
+  };
+
+  const restore = (path: string) =>
+    setDrafts((d) => {
+      const next = { ...d };
+      delete next[path];
+      return next;
+    });
+
+  const submit = () =>
+    save.mutate(
+      changes.map((c) => ({
+        path: c.path,
+        version: original.get(c.path)?.version ?? "missing",
+        text: c.after,
+      })),
+      {
+        onSuccess: () => {
+          setReviewing(false);
+          toast(`Saved ${def?.name ?? files.id}`, { variant: "success" });
+        },
+        onError: (err) => {
+          setReviewing(false);
+          if (err instanceof IpcError && err.error.kind === "conflict") setConflict(true);
+          else toast("Couldn't save", { description: err.message, variant: "error" });
+        },
+      },
+    );
+
+  return (
+    <div className="flex flex-col gap-4">
+      {conflict && <ConflictBanner name="One of the agent's files" onReload={onReload} />}
+      <div className="grid grid-cols-[200px_minmax(0,1fr)] gap-8">
+        <nav aria-label="Agent files" className="flex flex-col gap-4 text-sm">
+          <NavGroup>
+            <NavItem
+              current={selected === SETTINGS}
+              onClick={() => setSelected(SETTINGS)}
+              changed={changedPaths.has("agent.json")}
+              warning={!files.def}
+            >
+              Settings
+            </NavItem>
+            <NavItem
+              current={selected === "SKILL.md"}
+              onClick={() => setSelected("SKILL.md")}
+              changed={changedPaths.has("SKILL.md")}
+            >
+              Skill
+            </NavItem>
+          </NavGroup>
+          <FileGroup
+            title="Helpers"
+            folder="helpers"
+            paths={helpers}
+            selected={selected}
+            drafts={drafts}
+            changed={changedPaths}
+            onSelect={setSelected}
+            onAdd={(name) => add("helpers", name)}
+          />
+          <FileGroup
+            title="Extra skills"
+            folder="skills"
+            paths={skills}
+            selected={selected}
+            drafts={drafts}
+            changed={changedPaths}
+            onSelect={setSelected}
+            onAdd={(name) => add("skills", name)}
+          />
+          <NavGroup>
+            <NavItem current={selected === GUARDRAILS} onClick={() => setSelected(GUARDRAILS)}>
+              <Lock className="size-3.5" strokeWidth={1.5} />
+              Guardrails
+            </NavItem>
+          </NavGroup>
+        </nav>
+
+        <div className="flex min-w-0 flex-col gap-4">
+          {selected === SETTINGS ? (
+            def ? (
+              <SettingsForm def={def} errors={errors} onChange={setDef} />
+            ) : (
+              <EditedOutside projectId={projectId} files={files} />
+            )
+          ) : selected === GUARDRAILS ? (
+            <Guardrails files={files} />
+          ) : (
+            <FilePanel
+              key={`${selected}#${editorKey}`}
+              path={selected}
+              text={textOf(selected)}
+              removed={drafts[selected] === null}
+              changed={changedPaths.has(selected)}
+              isNew={!exists(selected)}
+              onChange={(text) => setDrafts((d) => ({ ...d, [selected]: text }))}
+              onRemove={selected === "SKILL.md" ? undefined : () => remove(selected)}
+              onRestore={() => restore(selected)}
+            />
+          )}
+
+          <div className="flex h-12 items-center justify-between gap-4 border-t border-border pt-3">
+            <span className={cn("text-xs", invalid ? "text-error" : "text-fg-subtle")}>
+              {invalid
+                ? "Fix the settings marked in red before saving."
+                : changes.length
+                  ? `${changes.length} unsaved ${changes.length === 1 ? "change" : "changes"}`
+                  : `Saved in ${files.displayDir}`}
+            </span>
+            <div className="flex items-center gap-2">
+              {changes.length > 0 && (
+                <Button variant="ghost" onClick={discard}>
+                  Discard
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                disabled={!changes.length || invalid || conflict || save.isPending}
+                onClick={() => setReviewing(true)}
+              >
+                Review and save
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <Dialog open={reviewing} onOpenChange={setReviewing}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Save these changes?</DialogTitle>
+            <DialogDescription>
+              {changes.length} {changes.length === 1 ? "file" : "files"} in {files.displayDir}. The
+              next run uses them.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="max-h-[60vh] overflow-y-auto">
+            <DiffView
+              diff={changes.map((c) => unifiedDiff(c.path, c.before, c.after)).join("\n")}
+            />
+          </DialogBody>
+          <DialogFooter>
+            <Button onClick={() => setReviewing(false)}>Cancel</Button>
+            <Button variant="primary" onClick={submit} disabled={save.isPending}>
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function NavGroup({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      {title && <span className="px-2 pb-1 text-xs font-medium text-fg-subtle">{title}</span>}
+      {children}
+    </div>
+  );
+}
+
+function NavItem({
+  current,
+  onClick,
+  changed,
+  warning,
+  removed,
+  children,
+}: {
+  current: boolean;
+  onClick: () => void;
+  changed?: boolean;
+  warning?: boolean;
+  removed?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={current ? "page" : undefined}
+      onClick={onClick}
+      className={cn(
+        "focus-ring flex h-8 items-center gap-2 rounded-sm px-2 text-left text-fg-muted transition-colors hover:bg-bg-hover hover:text-fg",
+        current && "bg-bg-hover text-fg",
+        removed && "line-through",
+      )}
+    >
+      <span className="flex min-w-0 flex-1 items-center gap-2 truncate">{children}</span>
+      {warning && <CircleAlert className="size-3.5 text-warning" strokeWidth={1.5} />}
+      {changed && (
+        <span aria-label="Unsaved" className="size-1.5 shrink-0 rounded-full bg-warning" />
+      )}
+    </button>
+  );
+}
+
+function FileGroup({
+  title,
+  folder,
+  paths,
+  selected,
+  drafts,
+  changed,
+  onSelect,
+  onAdd,
+}: {
+  title: string;
+  folder: "helpers" | "skills";
+  paths: string[];
+  selected: string;
+  drafts: Record<string, string | null>;
+  changed: Set<string>;
+  onSelect: (path: string) => void;
+  onAdd: (name: string) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const taken = paths.includes(`${folder}/${name}.md`);
+  const error = !name
+    ? null
+    : !isSlug(name)
+      ? "Lowercase letters, digits and dashes."
+      : taken
+        ? "That name is taken."
+        : null;
+  const noun = folder === "helpers" ? "helper" : "skill";
+
+  return (
+    <NavGroup title={title}>
+      {paths.map((path) => (
+        <NavItem
+          key={path}
+          current={selected === path}
+          onClick={() => onSelect(path)}
+          changed={changed.has(path)}
+          removed={drafts[path] === null}
+        >
+          <span className="truncate font-mono text-xs">
+            {path.slice(folder.length + 1, -".md".length)}
+          </span>
+        </NavItem>
+      ))}
+      {adding ? (
+        <form
+          className="flex flex-col gap-1 px-1 pt-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!name || error) return;
+            onAdd(name);
+            setName("");
+            setAdding(false);
+          }}
+        >
+          <Input
+            autoFocus
+            aria-label={`New ${noun}'s name`}
+            placeholder={folder === "helpers" ? "spec-reviewer" : "house-style"}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
+            className={cn("h-7 font-mono text-xs", error && "border-error/60")}
+          />
+          {error && <span className="text-xs text-error">{error}</span>}
+        </form>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          className="focus-ring flex h-8 items-center gap-2 rounded-sm px-2 text-left text-fg-subtle transition-colors hover:bg-bg-hover hover:text-fg"
+        >
+          <Plus className="size-3.5" strokeWidth={1.5} />
+          Add {noun}
+        </button>
+      )}
+    </NavGroup>
+  );
+}
+
+const FILE_HINTS: Record<string, string> = {
+  "SKILL.md":
+    "What the agent does. It's run as a skill with the arguments the runner gives it: ticket, images, report and fields.",
+  helpers:
+    "A named helper the agent can hand work to. Its front matter names it and the tools it may use; it runs inside the same guardrails.",
+  skills: "Another skill the agent may use when it needs it, inside the same guardrails.",
+};
+
+function FilePanel({
+  path,
+  text,
+  removed,
+  changed,
+  isNew,
+  onChange,
+  onRemove,
+  onRestore,
+}: {
+  path: string;
+  text: string;
+  removed: boolean;
+  changed: boolean;
+  isNew: boolean;
+  onChange: (text: string) => void;
+  onRemove?: () => void;
+  onRestore: () => void;
+}) {
+  const hint = FILE_HINTS[path] ?? FILE_HINTS[path.split("/")[0]];
+  return (
+    <section aria-label={path} className="flex flex-col gap-3">
+      <header className="flex items-start justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <FileText className="size-4 text-fg-muted" strokeWidth={1.5} />
+            <h3 className="truncate font-mono text-sm text-fg">{path}</h3>
+            {isNew && <Badge variant="success">New</Badge>}
+            {changed && !isNew && !removed && <Badge variant="warning">Unsaved</Badge>}
+          </div>
+          {hint && <p className="text-sm text-fg-muted">{hint}</p>}
+        </div>
+        {removed ? (
+          <Button size="sm" onClick={onRestore}>
+            <RotateCcw strokeWidth={1.5} />
+            Restore
+          </Button>
+        ) : (
+          onRemove && (
+            <Button size="sm" variant="destructive-ghost" onClick={onRemove}>
+              <Trash2 strokeWidth={1.5} />
+              Remove
+            </Button>
+          )
+        )}
+      </header>
+      {removed ? (
+        <p className="rounded-md border border-border bg-bg-subtle px-4 py-6 text-sm text-fg-muted">
+          This file is removed when you save.
+        </p>
+      ) : (
+        <CodeEditor
+          value={text}
+          onChange={onChange}
+          label={path}
+          language="markdown"
+          className="min-h-96"
+        />
+      )}
+    </section>
+  );
+}
+
+const WORKSPACES = [
+  { value: "none", label: "None" },
+  { value: "readOnly", label: "Read-only worktree" },
+  { value: "ticket", label: "Ticket worktree" },
+] as const;
+
+const WORKSPACE_HINTS: Record<AgentDef["workspace"], string> = {
+  none: "No repository: it works in a folder of its own.",
+  readOnly: "A fresh worktree of the client's default branch. It can't change it.",
+  ticket: "A worktree on its own branch for the ticket, where it may commit. Nothing is pushed.",
+};
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+function SettingsForm({
+  def,
+  errors,
+  onChange,
+}: {
+  def: AgentDef;
+  errors: Record<string, string>;
+  onChange: (def: AgentDef) => void;
+}) {
+  const set = (patch: Partial<AgentDef>) => onChange({ ...def, ...patch });
+  const optional = (value: string) => (value.trim() ? value.trim() : null);
+
+  return (
+    <section aria-label="Settings" className="flex max-w-[640px] flex-col gap-6">
+      <Field label="Name" error={errors.name}>
+        {(id) => (
+          <Input
+            id={id}
+            value={def.name}
+            onChange={(e) => set({ name: e.target.value })}
+            className={cn(errors.name && "border-error/60")}
+          />
+        )}
+      </Field>
+      <Field label="Description" hint="Shown on the Tools page and given to the skill.">
+        {(id) => (
+          <Input
+            id={id}
+            value={def.description ?? ""}
+            onChange={(e) => set({ description: e.target.value || null })}
+          />
+        )}
+      </Field>
+      <Field label="Workspace" hint={WORKSPACE_HINTS[def.workspace]}>
+        {() => (
+          <Segmented
+            aria-label="Workspace"
+            value={def.workspace}
+            onValueChange={(workspace) => set({ workspace })}
+            options={[...WORKSPACES]}
+          />
+        )}
+      </Field>
+      <div className="flex flex-col gap-3">
+        <Toggle
+          label="Fetch the ticket"
+          hint="The run names a Jira ticket, and DevSpace saves it as JSON for the agent."
+          checked={def.context.ticket}
+          onChange={(ticket) => set({ context: { ...def.context, ticket } })}
+        />
+        <Toggle
+          label="Fetch its images"
+          hint="Screenshots attached to the ticket, 10 MB at most each."
+          checked={def.context.images}
+          disabled={!def.context.ticket}
+          onChange={(images) => set({ context: { ...def.context, images } })}
+        />
+      </div>
+      <Field
+        label="Permissions"
+        hint={
+          def.permissions === "edit"
+            ? "Read, plus Edit, the project's npm scripts and local git commits in its worktree."
+            : "Read and search only, plus writing its report."
+        }
+      >
+        {() => (
+          <Segmented
+            aria-label="Permissions"
+            value={def.permissions}
+            onValueChange={(permissions) => set({ permissions })}
+            options={[
+              { value: "readOnly", label: "Read-only" },
+              { value: "edit", label: "Edit" },
+            ]}
+          />
+        )}
+      </Field>
+      <Field
+        label="Extra tools"
+        hint="Claude Code permission rules, e.g. Bash(composer:*). The web and timers stay off whatever is listed."
+      >
+        {(id) => (
+          <TagInput
+            id={id}
+            value={def.extraTools}
+            onChange={(extraTools) => set({ extraTools })}
+            placeholder="Bash(composer:*)"
+          />
+        )}
+      </Field>
+      <Field
+        label="Report fields"
+        hint="Lines the report must start with, e.g. size and cause, checked after each run."
+      >
+        {(id) => (
+          <TagInput
+            id={id}
+            value={def.reportFields}
+            onChange={(reportFields) => set({ reportFields })}
+            placeholder="size"
+          />
+        )}
+      </Field>
+      <div className="grid grid-cols-3 gap-4">
+        <Field label="Model">
+          {(id) => (
+            <Input
+              id={id}
+              value={def.model ?? ""}
+              placeholder="Default"
+              onChange={(e) => set({ model: optional(e.target.value) })}
+              className="font-mono"
+            />
+          )}
+        </Field>
+        <Field label="Effort">
+          {(id) => (
+            <Select
+              value={def.effort ?? "default"}
+              onValueChange={(v) => set({ effort: v === "default" ? null : v })}
+            >
+              <SelectTrigger id={id} aria-label="Effort">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">Default</SelectItem>
+                {EFFORTS.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {e}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+        <Field label="Max turns" error={errors.maxTurns}>
+          {(id) => (
+            <Input
+              id={id}
+              type="number"
+              min={1}
+              max={500}
+              value={Number.isNaN(def.maxTurns) ? "" : def.maxTurns}
+              onChange={(e) =>
+                set({ maxTurns: e.target.value === "" ? NaN : Number(e.target.value) })
+              }
+              className={cn("font-mono", errors.maxTurns && "border-error/60")}
+            />
+          )}
+        </Field>
+      </div>
+      <Field
+        label="Claude account"
+        hint="A login made with jira-pickup's login.sh. Empty uses the client's CLAUDE_ACCOUNT, else your normal login."
+      >
+        {(id) => (
+          <Input
+            id={id}
+            value={def.account ?? ""}
+            placeholder="The client's"
+            onChange={(e) => set({ account: optional(e.target.value) })}
+            className="font-mono"
+          />
+        )}
+      </Field>
+    </section>
+  );
+}
+
+function Field({
+  label,
+  hint,
+  error,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  error?: string;
+  children: (id: string) => ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium text-fg">
+        {label}
+      </label>
+      {children(id)}
+      {(error || hint) && (
+        <p className={cn("text-xs", error ? "text-error" : "text-fg-muted")}>{error ?? hint}</p>
+      )}
+    </div>
+  );
+}
+
+function Toggle({
+  label,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-3">
+      <Switch
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+        className="mt-0.5"
+      />
+      <div className="flex flex-col gap-0.5">
+        <label
+          htmlFor={id}
+          className={cn("text-sm font-medium text-fg", disabled && "text-fg-subtle")}
+        >
+          {label}
+        </label>
+        <p className="text-xs text-fg-muted">{hint}</p>
+      </div>
+    </div>
+  );
+}
+
+function EditedOutside({ projectId, files }: { projectId: string; files: AgentFiles }) {
+  const open = (reveal: boolean) =>
+    void ipc
+      .openAgentFile(projectId, files.id, "agent.json", reveal)
+      .catch((err: Error) =>
+        toast("Couldn't open agent.json", { description: err.message, variant: "error" }),
+      );
+  return (
+    <section
+      aria-label="Settings"
+      className="flex flex-col gap-4 rounded-md border border-warning/40 bg-warning/5 px-5 py-4"
+    >
+      <div className="flex items-start gap-3">
+        <CircleAlert className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.5} />
+        <div className="flex flex-col gap-1">
+          <h3 className="text-sm font-medium text-fg">Edited outside DevSpace</h3>
+          <p className="text-sm text-fg-muted">
+            This agent.json isn't something the form can show, so DevSpace won't overwrite it. Fix
+            it in your editor; the form comes back once it's valid.
+          </p>
+          <code className="mt-1 font-mono text-xs break-words text-fg-subtle">{files.outside}</code>
+        </div>
+      </div>
+      <div className="flex gap-2 pl-7">
+        <Button size="sm" onClick={() => open(false)}>
+          <ExternalLink strokeWidth={1.5} />
+          Open
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => open(true)}>
+          <FolderOpen strokeWidth={1.5} />
+          Show in Finder
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function Guardrails({ files }: { files: AgentFiles }) {
+  return (
+    <section aria-label="Guardrails" className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-base font-semibold tracking-tight">Guardrails</h3>
+        <p className="text-sm text-fg-muted">
+          Every run gets these, whatever the agent's files say. They're part of DevSpace's runner,
+          not the agent, so they can't be changed here.
+        </p>
+      </div>
+      <ul className="divide-y divide-border rounded-md border border-border bg-bg-subtle">
+        {files.guardrails.map((g) => (
+          <li key={g.label} className="flex items-start gap-3 px-4 py-3">
+            <Lock className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" strokeWidth={1.5} />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-medium text-fg">{g.label}</span>
+              <span
+                className={cn(
+                  "text-sm break-words text-fg-muted",
+                  (g.label === "Tools" || g.label === "Never allowed") && "font-mono text-xs",
+                )}
+              >
+                {g.detail}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

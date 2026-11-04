@@ -313,6 +313,7 @@ mod tests {
             workspace_id: 1,
             manifest: None,
             errors: Vec::new(),
+            agent_problems: Vec::new(),
             clients: Vec::new(),
         }
     }

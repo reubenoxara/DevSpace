@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { makeAgentFiles } from "@/test/fixtures";
+import { checkDef, formatAgentJson, slugify, unifiedDiff } from "./model";
+import bugTriage from "../../../agents/bug-triage/agent.json?raw";
+
+describe("agent.json", () => {
+  it("writes the bundled Bug triage back exactly as it is", () => {
+    expect(formatAgentJson(JSON.parse(bugTriage))).toBe(bugTriage);
+    expect(formatAgentJson(makeAgentFiles().def!)).toBe(makeAgentFiles().files[0].text);
+  });
+
+  it("adds optional settings only when they're set", () => {
+    const def = { ...makeAgentFiles().def!, model: "opus", extraTools: ["Bash(composer:*)"] };
+    const text = formatAgentJson(def);
+    expect(text).toContain('  "extraTools": ["Bash(composer:*)"],\n  "model": "opus",\n');
+    expect(text).not.toContain("effort");
+    expect(JSON.parse(text)).toMatchObject({ model: "opus", maxTurns: 40 });
+  });
+
+  it("checks the name and max turns", () => {
+    const def = makeAgentFiles().def!;
+    expect(checkDef(def)).toEqual({});
+    expect(Object.keys(checkDef({ ...def, name: " ", maxTurns: 0 }))).toEqual(["name", "maxTurns"]);
+    expect(checkDef({ ...def, maxTurns: NaN }).maxTurns).toBeDefined();
+  });
+
+  it("makes ids from names", () => {
+    expect(slugify("Release notes (v2)")).toBe("release-notes-v2");
+  });
+});
+
+describe("unifiedDiff", () => {
+  it("shows changed lines with three lines of context", () => {
+    const before = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].join("\n") + "\n";
+    const after = before.replace("e\n", "E\n");
+    expect(unifiedDiff("x.md", before, after).split("\n")).toEqual([
+      "diff --git a/x.md b/x.md",
+      "--- a/x.md",
+      "+++ b/x.md",
+      "@@ -2,7 +2,7 @@",
+      " b",
+      " c",
+      " d",
+      "-e",
+      "+E",
+      " f",
+      " g",
+      " h",
+    ]);
+  });
+
+  it("shows new and removed files whole", () => {
+    expect(unifiedDiff("n.md", null, "one\ntwo\n")).toContain(
+      "--- /dev/null\n+++ b/n.md\n@@ -0,0 +1,2 @@\n+one\n+two",
+    );
+    expect(unifiedDiff("n.md", "one\n", null)).toContain("+++ /dev/null\n@@ -1,1 +0,0 @@\n-one");
+  });
+});

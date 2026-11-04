@@ -48,8 +48,8 @@ impl Watcher {
     }
 }
 
-/// Manifests and `.env` files (client lists come from them), outside folders
-/// the scanner skips anyway.
+/// Manifests, `.env` files (client lists come from them) and runner agents'
+/// `agent.json` (each is a tool), outside folders the scanner skips anyway.
 fn is_relevant(path: &Path) -> bool {
     let skipped = path.components().any(|c| match c {
         Component::Normal(name) => {
@@ -64,6 +64,7 @@ fn is_relevant(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| is_manifest_name(&n.to_string_lossy()))
         || path.extension().is_some_and(|e| e == "env")
+        || path.file_name().is_some_and(|n| n == "agent.json")
 }
 
 #[cfg(test)]
@@ -80,6 +81,9 @@ mod tests {
         )));
         assert!(is_relevant(Path::new(
             "/w/Agents/jira-pickup/clients/fp.env"
+        )));
+        assert!(is_relevant(Path::new(
+            "/w/DevSpace/agents/bug-triage/agent.json"
         )));
         assert!(!is_relevant(Path::new(
             "/w/Agents/jira-pickup/logs/run.log"
