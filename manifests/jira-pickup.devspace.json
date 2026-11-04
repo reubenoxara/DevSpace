@@ -133,5 +133,6 @@
     }
   ],
   "worktrees": "worktrees/*",
+  "agentLogs": "logs/*.jsonl",
   "private": ["accounts"]
 }

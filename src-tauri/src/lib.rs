@@ -43,6 +43,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::outputs::worktree_diff,
             commands::outputs::show_output,
             commands::outputs::open_url,
+            commands::agentlogs::list_agent_sessions,
             commands::services::list_services,
             commands::services::start_service,
             commands::services::stop_service,
@@ -162,6 +163,7 @@ pub fn run() {
             app.manage(shell_env::ShellEnv::default());
             app.manage(runs::launch::InputPipes::default());
             app.manage(runs::launch::Streams::default());
+            app.manage(agentlogs::sessions::AgentLogs::default());
             app.manage(services::Services::with_records(service_records));
             commands::watch_workspaces(app.handle())?;
             app.manage(commands::app::PendingNavigation::default());

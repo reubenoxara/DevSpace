@@ -83,6 +83,9 @@ pub fn validate(m: &Manifest) -> Vec<String> {
     for (i, output) in m.outputs.iter().enumerate() {
         check_glob(&output.glob, &format!("outputs[{i}].glob"), &mut issues);
     }
+    if let Some(pattern) = &m.agent_logs {
+        check_glob(pattern, "agentLogs", &mut issues);
+    }
     for (i, path) in m.private.iter().enumerate() {
         let at = format!("private[{i}]");
         if !is_relative(path)
@@ -667,9 +670,11 @@ mod tests {
     fn paths_must_be_relative_and_private_paths_stay_inside() {
         let mut m = minimal();
         m["outputs"] = json!([{ "label": "Reports", "glob": "/tmp/*.md" }]);
+        m["agentLogs"] = json!("~/logs/*.jsonl");
         m["private"] = json!(["../other"]);
         let issues = issues_for(m);
         assert_issue(&issues, "outputs[0].glob: must be a relative path");
+        assert_issue(&issues, "agentLogs: must be a relative path");
         assert_issue(&issues, "private[0]: must be a path inside `root`");
     }
 

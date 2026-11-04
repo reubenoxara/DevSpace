@@ -82,6 +82,7 @@ export function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
     outputs: [],
     services: [],
     worktrees: null,
+    agentLogs: null,
     private: ["accounts"],
     ...overrides,
   };

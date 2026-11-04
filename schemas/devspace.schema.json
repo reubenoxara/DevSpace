@@ -12,6 +12,14 @@
       ],
       "default": null
     },
+    "agentLogs": {
+      "description": "Claude Code's `stream-json` logs of the agent's sessions (written with\n`--output-format stream-json --verbose`), as a glob relative to `root`,\ne.g. `logs/*.jsonl`. Shown in the Agent view, matched to the runs that\nwrote them.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "clients": {
       "description": "Globs, relative to `root`, whose matching file names (without extension)\nare the client names offered by `client` params, e.g. `clients/*.env`.",
       "type": "array",

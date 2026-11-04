@@ -246,14 +246,14 @@ A live, replayable view of an agent run: who handed what to whom, how many token
 
 The viewer design comes from the handover `~/Documents/Agent graph viewer build handover.md` (2026-11-03). Its graph, inspector, playhead and live/replay design are adopted below. Its data layer (instrumenting the agent with OpenTelemetry, a Node collector, SQLite and Server-Sent Events) is not: the agents are Bash scripts running Claude Code headless (`claude -p`), so their prompt assembly can't be hooked, and Claude Code already writes a complete event log while the agent runs.
 
-**The data is already there.** Every session writes Claude Code's `stream-json` log (`logs/*.jsonl` in jira-pickup and code-review), with:
+**The data is already there,** for code-review: every session writes Claude Code's `stream-json` log (`logs/*.jsonl`), with:
 
 - sub-agent spawns (`Agent` tool calls, with the task given), and every later line tagged with its sub-agent (`parent_tool_use_id`)
 - token usage on every model call (input, cache read, cache creation, output)
 - timestamps on most lines, tool calls and their results, refused permissions, rate-limit events
 - a closing result with cost, turns, duration and `subagent_stats`
 
-On 2026-11-03 there were 59 logs: 55 finished sessions, $235.98, 142 refused permissions, 2 errors and 3 rejections on the five-hour rate limit. Runs are 80–380 lines long. DevSpace shows none of it yet.
+On 2026-11-04 there were 40 of them: 40 finished sessions costing $98.60 in all, 22 with sub-agents, 2 turned away by the rate limit. Runs are 80–380 lines long. (An earlier count of $235.98 over 55 sessions added up every result line, but a log repeats its session's running total in each one.) jira-pickup's older `logs/*.log` are not this: until 2026-11-04 `agent-pickup.sh` ran `claude -p` with the default text output, so they hold only the agent's final answer. It writes `stream-json` from then on.
 
 **How the handover's concepts map onto the logs:**
 
@@ -283,9 +283,10 @@ Anything the estimate can't place is shown as unattributed, never hidden. Cached
 Tasks:
 
 - [x] **Gate first.** Parse logs (below) and add an ignored test, `agentlogs::tests::real_attribution`, that prints for each of the 10 most recent real runs only the estimate's error against the reported totals (no content). Go on if the median is within 10% and no run is worse than 25%. If not, show exact totals and growth only, without the breakdown, and say so in the view. **Passed on 2026-11-04** (see below)
-- [ ] Manifest field `agentLogs` (e.g. `"logs/*.jsonl"`) on a project, validated like `outputs` and never matching a `private` path
-- [ ] `src-tauri/src/agentlogs/`: parse a log leniently into a session (agents, spawns, handoffs, model calls, tool calls, refusals, rate-limit events, the result line); skip unknown lines and fields and keep `claude_code_version`. Parsed sessions are kept in memory and reparsed when the file's size or modification time changes; no new tables, and no snapshots, at 80–380 lines a run (add snapshots only if seeking gets slow)
-- [ ] Match logs to runs by the ticket key and time in the file name and the run's start and end. Logs from runs started outside DevSpace (terminal, review UI) are listed as sessions of the tool without a run
+- [x] Manifest field `agentLogs` (e.g. `"logs/*.jsonl"`) on a project, validated like `outputs` and never matching a `private` path
+- [x] `src-tauri/src/agentlogs/`: parse a log leniently into a session (agents, spawns, handoffs, model calls, tool calls, refusals, rate-limit events, the result line); skip unknown lines and fields and keep `claude_code_version`. Parsed sessions are kept in memory and reparsed when the file's size or modification time changes; no new tables, and no snapshots, at 80–380 lines a run (add snapshots only if seeking gets slow)
+- [x] Match logs to runs by the ticket key and time in the file name and the run's start and end. Logs from runs started outside DevSpace (terminal, review UI) are listed as sessions of the tool without a run
+- [x] jira-pickup writes `stream-json` too, so its sessions can be watched: `agent-pickup.sh` in the Agents repo runs with `--output-format stream-json --verbose` into `logs/<…>.jsonl`, and writes the agent's final answer and any errors next to it as `.log` (so the Logs output still reads as before); `agentLogs: "logs/*.jsonl"` in its manifest
 - [ ] Mask secret values from the tool's dotenv `configFiles` in any log text sent to the UI, as run output is. Logs hold client code and ticket text: shown in the app, never sent anywhere, never deleted by DevSpace (their retention belongs to the tools)
 - [ ] **Graph** (the handover's spec), as a tab of the run page beside the terminal:
   - One node per role, not per instance ("Researcher ×3"), showing the role, instance count, status ("2/4 active", "4 done", "waiting 12s") and a stacked context gauge for its busiest instance. States: active, waiting on a human, done, and not spawned yet (dashed outline)
@@ -313,6 +314,10 @@ Decisions made while building it:
 - The gate passed (2026-11-04). `src-tauri/src/agentlogs/` parses a log into its agents (sub-agents by `parent_tool_use_id`, each message's usage counted once although Claude Code repeats it on every content block), handoffs, model calls, refusals (reported as they happen and again in the result, kept once), rate-limit events and the result. Of 39 finished runs with more than one model call, the ratio was fitted on the 29 older ones, giving 2.2 characters per token (`CHARS_PER_TOKEN`), and judged on the 10 newest: median error 2.4%, worst run 6.7%. At the 2.5 first tried, the same 10 runs gave 7.4% and 11.7%.
 - The breakdown gets a sixth part, `own`: the agent's own text and tool calls, which stay in its context and would otherwise be unattributed. Text passed into an agent before its first model call counts as its task; after that, as `data`. Earlier turns' thinking isn't counted.
 - The fixtures are synthetic logs in `src-tauri/tests/fixtures/agentlogs/` (one agent, sub-agents, refusals with a rate-limit warning, and a log cut off mid-line).
+- `agentLogs` is one glob, like `worktrees`, listed with the Outputs tab's walker, so `private` folders are never entered; symlinked logs are refused. code-review's manifest sets `logs/*.jsonl` (its `logs/.claude-settings-*.json` don't match). `agentlogs::sessions::AgentLogs` caches each parsed log by path until its size or modification time changes: 40 real logs list in about 0.5 s, then in 1 ms from the cache.
+- A session belongs to the run that was going when its first timestamp was written (Claude Code's timestamps and the run's `started_at`/`ended_at` have the same format, so they compare as text). When several runs were going, the newest whose inputs or command name the log's ticket or `pr<n>` wins, else the newest. A run that was lost has an end time, so it can't claim later sessions. One run can have several sessions (a pickup with `MAX` above 1).
+- A log keeps its session's running cost and turns in every result line, so only the last one counts.
+- `list_agent_sessions(projectId, runId)` returns each session's summary (ticket, times, run, cost, turns, agents, model calls, peak context, refusals, rate-limited), never log text; the text, masked, comes with the view.
 
 **Done when:** the attribution gate is passed (or the breakdown is dropped and the view says why); a code-review run that spawned sub-agents replays with its orchestrator, its helpers, the tokens on each edge and its cost; a running review can be followed live; seeking on the longest real log is instant and nothing moves while scrubbing; and every existing log appears in Spend.
 

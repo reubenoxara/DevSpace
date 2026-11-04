@@ -218,6 +218,35 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Run>> {
     .optional()
 }
 
+/// When a run was going, for matching the agent logs it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunWindow {
+    pub id: String,
+    pub started_at: String,
+    /// `None` while it's still going.
+    pub ended_at: Option<String>,
+    /// Its inputs and command, to tell apart runs going at the same time.
+    pub text: String,
+}
+
+/// Every started run of a project, newest first.
+pub fn windows(conn: &Connection, project_id: &str) -> rusqlite::Result<Vec<RunWindow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, started_at, ended_at, inputs_json || ' ' || argv_json FROM runs
+         WHERE project_id = ?1 AND started_at IS NOT NULL
+         ORDER BY started_at DESC",
+    )?;
+    stmt.query_map([project_id], |row| {
+        Ok(RunWindow {
+            id: row.get(0)?,
+            started_at: row.get(1)?,
+            ended_at: row.get(2)?,
+            text: row.get(3)?,
+        })
+    })?
+    .collect()
+}
+
 /// Which runs to list. Empty fields don't filter.
 #[derive(Debug, Default, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

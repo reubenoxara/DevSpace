@@ -32,6 +32,11 @@ export const commands = {
 	showOutput: (projectId: string, target: OutputTarget, id: string, showIn: ShowIn) => typedError<null, AppError>(__TAURI_INVOKE("show_output", { projectId, target, id, showIn })),
 	/**  Opens a link from a report in the default browser. Web links only. */
 	openUrl: (url: string) => typedError<null, AppError>(__TAURI_INVOKE("open_url", { url })),
+	/**
+	 *  A project's agent sessions, newest first, each matched to the run that
+	 *  wrote it. With `run_id`, only that run's sessions.
+	 */
+	listAgentSessions: (projectId: string, runId: string | null) => typedError<AgentSession_Serialize[], AppError>(__TAURI_INVOKE("list_agent_sessions", { projectId, runId })),
 	/**  The project's services and whether each is running. */
 	listServices: (projectId: string) => typedError<ServiceInfo_Serialize[], AppError>(__TAURI_INVOKE("list_services", { projectId })),
 	startService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("start_service", { projectId, serviceId })),
@@ -120,6 +125,65 @@ export const events = {
 };
 
 /* Types */
+/**  One agent session, as the run page and the tool page list it. */
+export type AgentSession = AgentSession_Serialize | AgentSession_Deserialize;
+
+/**  One agent session, as the run page and the tool page list it. */
+export type AgentSession_Deserialize = {
+	/**  The log's path relative to the project's root, which names it. */
+	id: string,
+	/**  The ticket key in the log's name, e.g. `DE-3215` or `NOTICKET-154`. */
+	ticket?: string | null,
+	startedAt?: string | null,
+	endedAt?: string | null,
+	/**  The DevSpace run that wrote it; `None` for sessions started elsewhere. */
+	runId?: string | null,
+	/**
+	 *  Whether the log has its closing result: `false` while the session is
+	 *  going, or when it was cut off.
+	 */
+	finished: boolean,
+	isError: boolean,
+	costUsd?: number | null,
+	turns?: number | null,
+	/**  The main agent and its sub-agents. */
+	agents: number,
+	modelCalls: number,
+	/**  The largest context any of its model calls had, in tokens. */
+	peakContext: number,
+	refusals: number,
+	/**  Whether a model call was turned away by a rate limit. */
+	rateLimited: boolean,
+};
+
+/**  One agent session, as the run page and the tool page list it. */
+export type AgentSession_Serialize = {
+	/**  The log's path relative to the project's root, which names it. */
+	id: string,
+	/**  The ticket key in the log's name, e.g. `DE-3215` or `NOTICKET-154`. */
+	ticket: string | null,
+	startedAt: string | null,
+	endedAt: string | null,
+	/**  The DevSpace run that wrote it; `None` for sessions started elsewhere. */
+	runId: string | null,
+	/**
+	 *  Whether the log has its closing result: `false` while the session is
+	 *  going, or when it was cut off.
+	 */
+	finished: boolean,
+	isError: boolean,
+	costUsd: number | null,
+	turns: number | null,
+	/**  The main agent and its sub-agents. */
+	agents: number,
+	modelCalls: number,
+	/**  The largest context any of its model calls had, in tokens. */
+	peakContext: number,
+	refusals: number,
+	/**  Whether a model call was turned away by a rate limit. */
+	rateLimited: boolean,
+};
+
 export type AgentState = 
 /**  Loaded, and its plist is what DevSpace would write now. */
 "loaded" | 
@@ -409,6 +473,13 @@ export type Manifest_Deserialize = {
 	 */
 	worktrees?: string | null,
 	/**
+	 *  Claude Code's `stream-json` logs of the agent's sessions (written with
+	 *  `--output-format stream-json --verbose`), as a glob relative to `root`,
+	 *  e.g. `logs/*.jsonl`. Shown in the Agent view, matched to the runs that
+	 *  wrote them.
+	 */
+	agentLogs?: string | null,
+	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.
 	 */
@@ -452,6 +523,13 @@ export type Manifest_Serialize = {
 	 *  reads them: branch, commits ahead of the base, and the diff.
 	 */
 	worktrees: string | null,
+	/**
+	 *  Claude Code's `stream-json` logs of the agent's sessions (written with
+	 *  `--output-format stream-json --verbose`), as a glob relative to `root`,
+	 *  e.g. `logs/*.jsonl`. Shown in the Agent view, matched to the runs that
+	 *  wrote them.
+	 */
+	agentLogs: string | null,
 	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.

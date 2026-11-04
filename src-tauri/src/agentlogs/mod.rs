@@ -1,16 +1,18 @@
-//! Agent logs: Claude Code's `stream-json` log of an agent session
-//! (`logs/*.jsonl` in jira-pickup and code-review), read into the agents it
-//! ran, what they handed each other, their model calls and what they were
-//! refused. Logs hold client code and ticket text: they're shown in the app and
-//! never sent anywhere. Everything here only reads.
+//! Agent logs: Claude Code's `stream-json` log of an agent session (a
+//! manifest's `agentLogs`, e.g. code-review's `logs/*.jsonl`), read into the
+//! agents it ran, what they handed each other, their model calls and what they
+//! were refused. Logs hold client code and ticket text: they're shown in the
+//! app and never sent anywhere. Everything here only reads.
 //!
 //! Each model call's context size is exact, but the logs don't say what it was
 //! made of. The breakdown is an estimate: an agent's first call is its
 //! instructions and task, and everything added to its conversation after that
 //! is counted at [`CHARS_PER_TOKEN`].
 
-// The Agent view uses this next; until then only the tests do.
+// The Agent view uses the breakdown next; until then only the tests do.
 #![cfg_attr(not(test), allow(dead_code))]
+
+pub mod sessions;
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,6 +31,10 @@ const DEFAULT_ROLE: &str = "general-purpose";
 pub struct Session {
     pub session_id: Option<String>,
     pub claude_code_version: Option<String>,
+    /// The first and last timestamps in the log, as Claude Code writes them
+    /// (`2026-11-03T10:00:01.000Z`).
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
     /// The main agent first, then sub-agents in the order they were spawned.
     pub agents: Vec<Agent>,
     pub refusals: Vec<Refusal>,
@@ -205,6 +211,8 @@ impl Parser {
             session: Session {
                 session_id: None,
                 claude_code_version: None,
+                started_at: None,
+                ended_at: None,
                 agents: vec![main],
                 refusals: Vec::new(),
                 rate_limits: Vec::new(),
@@ -226,6 +234,12 @@ impl Parser {
             self.session.unreadable_lines += 1;
             return;
         };
+        if let Some(at) = v["timestamp"].as_str() {
+            if self.session.started_at.is_none() {
+                self.session.started_at = Some(at.to_string());
+            }
+            self.session.ended_at = Some(at.to_string());
+        }
         match v["type"].as_str() {
             Some("system") => self.system(&v),
             Some("assistant") => self.assistant(&v),
@@ -455,6 +469,8 @@ mod tests {
         let s = parse(SINGLE);
         assert_eq!(s.session_id.as_deref(), Some("s-1"));
         assert_eq!(s.claude_code_version.as_deref(), Some("2.1.0"));
+        assert_eq!(s.started_at.as_deref(), Some("2026-11-03T10:00:01.000Z"));
+        assert_eq!(s.ended_at.as_deref(), Some("2026-11-03T10:00:03.000Z"));
         assert_eq!(s.agents.len(), 1);
         let main = &s.agents[0];
         assert_eq!(main.role, "main");

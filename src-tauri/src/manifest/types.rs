@@ -46,6 +46,12 @@ pub struct Manifest {
     /// reads them: branch, commits ahead of the base, and the diff.
     #[serde(default)]
     pub worktrees: Option<String>,
+    /// Claude Code's `stream-json` logs of the agent's sessions (written with
+    /// `--output-format stream-json --verbose`), as a glob relative to `root`,
+    /// e.g. `logs/*.jsonl`. Shown in the Agent view, matched to the runs that
+    /// wrote them.
+    #[serde(default)]
+    pub agent_logs: Option<String>,
     /// Paths, relative to `root`, that DevSpace must never open, list or index,
     /// e.g. `accounts`.
     #[serde(default)]

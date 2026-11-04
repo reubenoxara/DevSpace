@@ -78,6 +78,7 @@ src-tauri/
   src/envfile/            reading and writing dotenv files without losing comments or order
   src/config/             the Config tab's files: listing configFiles, masked dotenv views, saving, new clients, JSON
   src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
+  src/agentlogs/          Claude Code's stream-json agent logs: parsing and the context estimate (mod.rs), listing, caching and matching sessions to runs (sessions.rs)
   src/services/           manifest services: free port, process group, ready check, link from output, stop on quit
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations
@@ -101,7 +102,7 @@ A manifest has `id` (unique across workspaces), `name`, `description`, `root` an
 - `tools`: each with `id`, `name`, `kind` (`script` or `agent`), `description`, `command`, `cwd`, `params`, `env`, `setEnv` (fixed variables), `interactive` (needs the terminal) and `confirm` (a warning DevSpace shows and asks about before every run, for destructive tools).
 - `command` is an argv array run without a shell. `{name}` is replaced by a param's value; a plain argument whose placeholder is empty is dropped. A nested array is a group, e.g. `["--only", "{only}"]`, dropped when empty and repeated for each value of a `multiple` param. Booleans insert their `flag` when on.
 - `params` and `env` are typed inputs: `string`, `number`, `boolean`, `enum` (with `options`), `client` (names from the project's `clients` globs, matched case-insensitively) or `file` (with a suggestion `glob`), each optionally `required`, `multiple` and with a `default`. Env inputs set the variable; a boolean sets it to `1`.
-- `clients`, `configFiles`, `outputs`, `services` (long-running processes; `port.env` gets a free port, `urlPattern` finds a tokenised link in their output), `worktrees` (the agent's git worktree folders, e.g. `worktrees/*`) and `private`.
+- `clients`, `configFiles`, `outputs`, `services` (long-running processes; `port.env` gets a free port, `urlPattern` finds a tokenised link in their output), `worktrees` (the agent's git worktree folders, e.g. `worktrees/*`), `agentLogs` (Claude Code's `stream-json` session logs, e.g. `logs/*.jsonl`) and `private`.
 
 Validation reports every problem as `field.path: message` (e.g. `tools[0].params[1].flag: …`), including placeholders that aren't declared, params that aren't used, and programs given as paths (`./run.sh`) that are missing or not executable. A project with any error is listed with its errors and none of its tools can be opened.
 

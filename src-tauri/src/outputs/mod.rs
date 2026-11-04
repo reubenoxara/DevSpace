@@ -136,7 +136,7 @@ pub(crate) fn is_private(path: &Path, private: &[PathBuf]) -> bool {
 }
 
 /// Paths relative to `root` matching `pattern`, and whether the list was cut short.
-fn walk(root: &Path, pattern: &str, private: &[PathBuf]) -> (Vec<String>, bool) {
+pub(crate) fn walk(root: &Path, pattern: &str, private: &[PathBuf]) -> (Vec<String>, bool) {
     let Ok(matcher) = glob::Pattern::new(pattern) else {
         return (Vec::new(), false);
     };
