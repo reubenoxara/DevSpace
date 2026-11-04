@@ -73,6 +73,8 @@ impl Connector {
             Connector::FigmaImage => "Frame images",
             Connector::ConfluencePage => "Pages",
             Connector::ConfluenceSearch => "Search",
+            Connector::SlackThread => "Threads",
+            Connector::SlackChannel => "Channels",
         }
     }
 
@@ -94,6 +96,8 @@ impl Connector {
             Connector::FigmaImage => "A frame drawn as a PNG.",
             Connector::ConfluencePage => "A page's text, with its space, parents and version.",
             Connector::ConfluenceSearch => "Pages matching a CQL search or words.",
+            Connector::SlackThread => "A thread's messages, with who wrote them, by its link.",
+            Connector::SlackChannel => "A channel's recent messages, by its name, id or link.",
         }
     }
 
@@ -109,6 +113,7 @@ impl Connector {
             Connector::ConfluencePage => {
                 Some("Confluence pages the ticket links, on the client's site.")
             }
+            Connector::SlackThread => Some("Slack threads the ticket links."),
             _ => None,
         }
     }
@@ -131,6 +136,11 @@ fn about(service: Service) -> (&'static str, &'static str, &'static str) {
             "The client's Confluence: pages and searches, with the same Atlassian login as Jira.",
             "JIRA_EMAIL and JIRA_API_TOKEN in the client's settings, and CONFLUENCE_URL, or JIRA_URL with /wiki added.",
         ),
+        Service::Slack => (
+            "Slack",
+            "The client's Slack: a thread or a channel's recent messages, never posting.",
+            "SLACK_TOKEN in the client's settings: a Slack app's token with read scopes only (channels:history, groups:history, channels:read, groups:read, users:read).",
+        ),
         Service::Figma => (
             "Figma",
             "Figma files and frames: their layers, text and layout, or a frame as an image.",
@@ -146,6 +156,7 @@ pub fn needs(service: Service) -> &'static [&'static str] {
         Service::Github => &["REPO_DIR"],
         Service::Figma => &["FIGMA_TOKEN"],
         Service::Confluence => &["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+        Service::Slack => &["SLACK_TOKEN"],
     }
 }
 
@@ -261,6 +272,14 @@ pub fn test(m: &Manifest, root: &Path, service: Service, client: &str) -> Result
                 me["displayName"].as_str().unwrap_or("someone")
             ))
         }
+        Service::Slack => {
+            let me = json(live.slack("auth.test", &[])?);
+            Ok(format!(
+                "Signed in to Slack ({}) as {}.",
+                me["team"].as_str().unwrap_or("a workspace"),
+                me["user"].as_str().unwrap_or("someone")
+            ))
+        }
         Service::Figma => {
             let me = json(live.figma("/v1/me", &[])?);
             Ok(format!(
@@ -307,7 +326,8 @@ mod tests {
                 Service::Jira,
                 Service::Github,
                 Service::Figma,
-                Service::Confluence
+                Service::Confluence,
+                Service::Slack
             ]
         );
         let jira = &lib[0];

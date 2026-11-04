@@ -186,6 +186,15 @@ export const CONNECTOR_GROUPS: {
       { id: "confluenceSearch", label: "Search" },
     ],
   },
+  {
+    id: "slack",
+    service: "Slack",
+    hint: "With the client's SLACK_TOKEN (read scopes only).",
+    reads: [
+      { id: "slackThread", label: "Threads" },
+      { id: "slackChannel", label: "Channels" },
+    ],
+  },
 ];
 
 const CONNECTOR_ORDER = CONNECTOR_GROUPS.flatMap((g) => g.reads.map((r) => r.id));
@@ -200,6 +209,7 @@ export const CAN_BE_BEFORE: AgentConnector[] = [
   "figmaNode",
   "figmaImage",
   "confluencePage",
+  "slackThread",
 ];
 
 /** The reads an agent uses, in the canonical order. */

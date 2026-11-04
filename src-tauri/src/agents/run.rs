@@ -1273,6 +1273,11 @@ fn connector_repo(
                 .map_err(|_| "Set CONFLUENCE_URL (or JIRA_URL) for the Confluence reads.")?;
         }
     }
+    if uses(Service::Slack) {
+        client
+            .var("SLACK_TOKEN")
+            .map_err(|_| "Set SLACK_TOKEN in the client's settings for the Slack reads.")?;
+    }
     if uses(Service::Figma) {
         client
             .var("FIGMA_TOKEN")

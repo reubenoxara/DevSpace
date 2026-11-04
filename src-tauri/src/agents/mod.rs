@@ -320,10 +320,14 @@ pub enum Connector {
     ConfluencePage,
     /// Pages matching a Confluence search (CQL or words).
     ConfluenceSearch,
+    /// A Slack thread, by its link.
+    SlackThread,
+    /// A Slack channel's recent messages.
+    SlackChannel,
 }
 
 impl Connector {
-    pub const ALL: [Connector; 12] = [
+    pub const ALL: [Connector; 14] = [
         Connector::JiraIssue,
         Connector::JiraSearch,
         Connector::JiraAttachment,
@@ -336,6 +340,8 @@ impl Connector {
         Connector::FigmaImage,
         Connector::ConfluencePage,
         Connector::ConfluenceSearch,
+        Connector::SlackThread,
+        Connector::SlackChannel,
     ];
 
     /// The tool's name in the connector server, e.g. `jira_issue`.
@@ -353,6 +359,8 @@ impl Connector {
             Connector::FigmaImage => "figma_image",
             Connector::ConfluencePage => "confluence_page",
             Connector::ConfluenceSearch => "confluence_search",
+            Connector::SlackThread => "slack_thread",
+            Connector::SlackChannel => "slack_channel",
         }
     }
 
@@ -384,6 +392,7 @@ impl Connector {
                 | Connector::FigmaNode
                 | Connector::FigmaImage
                 | Connector::ConfluencePage
+                | Connector::SlackThread
         )
     }
 
@@ -398,6 +407,7 @@ impl Connector {
             | Connector::GithubSearch => Service::Github,
             Connector::FigmaFile | Connector::FigmaNode | Connector::FigmaImage => Service::Figma,
             Connector::ConfluencePage | Connector::ConfluenceSearch => Service::Confluence,
+            Connector::SlackThread | Connector::SlackChannel => Service::Slack,
         }
     }
 }
@@ -410,14 +420,16 @@ pub enum Service {
     Github,
     Figma,
     Confluence,
+    Slack,
 }
 
 impl Service {
-    pub const ALL: [Service; 4] = [
+    pub const ALL: [Service; 5] = [
         Service::Jira,
         Service::Github,
         Service::Figma,
         Service::Confluence,
+        Service::Slack,
     ];
 }
 

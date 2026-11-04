@@ -66,6 +66,8 @@ pub trait Fetch {
     fn confluence(&self, path: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
     /// The client's Confluence host, so only its links are fetched.
     fn confluence_host(&self) -> Option<String>;
+    /// A Slack Web API read, e.g. `conversations.replies`.
+    fn slack(&self, method: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
 }
 
 /// Entry point for `DevSpace __connector …`; returns the exit status.
@@ -256,6 +258,37 @@ impl Fetch for Live<'_> {
         confluence_base(self.client).ok().and_then(|b| host_of(&b))
     }
 
+    fn slack(&self, method: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+        // Only reads: a fixed list of methods, never one that posts.
+        const READS: &[&str] = &[
+            "auth.test",
+            "conversations.replies",
+            "conversations.history",
+            "conversations.list",
+            "users.info",
+        ];
+        if !READS.contains(&method) {
+            return Err(format!("Slack: `{method}` isn't a read DevSpace makes."));
+        }
+        let token = self.client.var("SLACK_TOKEN")?;
+        let config = format!(
+            "header = {}\n",
+            curl_quote(&format!("Authorization: Bearer {token}"))
+        );
+        let mut args = query_args(query);
+        args.push(format!("https://slack.com/api/{method}"));
+        let body = curl(self.setup, &config, &refs(&args)).map_err(|e| format!("Slack: {e}"))?;
+        let v: Value = serde_json::from_slice(&body).map_err(|_| "Slack's answer wasn't JSON.")?;
+        if v["ok"].as_bool() == Some(true) {
+            Ok(body)
+        } else {
+            Err(format!(
+                "Slack: {}",
+                v["error"].as_str().unwrap_or("it refused the read")
+            ))
+        }
+    }
+
     fn download(&self, url: &str) -> Result<Vec<u8>, String> {
         if !url.starts_with("https://") {
             return Err("Only https downloads.".into());
@@ -387,6 +420,8 @@ impl<'a> Connectors<'a> {
             Connector::FigmaImage => self.figma_image(args),
             Connector::ConfluencePage => self.confluence_page(args),
             Connector::ConfluenceSearch => self.confluence_search(args),
+            Connector::SlackThread => self.slack_thread(args),
+            Connector::SlackChannel => self.slack_channel(args),
         }
     }
 
@@ -656,6 +691,104 @@ impl<'a> Connectors<'a> {
         Ok(Out::Text(pretty(&json!({ "results": results }))))
     }
 
+    /// Slack messages with names for people and plain links.
+    fn slack_messages<'v>(&self, messages: impl Iterator<Item = &'v Value>) -> Vec<Value> {
+        let mut names: std::collections::HashMap<String, String> = Default::default();
+        let mut name = |id: &str| -> String {
+            if let Some(n) = names.get(id) {
+                return n.clone();
+            }
+            let n = if names.len() < 40 {
+                self.fetch
+                    .slack("users.info", &[("user", id.to_string())])
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .and_then(|v| {
+                        let p = &v["user"]["profile"];
+                        p["display_name"]
+                            .as_str()
+                            .filter(|n| !n.is_empty())
+                            .or_else(|| p["real_name"].as_str())
+                            .map(String::from)
+                    })
+                    .unwrap_or_else(|| id.to_string())
+            } else {
+                id.to_string()
+            };
+            names.insert(id.to_string(), n.clone());
+            n
+        };
+        messages
+            .map(|m| {
+                let who = m["user"]
+                    .as_str()
+                    .map(&mut name)
+                    .or_else(|| m["username"].as_str().map(String::from));
+                let text = slack_text(m["text"].as_str().unwrap_or_default(), &mut name);
+                prune(json!({
+                    "who": who,
+                    "at": m["ts"].as_str().and_then(slack_time),
+                    "text": text,
+                    "replies": m["reply_count"],
+                    "files": list(&m["files"]).filter_map(|f| f["name"].as_str()).collect::<Vec<_>>(),
+                }))
+            })
+            .collect()
+    }
+
+    fn slack_thread(&self, args: &Value) -> Result<Out, String> {
+        let link = text_arg(args, "link", 2_000)?;
+        let (channel, ts) =
+            slack_thread_link(link).ok_or("Give `link`: a Slack message link (Copy link).")?;
+        let found = parse(self.fetch.slack(
+            "conversations.replies",
+            &[
+                ("channel", channel.clone()),
+                ("ts", ts.clone()),
+                ("limit", "200".into()),
+            ],
+        )?)?;
+        let messages = self.slack_messages(list(&found["messages"]));
+        Ok(Out::Text(pretty(&json!({
+            "channel": channel,
+            "thread": ts,
+            "messages": messages,
+        }))))
+    }
+
+    fn slack_channel(&self, args: &Value) -> Result<Out, String> {
+        let given = text_arg(args, "channel", 2_000)?;
+        let limit = args["limit"].as_u64().unwrap_or(50).clamp(1, 200);
+        let id = match slack_channel_id(given) {
+            Some(id) => id,
+            None => {
+                let want = given.trim_start_matches('#').to_lowercase();
+                let all = parse(self.fetch.slack(
+                    "conversations.list",
+                    &[
+                        ("types", "public_channel,private_channel".into()),
+                        ("exclude_archived", "true".into()),
+                        ("limit", "1000".into()),
+                    ],
+                )?)?;
+                list(&all["channels"])
+                    .find(|c| c["name"].as_str() == Some(want.as_str()))
+                    .and_then(|c| c["id"].as_str().map(String::from))
+                    .ok_or_else(|| format!("No channel called #{want} that this token can read."))?
+            }
+        };
+        let found = parse(self.fetch.slack(
+            "conversations.history",
+            &[("channel", id.clone()), ("limit", limit.to_string())],
+        )?)?;
+        // Slack lists the newest first; read them in order.
+        let newest_first: Vec<&Value> = list(&found["messages"]).collect();
+        let messages = self.slack_messages(newest_first.into_iter().rev());
+        Ok(Out::Text(pretty(
+            &json!({ "channel": id, "messages": messages }),
+        )))
+    }
+
     fn figma_file(&self, args: &Value) -> Result<Out, String> {
         let (key, _) = figma_target(args)?;
         let file = parse(
@@ -794,12 +927,28 @@ fn ticket_links(ticket: &Value, repo: Option<&str>) -> TicketLinks {
             pages.push((host, id));
         }
     }
+    static SLACK: OnceLock<Regex> = OnceLock::new();
+    let slack = SLACK.get_or_init(|| {
+        Regex::new(r#"https://[A-Za-z0-9-]+\.slack\.com/archives/[^\s"'<>|\]\)]+"#)
+            .expect("valid regex")
+    });
+    let mut threads: Vec<String> = Vec::new();
+    for m in slack.find_iter(&text) {
+        if let Some(key) = slack_thread_link(m.as_str())
+            && !threads
+                .iter()
+                .any(|t| slack_thread_link(t) == Some(key.clone()))
+        {
+            threads.push(m.as_str().to_string());
+        }
+    }
     TicketLinks {
         issues,
         attachments,
         prs,
         frames,
         pages,
+        threads,
     }
 }
 
@@ -810,6 +959,8 @@ struct TicketLinks {
     frames: Vec<(String, String)>,
     /// Confluence pages, as (host, id).
     pages: Vec<(String, String)>,
+    /// Slack threads, as their links.
+    threads: Vec<String>,
 }
 
 /// One file fetched before the run, beside the ticket.
@@ -921,6 +1072,18 @@ impl Connectors<'_> {
                         );
                     }
                 }
+                Connector::SlackThread => {
+                    for link in links.threads.iter().take(MAX_BEFORE) {
+                        if let Some((channel, ts)) = slack_thread_link(link) {
+                            save(
+                                c,
+                                json!({ "link": link }),
+                                format!("slack-{channel}-{ts}.json"),
+                                format!("Slack thread in {channel}"),
+                            );
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -998,6 +1161,19 @@ fn tool_definition(c: Connector) -> Value {
             json!({ "page": s("A page's id, or its link.") }),
             &["page"],
         ),
+        Connector::SlackThread => (
+            "Read a Slack thread in the client's workspace, with who wrote each message, from a message's link (Copy link).",
+            json!({ "link": s("A Slack message link, e.g. https://acme.slack.com/archives/C024BE91L/p1700000000123456.") }),
+            &["link"],
+        ),
+        Connector::SlackChannel => (
+            "Read a Slack channel's recent messages, oldest first, by its name (#releases), id or link.",
+            json!({
+                "channel": s("A channel's name, id or link."),
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many messages (50 when left out)." },
+            }),
+            &["channel"],
+        ),
         Connector::ConfluenceSearch => (
             "Search the client's Confluence: words for a text search, or CQL (e.g. `space = ENG AND title ~ \"checkout\"`). Returns titles, ids and excerpts.",
             json!({
@@ -1022,6 +1198,86 @@ fn tool_definition(c: Connector) -> Value {
         "inputSchema": { "type": "object", "properties": properties, "required": required },
         "annotations": { "readOnlyHint": true, "openWorldHint": true },
     })
+}
+
+/// The channel and message from a Slack link
+/// (`https://acme.slack.com/archives/C024BE91L/p1700000000123456`), using
+/// `thread_ts` when the link is to a reply.
+fn slack_thread_link(link: &str) -> Option<(String, String)> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    static THREAD: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"slack\.com/archives/([CGD][A-Z0-9]+)/p(\d{10})(\d{6})").expect("valid regex")
+    });
+    let thread =
+        THREAD.get_or_init(|| Regex::new(r"thread_ts=(\d{10}\.\d{6})").expect("valid regex"));
+    let c = re.captures(link)?;
+    let ts = thread
+        .captures(link)
+        .map(|t| t[1].to_string())
+        .unwrap_or_else(|| format!("{}.{}", &c[2], &c[3]));
+    Some((c[1].to_string(), ts))
+}
+
+/// A channel id from an id or a channel link; `None` for a name.
+fn slack_channel_id(given: &str) -> Option<String> {
+    static ID: OnceLock<Regex> = OnceLock::new();
+    let id = ID.get_or_init(|| Regex::new(r"^[CGD][A-Z0-9]{6,}$").expect("valid regex"));
+    if id.is_match(given) {
+        return Some(given.to_string());
+    }
+    let rest = given.split("/archives/").nth(1)?;
+    let c = rest.split(['/', '?']).next()?;
+    id.is_match(c).then(|| c.to_string())
+}
+
+/// Slack's markup as plain text: `<@U1>` as `@name`, `<#C1|name>` as
+/// `#name`, `<url|label>` as `label (url)`.
+fn slack_text(text: &str, name: &mut dyn FnMut(&str) -> String) -> String {
+    static MARK: OnceLock<Regex> = OnceLock::new();
+    let mark = MARK.get_or_init(|| Regex::new(r"<([^<>|]+)(?:\|([^<>]+))?>").expect("valid regex"));
+    let mut out = String::new();
+    let mut last = 0;
+    for c in mark.captures_iter(text) {
+        let all = c.get(0).map_or(0..0, |m| m.range());
+        out.push_str(&text[last..all.start]);
+        let target = &c[1];
+        let label = c.get(2).map(|m| m.as_str());
+        out.push_str(&match (target.chars().next(), label) {
+            (Some('@'), _) => format!("@{}", name(&target[1..])),
+            (Some('#'), Some(l)) => format!("#{l}"),
+            (_, Some(l)) if l != target => format!("{l} ({target})"),
+            _ => target.to_string(),
+        });
+        last = all.end;
+    }
+    out.push_str(&text[last..]);
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// `1700000000.123456` as `2023-11-14T22:13:20Z`.
+fn slack_time(ts: &str) -> Option<String> {
+    let secs: i64 = ts.split('.').next()?.parse().ok()?;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil date from days since 1970 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    Some(format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    ))
 }
 
 /// A Confluence page's id from an id or a link
@@ -1390,6 +1646,9 @@ mod tests {
         }
         fn confluence_host(&self) -> Option<String> {
             Some("acme.atlassian.net".into())
+        }
+        fn slack(&self, method: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+            self.answer(format!("slack {method}?{}", q(query)))
         }
     }
 
@@ -1849,5 +2108,87 @@ mod tests {
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(fetched.len(), 1, "the other site's page isn't fetched");
         assert!(tmp.path().join("confluence-123.json").is_file());
+    }
+
+    #[test]
+    fn reads_slack_threads_and_channels_with_names() {
+        let fake = Fake::default()
+            .with(
+                "slack conversations.replies?channel=C024BE91L&ts=1700000000.123456",
+                json!({ "ok": true, "messages": [
+                    { "user": "U1", "ts": "1700000000.123456", "text": "Totals are off <@U2> see <https://acme.test/x|the report>", "reply_count": 1 },
+                    { "user": "U2", "ts": "1700000060.000100", "text": "On it &amp; checking" }
+                ] }),
+            )
+            .with("slack users.info?user=U1", json!({ "ok": true, "user": { "profile": { "display_name": "ann" } } }))
+            .with("slack users.info?user=U2", json!({ "ok": true, "user": { "profile": { "display_name": "", "real_name": "Bo Li" } } }))
+            .with(
+                "slack conversations.list",
+                json!({ "ok": true, "channels": [{ "id": "C0RELEASE1", "name": "releases" }] }),
+            )
+            .with(
+                "slack conversations.history?channel=C0RELEASE1",
+                json!({ "ok": true, "messages": [{ "user": "U1", "ts": "1700000200.0", "text": "second" }, { "user": "U1", "ts": "1700000100.0", "text": "first" }] }),
+            );
+        let s = server(&[Connector::SlackThread, Connector::SlackChannel], &fake);
+        let r = call(
+            &s,
+            "slack_thread",
+            json!({ "link": "https://acme.slack.com/archives/C024BE91L/p1700000000123456" }),
+        );
+        let v: Value = serde_json::from_str(&text(&r)).unwrap();
+        assert_eq!(v["messages"][0]["who"], "ann");
+        assert_eq!(
+            v["messages"][0]["text"],
+            "Totals are off @Bo Li see the report (https://acme.test/x)"
+        );
+        assert_eq!(v["messages"][0]["at"], "2023-11-14T22:13:20Z");
+        assert_eq!(v["messages"][1]["text"], "On it & checking");
+
+        let r = call(
+            &s,
+            "slack_channel",
+            json!({ "channel": "#releases", "limit": 5 }),
+        );
+        let v: Value = serde_json::from_str(&text(&r)).unwrap();
+        assert_eq!(v["messages"][0]["text"], "first", "oldest first");
+
+        assert_eq!(
+            slack_thread_link(
+                "https://acme.slack.com/archives/C1ABCDEFG/p1700000060000100?thread_ts=1700000000.123456&cid=C1ABCDEFG"
+            ),
+            Some(("C1ABCDEFG".into(), "1700000000.123456".into()))
+        );
+        assert_eq!(
+            slack_channel_id("C0RELEASE1").as_deref(),
+            Some("C0RELEASE1")
+        );
+        assert_eq!(
+            slack_channel_id("https://acme.slack.com/archives/C0RELEASE1").as_deref(),
+            Some("C0RELEASE1")
+        );
+        assert!(slack_channel_id("releases").is_none());
+    }
+
+    #[test]
+    fn fetches_slack_threads_the_ticket_links_before_the_run() {
+        let ticket = json!({
+            "key": "DE-7",
+            "fields": { "description": "Thread: https://acme.slack.com/archives/C024BE91L/p1700000000123456 (and again https://acme.slack.com/archives/C024BE91L/p1700000000123456)" }
+        });
+        let fake = Fake::default().with(
+            "slack conversations.replies",
+            json!({ "ok": true, "messages": [{ "username": "bot", "ts": "1700000000.123456", "text": "hi" }] }),
+        );
+        let s = server(&[Connector::SlackThread], &fake);
+        let tmp = tempfile::tempdir().unwrap();
+        let (fetched, notes) = s.fetch_before(&ticket, tmp.path());
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(fetched.len(), 1, "the same thread once");
+        assert!(
+            tmp.path()
+                .join("slack-C024BE91L-1700000000.123456.json")
+                .is_file()
+        );
     }
 }
