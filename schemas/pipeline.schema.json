@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PipelineDef",
+  "description": "A pipeline as the user builds it.",
+  "type": "object",
+  "properties": {
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "inputs": {
+      "description": "What the pipeline asks for when it starts, e.g. the client and ticket.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/PipelineInput"
+      }
+    },
+    "name": {
+      "type": "string"
+    },
+    "steps": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Step"
+      }
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "$defs": {
+    "Condition": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/$defs/ConditionOp"
+        },
+        "step": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "field",
+        "op",
+        "value"
+      ]
+    },
+    "ConditionOp": {
+      "type": "string",
+      "enum": [
+        "is",
+        "isNot",
+        "contains"
+      ]
+    },
+    "Gate": {
+      "type": "object",
+      "properties": {
+        "condition": {
+          "description": "Runs only when an earlier step's field matches.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Condition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "manual": {
+          "description": "Waits for Continue on the pipeline run's page.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "PipelineInput": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ]
+    },
+    "Step": {
+      "description": "One step: a run of one tool.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "description": "The steps that finish before this one starts.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "gate": {
+          "$ref": "#/$defs/Gate",
+          "default": {
+            "condition": null,
+            "manual": false
+          }
+        },
+        "id": {
+          "description": "Lowercase letters, digits and `-`; placeholders name it.",
+          "type": "string"
+        },
+        "inputs": {
+          "description": "Each param's (or env input's) value, by name, as text with placeholders.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "toolId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "toolId"
+      ]
+    }
+  }
+}

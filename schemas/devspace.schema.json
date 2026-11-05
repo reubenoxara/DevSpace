@@ -67,6 +67,14 @@
         "$ref": "#/$defs/Output"
       }
     },
+    "pipelines": {
+      "description": "A folder of pipelines, one `<id>.json` each, relative to `root`, e.g.\n`../pipelines`. New pipelines go in the folder of the first project\n(by id) that has one.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "private": {
       "description": "Paths, relative to `root`, that DevSpace must never open, list or index,\ne.g. `accounts`.",
       "type": "array",

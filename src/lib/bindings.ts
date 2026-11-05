@@ -141,10 +141,12 @@ export const commands = {
 	listPipelines: () => typedError<PipelineView_Serialize[], AppError>(__TAURI_INVOKE("list_pipelines")),
 	getPipeline: (id: string) => typedError<PipelineView_Serialize, AppError>(__TAURI_INVOKE("get_pipeline", { id })),
 	/**
-	 *  Saves a pipeline, problems and all, so a half-built one isn't lost; it
-	 *  can't start until they're fixed.
+	 *  Saves a pipeline's file, problems and all, so a half-built one isn't
+	 *  lost; it can't start until they're fixed. `version` is the one the editor
+	 *  opened (none for a new pipeline, which gets a file named after it).
 	 */
-	savePipeline: (id: string | null, def: PipelineDef_Deserialize) => typedError<PipelineView_Serialize, AppError>(__TAURI_INVOKE("save_pipeline", { id, def })),
+	savePipeline: (id: string | null, def: PipelineDef_Deserialize, version: string | null) => typedError<PipelineView_Serialize, AppError>(__TAURI_INVOKE("save_pipeline", { id, def, version })),
+	/**  Moves a pipeline's file to the Trash. */
 	deletePipeline: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_pipeline", { id })),
 	/**
 	 *  Starts a pipeline. With `lanes` naming an input, one pipeline run starts
@@ -1427,6 +1429,12 @@ export type Manifest_Deserialize = {
 	 */
 	agents?: string | null,
 	/**
+	 *  A folder of pipelines, one `<id>.json` each, relative to `root`, e.g.
+	 *  `../pipelines`. New pipelines go in the folder of the first project
+	 *  (by id) that has one.
+	 */
+	pipelines?: string | null,
+	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.
 	 */
@@ -1483,6 +1491,12 @@ export type Manifest_Serialize = {
 	 *  runner, named after its folder.
 	 */
 	agents: string | null,
+	/**
+	 *  A folder of pipelines, one `<id>.json` each, relative to `root`, e.g.
+	 *  `../pipelines`. New pipelines go in the folder of the first project
+	 *  (by id) that has one.
+	 */
+	pipelines: string | null,
 	/**
 	 *  Paths, relative to `root`, that DevSpace must never open, list or index,
 	 *  e.g. `accounts`.
@@ -1872,26 +1886,40 @@ export type PipelineStatus = "running" |
 /**  Nothing is running; a step waits for Continue. */
 "waiting" | "finished" | "failed" | "stopped";
 
-/**  A saved pipeline and what's wrong with it now. */
+/**  A pipeline's file and what's wrong with it now. */
 export type PipelineView = PipelineView_Serialize | PipelineView_Deserialize;
 
-/**  A saved pipeline and what's wrong with it now. */
+/**  A pipeline's file and what's wrong with it now. */
 export type PipelineView_Deserialize = {
 	id: string,
+	projectId: string,
+	/**  The file, with the home folder as `~`. */
+	file: string,
 	def: PipelineDef_Deserialize,
-	createdAt: string,
+	/**  The file's version, for saving. */
+	version: string,
 	updatedAt: string,
-	/**  `steps.<id>: message` lines; a pipeline with any can't start. */
+	/**
+	 *  The file's problems, then `steps.<id>: message` lines; a pipeline
+	 *  with any can't start.
+	 */
 	problems: string[],
 };
 
-/**  A saved pipeline and what's wrong with it now. */
+/**  A pipeline's file and what's wrong with it now. */
 export type PipelineView_Serialize = {
 	id: string,
+	projectId: string,
+	/**  The file, with the home folder as `~`. */
+	file: string,
 	def: PipelineDef_Serialize,
-	createdAt: string,
+	/**  The file's version, for saving. */
+	version: string,
 	updatedAt: string,
-	/**  `steps.<id>: message` lines; a pipeline with any can't start. */
+	/**
+	 *  The file's problems, then `steps.<id>: message` lines; a pipeline
+	 *  with any can't start.
+	 */
 	problems: string[],
 };
 

@@ -109,6 +109,10 @@ function NewPipelineDialog({
             placeholder="Bug to draft PR"
             onChange={(e) => setName(e.target.value)}
           />
+          <p className="text-xs text-fg-muted">
+            Saved as a file in the repo's <span className="font-mono">pipelines/</span> folder,
+            named after it, so it can be shared like an agent.
+          </p>
           {save.error && <p className="text-sm text-error">{save.error.message}</p>}
         </DialogBody>
         <DialogFooter>
@@ -120,6 +124,7 @@ function NewPipelineDialog({
               save.mutate(
                 {
                   id: null,
+                  version: null,
                   def: {
                     name: name.trim(),
                     description: null,

@@ -10,15 +10,19 @@
 //! always waits for Continue, whatever the pipeline says, and Continue is
 //! only offered on the pipeline run's page.
 //!
-//! Definitions and pipeline runs live in SQLite; each pipeline run is driven
+//! Definitions are files in the repo, `<id>.json` in the folder a manifest's
+//! `pipelines` names (`files`), so they can be shared like agents; pipeline
+//! runs live in SQLite with the definition they ran. Each pipeline run is driven
 //! by `DevSpace __pipeline <id> --db <path>` (`coordinator`), detached like
 //! runs, so quitting DevSpace doesn't stop it.
 
 pub mod coordinator;
+pub mod files;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -26,7 +30,7 @@ use crate::manifest::command::{InputValue, RunInputs};
 use crate::manifest::types::{ParamType, Tool};
 
 /// A pipeline as the user builds it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PipelineDef {
     pub name: String,
@@ -39,7 +43,7 @@ pub struct PipelineDef {
     pub steps: Vec<Step>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PipelineInput {
     pub name: String,
@@ -49,7 +53,7 @@ pub struct PipelineInput {
 }
 
 /// One step: a run of one tool.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
     /// Lowercase letters, digits and `-`; placeholders name it.
@@ -66,7 +70,7 @@ pub struct Step {
     pub gate: Gate,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Gate {
     /// Waits for Continue on the pipeline run's page.
@@ -77,7 +81,7 @@ pub struct Gate {
     pub condition: Option<Condition>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Condition {
     pub step: String,
@@ -86,7 +90,7 @@ pub struct Condition {
     pub value: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ConditionOp {
     Is,
@@ -411,17 +415,7 @@ pub fn fields_of(run: &crate::runs::Run) -> Fields {
     f
 }
 
-// ---- Storage ----
-
-/// A saved pipeline.
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct Pipeline {
-    pub id: String,
-    pub def: PipelineDef,
-    pub created_at: String,
-    pub updated_at: String,
-}
+// ---- Pipeline runs ----
 
 fn parse_def(text: &str) -> PipelineDef {
     serde_json::from_str(text).unwrap_or(PipelineDef {
@@ -430,64 +424,6 @@ fn parse_def(text: &str) -> PipelineDef {
         inputs: vec![],
         steps: vec![],
     })
-}
-
-pub fn save(conn: &Connection, id: Option<&str>, def: &PipelineDef) -> rusqlite::Result<String> {
-    let json = serde_json::to_string(def).unwrap_or_default();
-    match id {
-        Some(id) => {
-            conn.execute(
-                "UPDATE pipelines SET definition = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
-                params![id, json],
-            )?;
-            Ok(id.to_string())
-        }
-        None => {
-            let id = crate::runs::new_id();
-            conn.execute(
-                "INSERT INTO pipelines (id, definition) VALUES (?1, ?2)",
-                params![id, json],
-            )?;
-            Ok(id)
-        }
-    }
-}
-
-pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Pipeline>> {
-    conn.query_row(
-        "SELECT id, definition, created_at, updated_at FROM pipelines WHERE id = ?1",
-        [id],
-        |r| {
-            Ok(Pipeline {
-                id: r.get(0)?,
-                def: parse_def(&r.get::<_, String>(1)?),
-                created_at: r.get(2)?,
-                updated_at: r.get(3)?,
-            })
-        },
-    )
-    .optional()
-}
-
-pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Pipeline>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, definition, created_at, updated_at FROM pipelines ORDER BY updated_at DESC",
-    )?;
-    stmt.query_map([], |r| {
-        Ok(Pipeline {
-            id: r.get(0)?,
-            def: parse_def(&r.get::<_, String>(1)?),
-            created_at: r.get(2)?,
-            updated_at: r.get(3)?,
-        })
-    })?
-    .collect()
-}
-
-/// Deletes a pipeline. Its past runs stay, with the definition they ran.
-pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM pipelines WHERE id = ?1", [id])?;
-    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -829,7 +765,7 @@ pub fn reopen_step(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::manifest::types::{CommandPart, Param, ToolKind};
 

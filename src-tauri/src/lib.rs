@@ -160,7 +160,8 @@ pub fn export_bindings() {
         .expect("failed to export TypeScript bindings");
 }
 
-/// Writes `schemas/devspace.schema.json` from the manifest types.
+/// Writes `schemas/devspace.schema.json` from the manifest types, and
+/// `schemas/pipeline.schema.json` from the pipeline types.
 pub fn export_schema() {
     let schema = schemars::schema_for!(manifest::types::Manifest);
     let json = serde_json::to_string_pretty(&schema).expect("schema serialises") + "\n";
@@ -172,6 +173,16 @@ pub fn export_schema() {
         json,
     )
     .expect("failed to write the manifest schema");
+    let schema = schemars::schema_for!(pipelines::PipelineDef);
+    let json = serde_json::to_string_pretty(&schema).expect("schema serialises") + "\n";
+    std::fs::write(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../schemas/pipeline.schema.json"
+        ),
+        json,
+    )
+    .expect("failed to write the pipeline schema");
 }
 
 /// `DevSpace __run <id> --db <path>`: run one tool without the UI. See `runs::runner`.

@@ -3,3 +3,4 @@ src-tauri
 src/lib/bindings.ts
 pnpm-lock.yaml
 schemas
+pipelines

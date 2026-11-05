@@ -64,8 +64,10 @@ const def = (): PipelineDef => ({
 
 const view = (overrides: Partial<PipelineView> = {}): PipelineView => ({
   id: "p1",
+  projectId: "agents",
+  file: "~/Workspace/oxara/DevSpace/pipelines/p1.json",
   def: def(),
-  createdAt: "2026-11-05T10:00:00.000Z",
+  version: "1",
   updatedAt: "2026-11-05T10:00:00.000Z",
   problems: [],
   ...overrides,
@@ -103,9 +105,11 @@ describe("Pipeline editor", () => {
     await user.type(tickets, "{{triage.ticket}");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(ipc.savePipeline).toHaveBeenCalled());
-    const [id, saved] = ipc.savePipeline.mock.calls[0];
+    const [id, saved, version] = ipc.savePipeline.mock.calls[0];
     expect(id).toBe("p1");
+    expect(version).toBe("1");
     expect(saved.steps[1].inputs.tickets).toBe("{triage.ticket}");
+    expect(screen.getByText("~/Workspace/oxara/DevSpace/pipelines/p1.json")).toBeInTheDocument();
   });
 
   it("won't run with problems, and shows them on the step", async () => {

@@ -35,7 +35,7 @@ pub fn validate(m: &Manifest) -> Vec<String> {
     if m.name.trim().is_empty() {
         issues.push("name: can't be empty".into());
     }
-    if m.tools.is_empty() && m.agents.is_none() {
+    if m.tools.is_empty() && m.agents.is_none() && m.pipelines.is_none() {
         issues.push("tools: add at least one tool".into());
     }
 
@@ -88,6 +88,11 @@ pub fn validate(m: &Manifest) -> Vec<String> {
     }
     if let Some(pattern) = &m.agents {
         check_glob(pattern, "agents", &mut issues);
+    }
+    if let Some(dir) = &m.pipelines
+        && (!is_relative(dir) || dir.contains(['*', '?', '[']))
+    {
+        issues.push("pipelines: must be a relative folder, e.g. `../pipelines`".into());
     }
     for (i, path) in m.private.iter().enumerate() {
         let at = format!("private[{i}]");

@@ -153,7 +153,8 @@ export const ipc = {
   evaluationView: vi.fn<(id: string) => Promise<EvaluationView>>(),
   listPipelines: vi.fn<() => Promise<PipelineView[]>>(),
   getPipeline: vi.fn<(id: string) => Promise<PipelineView>>(),
-  savePipeline: vi.fn<(id: string | null, def: PipelineDef) => Promise<PipelineView>>(),
+  savePipeline:
+    vi.fn<(id: string | null, def: PipelineDef, version: string | null) => Promise<PipelineView>>(),
   deletePipeline: vi.fn<(id: string) => Promise<null>>(),
   startPipeline:
     vi.fn<

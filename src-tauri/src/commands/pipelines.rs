@@ -12,18 +12,24 @@ use crate::error::{AppError, AppResult};
 use crate::manifest::types::Tool;
 use crate::manifest::{Project, Registry};
 use crate::paths::AppPaths;
+use crate::pipelines::files::{self, Pipeline};
 use crate::pipelines::{self, Fields, PipelineDef, PipelineRun, StepStatus, coordinator};
 use crate::shell_env::ShellEnv;
 
-/// A saved pipeline and what's wrong with it now.
+/// A pipeline's file and what's wrong with it now.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PipelineView {
     pub id: String,
+    pub project_id: String,
+    /// The file, with the home folder as `~`.
+    pub file: String,
     pub def: PipelineDef,
-    pub created_at: String,
+    /// The file's version, for saving.
+    pub version: String,
     pub updated_at: String,
-    /// `steps.<id>: message` lines; a pipeline with any can't start.
+    /// The file's problems, then `steps.<id>: message` lines; a pipeline
+    /// with any can't start.
     pub problems: Vec<String>,
 }
 
@@ -40,12 +46,17 @@ fn find_tool(projects: &[Project], project_id: &str, tool_id: &str) -> Option<To
         .cloned()
 }
 
-fn view(projects: &[Project], p: pipelines::Pipeline) -> PipelineView {
-    let problems = pipelines::validate(&p.def, &|project, tool| find_tool(projects, project, tool));
+fn view(projects: &[Project], p: Pipeline) -> PipelineView {
+    let mut problems = p.file_problems;
+    problems.extend(pipelines::validate(&p.def, &|project, tool| {
+        find_tool(projects, project, tool)
+    }));
     PipelineView {
         id: p.id,
+        project_id: p.project_id,
+        file: p.file,
         def: p.def,
-        created_at: p.created_at,
+        version: p.version,
         updated_at: p.updated_at,
         problems,
     }
@@ -66,46 +77,47 @@ fn spawn(app: &AppHandle, run_id: &str) -> AppResult<()> {
 #[specta::specta]
 pub fn list_pipelines(app: AppHandle) -> AppResult<Vec<PipelineView>> {
     let projects = projects(&app)?;
-    let list = pipelines::list(&*app.state::<Db>().lock()?)?;
+    let list = files::list(&files::folders(&projects));
     Ok(list.into_iter().map(|p| view(&projects, p)).collect())
+}
+
+fn pipeline(projects: &[Project], id: &str) -> AppResult<Pipeline> {
+    files::get(&files::folders(projects), id)
+        .ok_or_else(|| AppError::NotFound(format!("pipeline {id}")))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn get_pipeline(app: AppHandle, id: String) -> AppResult<PipelineView> {
     let projects = projects(&app)?;
-    let p = pipelines::get(&*app.state::<Db>().lock()?, &id)?
-        .ok_or_else(|| AppError::NotFound(format!("pipeline {id}")))?;
+    let p = pipeline(&projects, &id)?;
     Ok(view(&projects, p))
 }
 
-/// Saves a pipeline, problems and all, so a half-built one isn't lost; it
-/// can't start until they're fixed.
+/// Saves a pipeline's file, problems and all, so a half-built one isn't
+/// lost; it can't start until they're fixed. `version` is the one the editor
+/// opened (none for a new pipeline, which gets a file named after it).
 #[tauri::command]
 #[specta::specta]
 pub fn save_pipeline(
     app: AppHandle,
     id: Option<String>,
     def: PipelineDef,
+    version: Option<String>,
 ) -> AppResult<PipelineView> {
     let projects = projects(&app)?;
-    let conn = app.state::<Db>();
-    let conn = conn.lock()?;
-    if let Some(id) = &id
-        && pipelines::get(&conn, id)?.is_none()
-    {
-        return Err(AppError::NotFound(format!("pipeline {id}")));
-    }
-    let id = pipelines::save(&conn, id.as_deref(), &def)?;
-    let p =
-        pipelines::get(&conn, &id)?.ok_or_else(|| AppError::NotFound(format!("pipeline {id}")))?;
+    let folders = files::folders(&projects);
+    let id = files::save(&folders, id.as_deref(), &def, version.as_deref())?;
+    let p = pipeline(&projects, &id)?;
     Ok(view(&projects, p))
 }
 
+/// Moves a pipeline's file to the Trash.
 #[tauri::command]
 #[specta::specta]
 pub fn delete_pipeline(app: AppHandle, id: String) -> AppResult<()> {
-    pipelines::delete(&*app.state::<Db>().lock()?, &id)?;
+    let projects = projects(&app)?;
+    files::delete(&files::folders(&projects), &id)?;
     Ok(())
 }
 
@@ -124,9 +136,7 @@ pub fn start_pipeline(
     let run_ids = {
         let conn = app.state::<Db>();
         let conn = conn.lock()?;
-        let p = pipelines::get(&conn, &id)?
-            .ok_or_else(|| AppError::NotFound(format!("pipeline {id}")))?;
-        let v = view(&projects, p);
+        let v = view(&projects, pipeline(&projects, &id)?);
         if let Some(first) = v.problems.first() {
             return Err(AppError::Invalid(format!("Fix this first: {first}")));
         }

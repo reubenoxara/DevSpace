@@ -1,0 +1,72 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Bug to draft PR",
+  "description": "Triages a bug, then picks it up unless it's large, then reviews the PR. Pickup and review publish, so each waits for Continue. Both are dry runs until you change DRY_RUN to false.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Client",
+      "required": true
+    },
+    {
+      "name": "ticket",
+      "label": "Ticket",
+      "required": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "triage",
+      "projectId": "agents",
+      "toolId": "bug-triage",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "target": "{inputs.ticket}"
+      },
+      "gate": {
+        "manual": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "pickup",
+      "projectId": "jira-pickup",
+      "toolId": "pickup",
+      "after": [
+        "triage"
+      ],
+      "inputs": {
+        "DRY_RUN": "true",
+        "client": "{inputs.client}",
+        "tickets": "{inputs.ticket}"
+      },
+      "gate": {
+        "manual": true,
+        "condition": {
+          "step": "triage",
+          "field": "size",
+          "op": "isNot",
+          "value": "L"
+        }
+      }
+    },
+    {
+      "id": "review",
+      "projectId": "code-review",
+      "toolId": "review",
+      "after": [
+        "pickup"
+      ],
+      "inputs": {
+        "DRY_RUN": "true",
+        "client": "{inputs.client}",
+        "target": "{inputs.ticket}"
+      },
+      "gate": {
+        "manual": false,
+        "condition": null
+      }
+    }
+  ]
+}

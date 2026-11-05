@@ -23,7 +23,8 @@ export function usePipeline(id: string) {
 export function useSavePipeline() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (a: { id: string | null; def: PipelineDef }) => ipc.savePipeline(a.id, a.def),
+    mutationFn: (a: { id: string | null; def: PipelineDef; version: string | null }) =>
+      ipc.savePipeline(a.id, a.def, a.version),
     onSuccess: (saved) => {
       client.setQueryData(pipelineKeys.one(saved.id), saved);
       void client.invalidateQueries({ queryKey: pipelineKeys.all });

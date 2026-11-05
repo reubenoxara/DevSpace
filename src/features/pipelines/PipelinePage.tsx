@@ -129,7 +129,12 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
   return (
     <Page
       title={def.name || "Untitled pipeline"}
-      description={dirty ? "Unsaved changes" : `Saved ${formatRelative(saved.updatedAt)}`}
+      description={
+        <span>
+          <span className="font-mono text-xs">{saved.file}</span>
+          {dirty ? " · Unsaved changes" : ` · Saved ${formatRelative(saved.updatedAt)}`}
+        </span>
+      }
       actions={
         <>
           <Button variant="ghost" size="sm" onClick={() => setDeleting(true)}>
@@ -138,7 +143,7 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
           </Button>
           <Button
             disabled={!dirty || save.isPending}
-            onClick={() => save.mutate({ id: saved.id, def })}
+            onClick={() => save.mutate({ id: saved.id, def, version: saved.version })}
           >
             Save
           </Button>
@@ -251,7 +256,8 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
           </DialogHeader>
           <DialogBody>
             <p className="text-sm text-fg-muted">
-              Its past runs stay in history with the steps they ran.
+              Moves {saved.file} to the Trash. Its past runs stay in history with the steps they
+              ran.
             </p>
           </DialogBody>
           <DialogFooter>

@@ -195,7 +195,8 @@ export const ipc = {
   evaluationView: (id: string) => unwrap(commands.evaluationView(id)),
   listPipelines: () => unwrap(commands.listPipelines()),
   getPipeline: (id: string) => unwrap(commands.getPipeline(id)),
-  savePipeline: (id: string | null, def: PipelineDef) => unwrap(commands.savePipeline(id, def)),
+  savePipeline: (id: string | null, def: PipelineDef, version: string | null) =>
+    unwrap(commands.savePipeline(id, def, version)),
   deletePipeline: (id: string) => unwrap(commands.deletePipeline(id)),
   startPipeline: (id: string, inputs: Record<string, string>, lanes: string | null) =>
     unwrap(commands.startPipeline(id, inputs, lanes)),

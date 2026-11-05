@@ -100,6 +100,7 @@ export function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
     worktrees: null,
     agentLogs: null,
     agents: null,
+    pipelines: null,
     private: ["accounts"],
     ...overrides,
   };

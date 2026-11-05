@@ -58,6 +58,11 @@ pub struct Manifest {
     /// runner, named after its folder.
     #[serde(default)]
     pub agents: Option<String>,
+    /// A folder of pipelines, one `<id>.json` each, relative to `root`, e.g.
+    /// `../pipelines`. New pipelines go in the folder of the first project
+    /// (by id) that has one.
+    #[serde(default)]
+    pub pipelines: Option<String>,
     /// Paths, relative to `root`, that DevSpace must never open, list or index,
     /// e.g. `accounts`.
     #[serde(default)]
