@@ -82,13 +82,78 @@
       "name": "Tests",
       "kind": "script",
       "command": ["node", "--test", "test/*.test.js"]
+    },
+    {
+      "id": "pull",
+      "name": "Pipeline 1: pull from Figma",
+      "kind": "script",
+      "description": "Works out what syncing Figma to Jira would do and writes the tickets for review to pipelines/out/. Writes nothing to Jira.",
+      "command": ["node", "pipelines/pull.js", ["--only", "{only}"], ["--max", "{max}"], "{overwrite}"],
+      "params": [
+        {
+          "name": "only",
+          "type": "string",
+          "label": "Only this ticket",
+          "placeholder": "CDC-38",
+          "description": "Just one existing ticket."
+        },
+        {
+          "name": "max",
+          "type": "number",
+          "label": "Most unchanged tickets to send for acceptance criteria",
+          "placeholder": "15"
+        },
+        {
+          "name": "overwrite",
+          "type": "boolean",
+          "label": "Overwrite",
+          "flag": "--overwrite",
+          "description": "Also replace descriptions edited in Jira before syncing began."
+        }
+      ]
+    },
+    {
+      "id": "push",
+      "publishes": true,
+      "name": "Pipeline 3: push to Jira",
+      "kind": "script",
+      "description": "Creates, updates, moves and links the tickets the review approved, from the last pull. Leaves alone any ticket changed in Jira since the pull.",
+      "command": ["node", "pipelines/push.js", "{dryRun}", ["--batch", "{batch}"]],
+      "params": [
+        {
+          "name": "dryRun",
+          "type": "boolean",
+          "label": "Dry run",
+          "flag": "--dry-run",
+          "description": "Show what would change, and why, without writing."
+        },
+        {
+          "name": "batch",
+          "type": "string",
+          "label": "Batch",
+          "description": "Refuse to run unless the last pull is this batch (the review's batch field)."
+        }
+      ]
     }
   ],
+  "agents": "pipelines/*/agent.json",
+  "clients": ["../../Agents/jira-pickup/clients/CHILL_*.env"],
   "configFiles": [
     {
       "path": "../.env",
       "label": "Tokens (shared by every workflow)",
       "format": "dotenv"
+    },
+    {
+      "path": "../../Agents/jira-pickup/clients/CHILL_*.env",
+      "label": "Client settings (jira-pickup), for the review's Claude account",
+      "format": "dotenv"
     }
-  ]
+  ],
+  "outputs": [
+    { "label": "Tickets for review", "glob": "pipelines/out/review.json" },
+    { "label": "Review reports", "glob": "pipelines/review/out/reports/*.md" },
+    { "label": "Review decisions", "glob": "pipelines/review/out/reports/*.decisions.json" }
+  ],
+  "agentLogs": "pipelines/*/out/logs/*.jsonl"
 }

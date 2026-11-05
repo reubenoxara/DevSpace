@@ -1,0 +1,70 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Figma to Jira Tickets",
+  "description": "Pulls the Chill CMS designs from Figma and plans the Jira tickets, has them reviewed (acceptance criteria, real design changes, statuses), then pushes what the review approved. Push waits for Continue, and is a dry run until you change dryRun to false.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Client",
+      "required": true
+    },
+    {
+      "name": "ticket",
+      "label": "Ticket",
+      "required": false
+    },
+    {
+      "name": "notes",
+      "label": "Notes for the review",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "id": "pull",
+      "projectId": "chill-cms",
+      "toolId": "pull",
+      "after": [],
+      "inputs": {
+        "only": "{inputs.ticket}"
+      },
+      "gate": {
+        "manual": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "review",
+      "projectId": "chill-cms",
+      "toolId": "review",
+      "after": [
+        "pull"
+      ],
+      "inputs": {
+        "client": "{inputs.client}",
+        "in_batch": "pipelines/out/review.json",
+        "in_notes": "{inputs.notes}"
+      },
+      "gate": {
+        "manual": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "push",
+      "projectId": "chill-cms",
+      "toolId": "push",
+      "after": [
+        "review"
+      ],
+      "inputs": {
+        "dryRun": "true",
+        "batch": "{review.batch}"
+      },
+      "gate": {
+        "manual": true,
+        "condition": null
+      }
+    }
+  ]
+}
