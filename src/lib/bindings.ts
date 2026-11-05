@@ -91,6 +91,20 @@ export const commands = {
 	agentVersions: (projectId: string, agentId: string) => typedError<AgentVersions, AppError>(__TAURI_INVOKE("agent_versions", { projectId, agentId })),
 	/**  One version's files, to compare or restore. */
 	agentVersionFiles: (agentId: string, hash: string) => typedError<VersionFile[], AppError>(__TAURI_INVOKE("agent_version_files", { agentId, hash })),
+	agentTests: (projectId: string, agentId: string) => typedError<TestSet_Serialize, AppError>(__TAURI_INVOKE("agent_tests", { projectId, agentId })),
+	saveAgentTests: (projectId: string, agentId: string, version: string, tests: TestCase_Deserialize[]) => typedError<TestSet_Serialize, AppError>(__TAURI_INVOKE("save_agent_tests", { projectId, agentId, version, tests })),
+	/**
+	 *  How many runs a comparison makes, and what it may cost from each agent's
+	 *  past runs.
+	 */
+	estimateEvaluation: (projectId: string, agentId: string, agents: string[], testIds: string[]) => typedError<Estimate_Serialize, AppError>(__TAURI_INVOKE("estimate_evaluation", { projectId, agentId, agents, testIds })),
+	/**  Starts a comparison: its coordinator runs the pairs a few at a time. */
+	startEvaluation: (projectId: string, agentId: string, agents: string[], testIds: string[], concurrency: number) => typedError<Evaluation_Serialize, AppError>(__TAURI_INVOKE("start_evaluation", { projectId, agentId, agents, testIds, concurrency })),
+	listEvaluations: (projectId: string, agentId: string) => typedError<Evaluation_Serialize[], AppError>(__TAURI_INVOKE("list_evaluations", { projectId, agentId })),
+	/**  Stops starting new runs; the ones already going finish. */
+	stopEvaluation: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("stop_evaluation", { id })),
+	rateRun: (evaluationId: string, runId: string, score: number, note: string | null) => typedError<null, AppError>(__TAURI_INVOKE("rate_run", { evaluationId, runId, score, note })),
+	evaluationView: (id: string) => typedError<EvaluationView_Serialize, AppError>(__TAURI_INVOKE("evaluation_view", { id })),
 	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
 	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
 	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
@@ -405,6 +419,24 @@ export type AgentDef_Serialize = {
 	 *  `field: value` lines at the top of the report.
 	 */
 	reportFields: string[],
+};
+
+export type AgentEstimate = AgentEstimate_Serialize | AgentEstimate_Deserialize;
+
+export type AgentEstimate_Deserialize = {
+	agentId: string,
+	/**  Average cost of its finished runs so far. */
+	averageCost?: number | null,
+	/**  How many finished runs that average is from. */
+	history: number,
+};
+
+export type AgentEstimate_Serialize = {
+	agentId: string,
+	/**  Average cost of its finished runs so far. */
+	averageCost: number | null,
+	/**  How many finished runs that average is from. */
+	history: number,
 };
 
 export type AgentFile = {
@@ -973,6 +1005,95 @@ export type EnvVar_Serialize = {
 	comment: string | null,
 };
 
+/**  What a comparison would run, and what it may cost. */
+export type Estimate = Estimate_Serialize | Estimate_Deserialize;
+
+/**  What a comparison would run, and what it may cost. */
+export type Estimate_Deserialize = {
+	runs: number,
+	/**
+	 *  The total, from each agent's average so far; `None` when an agent
+	 *  has never finished a run.
+	 */
+	cost?: number | null,
+	agents: AgentEstimate_Deserialize[],
+};
+
+/**  What a comparison would run, and what it may cost. */
+export type Estimate_Serialize = {
+	runs: number,
+	/**
+	 *  The total, from each agent's average so far; `None` when an agent
+	 *  has never finished a run.
+	 */
+	cost: number | null,
+	agents: AgentEstimate_Serialize[],
+};
+
+/**  A comparison's own row. */
+export type Evaluation = Evaluation_Serialize | Evaluation_Deserialize;
+
+export type EvaluationView = EvaluationView_Serialize | EvaluationView_Deserialize;
+
+export type EvaluationView_Deserialize = {
+	pairs: PairView_Deserialize[],
+} & Evaluation_Deserialize;
+
+export type EvaluationView_Serialize = {
+	pairs: PairView_Serialize[],
+} & Evaluation_Serialize;
+
+/**  A comparison's own row. */
+export type Evaluation_Deserialize = {
+	id: string,
+	projectId: string,
+	agentId: string,
+	/**  `running`, `finished` or `stopped`. */
+	status: string,
+	concurrency: number,
+	estimatedCost?: number | null,
+	createdAt: string,
+};
+
+/**  A comparison's own row. */
+export type Evaluation_Serialize = {
+	id: string,
+	projectId: string,
+	agentId: string,
+	/**  `running`, `finished` or `stopped`. */
+	status: string,
+	concurrency: number,
+	estimatedCost: number | null,
+	createdAt: string,
+};
+
+/**  How one report field compared with the expected answer. */
+export type FieldCheck = FieldCheck_Serialize | FieldCheck_Deserialize;
+
+/**  How one report field compared with the expected answer. */
+export type FieldCheck_Deserialize = {
+	field: string,
+	expected: string,
+	got?: string | null,
+	/**
+	 *  The same, ignoring case and spaces at the ends. Free-text fields
+	 *  rarely match word for word; read those side by side.
+	 */
+	matches: boolean,
+};
+
+/**  How one report field compared with the expected answer. */
+export type FieldCheck_Serialize = {
+	field: string,
+	expected: string,
+	got: string | null,
+	/**
+	 *  The same, ignoring case and spaces at the ends. Free-text fields
+	 *  rarely match word for word; read those side by side.
+	 */
+	matches: boolean,
+};
+
 /**  The plugins a repository offers. */
 export type FoundPlugins = FoundPlugins_Serialize | FoundPlugins_Deserialize;
 
@@ -1284,6 +1405,51 @@ export type Outputs_Serialize = {
 	entries: OutputEntry[],
 	/**  Newest first. */
 	files: OutputFile_Serialize[],
+};
+
+/**  One pair of a comparison, scored. */
+export type PairView = PairView_Serialize | PairView_Deserialize;
+
+/**  One pair of a comparison, scored. */
+export type PairView_Deserialize = {
+	position: number,
+	agentId: string,
+	test: TestCase_Deserialize,
+	runId?: string | null,
+	/**  Why it couldn't start. */
+	error?: string | null,
+	/**  `waiting`, or the run's status. */
+	status: string,
+	startedAt?: string | null,
+	endedAt?: string | null,
+	costUsd?: number | null,
+	turns?: number | null,
+	refusals: number,
+	fields: FieldCheck_Deserialize[],
+	hasReport: boolean,
+	rating?: number | null,
+	note?: string | null,
+};
+
+/**  One pair of a comparison, scored. */
+export type PairView_Serialize = {
+	position: number,
+	agentId: string,
+	test: TestCase_Serialize,
+	runId: string | null,
+	/**  Why it couldn't start. */
+	error: string | null,
+	/**  `waiting`, or the run's status. */
+	status: string,
+	startedAt: string | null,
+	endedAt: string | null,
+	costUsd: number | null,
+	turns: number | null,
+	refusals: number,
+	fields: FieldCheck_Serialize[],
+	hasReport: boolean,
+	rating: number | null,
+	note: string | null,
 };
 
 export type Param = Param_Serialize | Param_Deserialize;
@@ -2087,6 +2253,59 @@ export type SpottedRole_Serialize = {
 	 */
 	description: string | null,
 	kind: RoleKind,
+};
+
+/**  One test ticket: what to run the agent on, and what a good answer says. */
+export type TestCase = TestCase_Serialize | TestCase_Deserialize;
+
+/**  One test ticket: what to run the agent on, and what a good answer says. */
+export type TestCase_Deserialize = {
+	/**  `t1`, `t2`…, unique in the set. */
+	id: string,
+	client: string,
+	/**  The Jira ticket, for agents that fetch one. */
+	ticket?: string | null,
+	/**  The agent's inputs for this test, by name. */
+	inputs?: { [key in string]: string },
+	/**  What the report's fields should say, e.g. `size: S`. */
+	expected?: { [key in string]: string },
+	/**  Things a good report does ("names the component"), for the judge. */
+	checks?: string[],
+	note?: string | null,
+};
+
+/**  One test ticket: what to run the agent on, and what a good answer says. */
+export type TestCase_Serialize = {
+	/**  `t1`, `t2`…, unique in the set. */
+	id: string,
+	client: string,
+	/**  The Jira ticket, for agents that fetch one. */
+	ticket: string | null,
+	/**  The agent's inputs for this test, by name. */
+	inputs: { [key in string]: string },
+	/**  What the report's fields should say, e.g. `size: S`. */
+	expected: { [key in string]: string },
+	/**  Things a good report does ("names the component"), for the judge. */
+	checks: string[],
+	note: string | null,
+};
+
+export type TestSet = TestSet_Serialize | TestSet_Deserialize;
+
+export type TestSet_Deserialize = {
+	/**  The agent whose set it is: a variant uses its original's. */
+	agentId: string,
+	displayFile: string,
+	version: string,
+	tests: TestCase_Deserialize[],
+};
+
+export type TestSet_Serialize = {
+	/**  The agent whose set it is: a variant uses its original's. */
+	agentId: string,
+	displayFile: string,
+	version: string,
+	tests: TestCase_Serialize[],
 };
 
 export type Tool = Tool_Serialize | Tool_Deserialize;

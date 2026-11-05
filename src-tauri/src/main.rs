@@ -22,6 +22,11 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(devspace_lib::CONNECTOR_ARG) {
         std::process::exit(devspace_lib::run_connector(&args[2..]));
     }
+    // `DevSpace __evaluate <id> --db <path>`: a comparison of agents, started
+    // from Evaluate, running its pairs a few at a time.
+    if args.get(1).map(String::as_str) == Some(devspace_lib::EVALUATE_ARG) {
+        std::process::exit(devspace_lib::run_evaluate(&args[2..]));
+    }
     // `DevSpace __schedule <id> --db <path>`: a schedule's LaunchAgent firing.
     if args.get(1).map(String::as_str) == Some(devspace_lib::SCHEDULE_ARG) {
         std::process::exit(devspace_lib::run_schedule(&args[2..]));

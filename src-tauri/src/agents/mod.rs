@@ -12,6 +12,7 @@ pub mod allow;
 pub mod connect;
 pub mod connectors;
 pub mod edit;
+pub mod evaluate;
 pub mod lastrun;
 pub mod plugins;
 pub mod run;

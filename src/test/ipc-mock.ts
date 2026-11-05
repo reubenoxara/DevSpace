@@ -14,6 +14,11 @@ import type {
   PluginLibrary,
   PluginUpdate,
   RunRefusals,
+  TestSet,
+  TestCase,
+  Estimate,
+  Evaluation,
+  EvaluationView,
   AgentVersions,
   VersionFile,
   LastRun,
@@ -110,6 +115,32 @@ export const ipc = {
   openAgentFile:
     vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
   runRefusals: vi.fn<(id: string) => Promise<RunRefusals | null>>(),
+  agentTests: vi.fn<(projectId: string, agentId: string) => Promise<TestSet>>(),
+  saveAgentTests:
+    vi.fn<
+      (projectId: string, agentId: string, version: string, tests: TestCase[]) => Promise<TestSet>
+    >(),
+  estimateEvaluation:
+    vi.fn<
+      (projectId: string, agentId: string, agents: string[], testIds: string[]) => Promise<Estimate>
+    >(),
+  startEvaluation:
+    vi.fn<
+      (
+        projectId: string,
+        agentId: string,
+        agents: string[],
+        testIds: string[],
+        concurrency: number,
+      ) => Promise<Evaluation>
+    >(),
+  listEvaluations: vi.fn<(projectId: string, agentId: string) => Promise<Evaluation[]>>(),
+  stopEvaluation: vi.fn<(id: string) => Promise<null>>(),
+  rateRun:
+    vi.fn<
+      (evaluationId: string, runId: string, score: number, note: string | null) => Promise<null>
+    >(),
+  evaluationView: vi.fn<(id: string) => Promise<EvaluationView>>(),
   duplicateAgent:
     vi.fn<
       (projectId: string, agentId: string, newId: string, name: string) => Promise<AgentFiles>
@@ -233,6 +264,19 @@ export function resetIpc() {
   ipc.deleteAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.runRefusals.mockReset().mockResolvedValue(null);
+  ipc.agentTests.mockReset().mockResolvedValue({
+    agentId: "bug-triage",
+    displayFile: "~/Workspace/oxara/DevSpace/agents/bug-triage/out/tests.json",
+    version: "missing",
+    tests: [],
+  });
+  ipc.saveAgentTests.mockReset();
+  ipc.estimateEvaluation.mockReset();
+  ipc.startEvaluation.mockReset();
+  ipc.listEvaluations.mockReset().mockResolvedValue([]);
+  ipc.stopEvaluation.mockReset().mockResolvedValue(null);
+  ipc.rateRun.mockReset().mockResolvedValue(null);
+  ipc.evaluationView.mockReset();
   ipc.duplicateAgent.mockReset();
   ipc.agentVersions.mockReset().mockResolvedValue({ current: "000000000000", versions: [] });
   ipc.agentVersionFiles.mockReset().mockResolvedValue([]);

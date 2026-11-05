@@ -62,6 +62,14 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::agents::duplicate_agent,
             commands::agents::agent_versions,
             commands::agents::agent_version_files,
+            commands::evaluate::agent_tests,
+            commands::evaluate::save_agent_tests,
+            commands::evaluate::estimate_evaluation,
+            commands::evaluate::start_evaluation,
+            commands::evaluate::list_evaluations,
+            commands::evaluate::stop_evaluation,
+            commands::evaluate::rate_run,
+            commands::evaluate::evaluation_view,
             commands::plugins::plugin_library,
             commands::plugins::find_plugins,
             commands::plugins::add_plugin,
@@ -147,6 +155,7 @@ pub fn run_runner(args: &[String]) -> i32 {
 
 pub use agents::AGENT_ARG;
 pub use agents::connect::CONNECTOR_ARG;
+pub use agents::evaluate::EVALUATE_ARG;
 pub use notify::NOTIFY_ARG;
 pub use runs::runner::RUNNER_ARG;
 pub use schedule::launchd::SCHEDULE_ARG;
@@ -165,6 +174,11 @@ pub fn run_agent(args: &[String]) -> i32 {
 /// `DevSpace __connector --manifest <path> --client <name> --reads <ids> [--repo <owner/name>]`.
 pub fn run_connector(args: &[String]) -> i32 {
     agents::connect::main(args)
+}
+
+/// Coordinates a comparison: `DevSpace __evaluate <id> --db <path>`.
+pub fn run_evaluate(args: &[String]) -> i32 {
+    agents::evaluate::main(args)
 }
 
 /// `DevSpace __schedule <id> --db <path>`, run by a schedule's LaunchAgent.

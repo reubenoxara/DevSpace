@@ -13,6 +13,8 @@ import {
   Puzzle,
   RotateCcw,
   History,
+  FlaskConical,
+  Scale,
   SquareTerminal,
   Trash2,
   Workflow,
@@ -77,6 +79,8 @@ import { DeleteAgent } from "./DeleteAgent";
 import { InputsEditor } from "./InputsEditor";
 import { PluginPicker } from "./PluginPicker";
 import { DuplicateAgent, VersionsPanel } from "./Versions";
+import { EvaluatePanel } from "./Evaluate";
+import { TestsPanel } from "./Tests";
 import { ToolPicker } from "./ToolPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
 import { useStartRun } from "@/features/runs/queries";
@@ -110,6 +114,8 @@ const TOOLS = "tools";
 const INPUTS = "inputs";
 const CONNECTORS = "connectors";
 const VERSIONS = "versions";
+const TESTS = "tests";
+const EVALUATE = "evaluate";
 const CANVAS = "canvas";
 
 function panelTitle(target: string): string {
@@ -119,6 +125,8 @@ function panelTitle(target: string): string {
   if (target === INPUTS) return "Inputs";
   if (target === CONNECTORS) return "Connectors";
   if (target === VERSIONS) return "Versions";
+  if (target === TESTS) return "Tests";
+  if (target === EVALUATE) return "Evaluate";
   if (target === GUARDRAILS) return "Guardrails";
   return target;
 }
@@ -148,6 +156,7 @@ function AgentEditor({
   const projectsList = useProjects();
   const agentIds =
     projectsList.data?.find((p) => p.id === projectId)?.manifest?.tools.map((t) => t.id) ?? [];
+  const clients = projectsList.data?.find((p) => p.id === projectId)?.clients ?? [];
 
   const exists = (path: string) => original.get(path)?.version !== "missing";
   const textOf = (path: string) =>
@@ -181,9 +190,18 @@ function AgentEditor({
     setDrafts({});
     setEditorKey((k) => k + 1);
     if (
-      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS, INPUTS, CONNECTORS, VERSIONS].includes(
-        selected,
-      ) &&
+      ![
+        CANVAS,
+        SETTINGS,
+        GUARDRAILS,
+        PLUGINS,
+        TOOLS,
+        INPUTS,
+        CONNECTORS,
+        VERSIONS,
+        TESTS,
+        EVALUATE,
+      ].includes(selected) &&
       !original.has(selected)
     ) {
       setSelected(files.def ? CANVAS : "SKILL.md");
@@ -252,6 +270,14 @@ function AgentEditor({
         )}
         <DeleteAgent projectId={projectId} agentId={files.id} name={files.def?.name ?? files.id} />
       </div>
+    ) : sel === TESTS ? (
+      def ? (
+        <TestsPanel projectId={projectId} agentId={files.id} def={def} clients={clients} />
+      ) : (
+        <EditedOutside projectId={projectId} files={files} />
+      )
+    ) : sel === EVALUATE ? (
+      <EvaluatePanel projectId={projectId} agentId={files.id} />
     ) : sel === VERSIONS ? (
       <VersionsPanel projectId={projectId} agentId={files.id} onRestore={restoreVersion} />
     ) : sel === INPUTS ? (
@@ -495,6 +521,14 @@ function AgentEditor({
             </NavItem>
           </NavGroup>
           <NavGroup>
+            <NavItem current={selected === TESTS} onClick={() => setSelected(TESTS)}>
+              <FlaskConical className="size-3.5" strokeWidth={1.5} />
+              Tests
+            </NavItem>
+            <NavItem current={selected === EVALUATE} onClick={() => setSelected(EVALUATE)}>
+              <Scale className="size-3.5" strokeWidth={1.5} />
+              Evaluate
+            </NavItem>
             <NavItem current={selected === VERSIONS} onClick={() => setSelected(VERSIONS)}>
               <History className="size-3.5" strokeWidth={1.5} />
               Versions

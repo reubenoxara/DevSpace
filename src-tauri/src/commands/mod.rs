@@ -5,6 +5,7 @@ pub mod agentlogs;
 pub mod agents;
 pub mod app;
 pub mod config;
+pub mod evaluate;
 pub mod outputs;
 pub mod plugins;
 pub mod runs;

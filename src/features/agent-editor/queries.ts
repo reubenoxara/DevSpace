@@ -6,6 +6,7 @@ import {
   type PluginLibrary,
   type ToolLibrary,
   type ConnectorServiceId,
+  type TestCase,
 } from "@/lib/ipc";
 import { queryKeys } from "@/lib/queries";
 import { formatAgentJson } from "./model";
@@ -189,6 +190,45 @@ export function useDuplicateAgent(projectId: string) {
       client.setQueryData(agentFileKeys.files(projectId, files.id), files);
       await client.invalidateQueries({ queryKey: queryKeys.projects });
     },
+  });
+}
+
+export const evaluateKeys = {
+  tests: (projectId: string, agentId: string) => ["agentTests", projectId, agentId] as const,
+  list: (projectId: string, agentId: string) => ["evaluations", projectId, agentId] as const,
+  view: (id: string) => ["evaluation", id] as const,
+};
+
+export function useAgentTests(projectId: string, agentId: string) {
+  return useQuery({
+    queryKey: evaluateKeys.tests(projectId, agentId),
+    queryFn: () => ipc.agentTests(projectId, agentId),
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useSaveAgentTests(projectId: string, agentId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { version: string; tests: TestCase[] }) =>
+      ipc.saveAgentTests(projectId, agentId, a.version, a.tests),
+    onSuccess: (set) => client.setQueryData(evaluateKeys.tests(projectId, agentId), set),
+  });
+}
+
+export function useEvaluations(projectId: string, agentId: string) {
+  return useQuery({
+    queryKey: evaluateKeys.list(projectId, agentId),
+    queryFn: () => ipc.listEvaluations(projectId, agentId),
+  });
+}
+
+export function useEvaluationView(id: string) {
+  return useQuery({
+    queryKey: evaluateKeys.view(id),
+    queryFn: () => ipc.evaluationView(id),
+    // A running comparison changes as its runs finish.
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 5000 : false),
   });
 }
 

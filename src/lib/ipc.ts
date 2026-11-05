@@ -22,6 +22,12 @@ import {
   type PluginUpdate,
   type PluginUse_Serialize,
   type RunRefusals_Serialize,
+  type TestSet_Serialize,
+  type TestCase_Serialize,
+  type Estimate_Serialize,
+  type Evaluation_Serialize,
+  type EvaluationView_Serialize,
+  type PairView_Serialize,
   type AgentVersions,
   type VersionFile,
   type LastRun_Serialize,
@@ -144,6 +150,25 @@ export const ipc = {
   openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) =>
     unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
   runRefusals: (id: string) => unwrap(commands.runRefusals(id)),
+  agentTests: (projectId: string, agentId: string) =>
+    unwrap(commands.agentTests(projectId, agentId)),
+  saveAgentTests: (projectId: string, agentId: string, version: string, tests: TestCase[]) =>
+    unwrap(commands.saveAgentTests(projectId, agentId, version, tests)),
+  estimateEvaluation: (projectId: string, agentId: string, agents: string[], testIds: string[]) =>
+    unwrap(commands.estimateEvaluation(projectId, agentId, agents, testIds)),
+  startEvaluation: (
+    projectId: string,
+    agentId: string,
+    agents: string[],
+    testIds: string[],
+    concurrency: number,
+  ) => unwrap(commands.startEvaluation(projectId, agentId, agents, testIds, concurrency)),
+  listEvaluations: (projectId: string, agentId: string) =>
+    unwrap(commands.listEvaluations(projectId, agentId)),
+  stopEvaluation: (id: string) => unwrap(commands.stopEvaluation(id)),
+  rateRun: (evaluationId: string, runId: string, score: number, note: string | null) =>
+    unwrap(commands.rateRun(evaluationId, runId, score, note)),
+  evaluationView: (id: string) => unwrap(commands.evaluationView(id)),
   duplicateAgent: (projectId: string, agentId: string, newId: string, name: string) =>
     unwrap(commands.duplicateAgent(projectId, agentId, newId, name)),
   agentVersions: (projectId: string, agentId: string) =>
@@ -295,6 +320,12 @@ export type PluginCandidate = PluginCandidate_Serialize;
 export type FoundPlugins = FoundPlugins_Serialize;
 export type PluginUse = PluginUse_Serialize;
 export type RunRefusals = RunRefusals_Serialize;
+export type TestSet = TestSet_Serialize;
+export type TestCase = TestCase_Serialize;
+export type Estimate = Estimate_Serialize;
+export type Evaluation = Evaluation_Serialize;
+export type EvaluationView = EvaluationView_Serialize;
+export type PairView = PairView_Serialize;
 export type { AgentVersions, VersionFile };
 export type LastRun = LastRun_Serialize;
 export type ToolLibrary = ToolLibrary_Serialize;

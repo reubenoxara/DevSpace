@@ -91,4 +91,37 @@ pub const MIGRATIONS: &[&str] = &[
     r#"
     ALTER TABLE schedules ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0;
     "#,
+    // 6: Evaluate: comparisons of an agent and its variants over its test
+    // tickets, the run of each pair, and the user's blind ratings
+    r#"
+    CREATE TABLE evaluations (
+        id           TEXT PRIMARY KEY,
+        project_id   TEXT NOT NULL,
+        agent_id     TEXT NOT NULL,
+        status       TEXT NOT NULL CHECK (status IN ('running', 'finished', 'stopped')),
+        concurrency  INTEGER NOT NULL DEFAULT 2,
+        runner_pid   INTEGER,
+        estimated_cost REAL,
+        created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX evaluations_by_agent ON evaluations (project_id, agent_id, created_at DESC);
+    CREATE TABLE evaluation_runs (
+        evaluation_id TEXT NOT NULL,
+        position      INTEGER NOT NULL,
+        agent_id      TEXT NOT NULL,
+        test_id       TEXT NOT NULL,
+        -- The test as it was when the comparison started, expected answers included.
+        test_json     TEXT NOT NULL,
+        run_id        TEXT,
+        error         TEXT,
+        PRIMARY KEY (evaluation_id, position)
+    );
+    CREATE TABLE ratings (
+        run_id        TEXT PRIMARY KEY,
+        evaluation_id TEXT NOT NULL,
+        score         INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+        note          TEXT,
+        rated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    "#,
 ];

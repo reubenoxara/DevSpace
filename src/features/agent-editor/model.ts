@@ -9,6 +9,8 @@ import type {
   Project,
   SpottedRole,
   VersionFile,
+  PairView,
+  TestCase,
 } from "@/lib/ipc";
 
 /** The only `agents` glob New agent adds folders to (as the runner checks). */
@@ -578,3 +580,71 @@ export function defFromJson(text: string): AgentDef {
     reportFields: j.reportFields ?? [],
   };
 }
+
+/** The next free test id: `t1`, `t2`… */
+export function nextTestId(tests: TestCase[]): string {
+  let n = tests.length + 1;
+  while (tests.some((t) => t.id === `t${n}`)) n += 1;
+  return `t${n}`;
+}
+
+/** A comparison's results, agent by agent. */
+export type AgentResult = {
+  agentId: string;
+  total: number;
+  finished: number;
+  failed: number;
+  waiting: number;
+  rated: number;
+  averageRating: number | null;
+  fieldsMatched: number;
+  fieldsChecked: number;
+  cost: number;
+  averageCost: number | null;
+  averageSeconds: number | null;
+  refusals: number;
+};
+
+const DONE = ["succeeded", "failed", "cancelled", "lost"];
+
+export function agentResults(pairs: PairView[]): AgentResult[] {
+  const ids = [...new Set(pairs.map((p) => p.agentId))];
+  return ids.map((agentId) => {
+    const own = pairs.filter((p) => p.agentId === agentId);
+    const done = own.filter((p) => DONE.includes(p.status));
+    const ratings = own.map((p) => p.rating).filter((r): r is number => r != null);
+    const costs = own.map((p) => p.costUsd).filter((c): c is number => c != null);
+    const seconds = own
+      .filter((p) => p.startedAt && p.endedAt)
+      .map((p) => (Date.parse(p.endedAt!) - Date.parse(p.startedAt!)) / 1000);
+    const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+    return {
+      agentId,
+      total: own.length,
+      finished: done.filter((p) => p.status === "succeeded").length,
+      failed: done.filter((p) => p.status !== "succeeded").length,
+      waiting: own.length - done.length,
+      rated: ratings.length,
+      averageRating: avg(ratings),
+      fieldsMatched: own.reduce((n, p) => n + p.fields.filter((f) => f.matches).length, 0),
+      fieldsChecked: own.reduce((n, p) => n + p.fields.length, 0),
+      cost: costs.reduce((a, b) => a + b, 0),
+      averageCost: avg(costs),
+      averageSeconds: avg(seconds),
+      refusals: own.reduce((n, p) => n + p.refusals, 0),
+    };
+  });
+}
+
+/** A stable shuffle for blind review: the same order every time for a test. */
+export function blindOrder<T extends { agentId: string }>(seed: string, items: T[]): T[] {
+  const hash = (s: string) => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return h >>> 0;
+  };
+  return [...items].sort((a, b) => hash(seed + a.agentId) - hash(seed + b.agentId));
+}
+
+export const evaluationPath = (projectId: string, id: string) =>
+  `/agents/${encodeURIComponent(projectId)}/evaluations/${encodeURIComponent(id)}`;
