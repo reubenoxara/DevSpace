@@ -347,6 +347,8 @@ export type AgentDef_Deserialize = {
 	model?: string | null,
 	effort?: string | null,
 	maxTurns?: number,
+	/**  What runs it: Claude Code (the default) or pi. */
+	harness?: AgentHarness,
 	/**
 	 *  A Claude login made with jira-pickup's `login.sh`; the client's
 	 *  `CLAUDE_ACCOUNT`, else the normal login, when empty.
@@ -414,6 +416,8 @@ export type AgentDef_Serialize = {
 	model: string | null,
 	effort: string | null,
 	maxTurns: number,
+	/**  What runs it: Claude Code (the default) or pi. */
+	harness?: AgentHarness,
 	/**
 	 *  A Claude login made with jira-pickup's `login.sh`; the client's
 	 *  `CLAUDE_ACCOUNT`, else the normal login, when empty.
@@ -496,6 +500,14 @@ export type AgentFiles_Serialize = {
 	/**  What every run of it gets, whatever its files say. */
 	guardrails: Guardrail[],
 };
+
+/**  What runs an agent. */
+export type AgentHarness = "claudeCode" | 
+/**
+ *  pi, its model requests through Claude Code on the user's login
+ *  (pi-claude-code), its commands in DevSpace's sandbox.
+ */
+"pi";
 
 /**  Something the user tells an agent before a run. */
 export type AgentInput = AgentInput_Serialize | AgentInput_Deserialize;

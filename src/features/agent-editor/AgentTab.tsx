@@ -1181,6 +1181,29 @@ function SettingsForm({
           />
         )}
       </Field>
+      <Field
+        label="Harness"
+        hint={
+          def.harness === "pi"
+            ? "pi, through your Claude Code login, inside DevSpace's own sandbox. Its commands get no network, connectors are read before the run only, and sub-agents aren't loaded."
+            : "Claude Code runs the agent, with its own sandbox."
+        }
+      >
+        {(id) => (
+          <Select
+            value={def.harness ?? "claudeCode"}
+            onValueChange={(v) => set({ harness: v === "pi" ? "pi" : undefined })}
+          >
+            <SelectTrigger id={id} aria-label="Harness" className="w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="claudeCode">Claude Code</SelectItem>
+              <SelectItem value="pi">pi</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
       <div className="grid grid-cols-3 gap-4">
         <Field label="Model">
           {(id) => (

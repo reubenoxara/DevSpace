@@ -122,6 +122,10 @@ pub struct Setup {
     pub plugins: PathBuf,
     /// Where agents' versions are kept, in DevSpace's data folder.
     pub versions: PathBuf,
+    /// pi, for agents whose harness is pi.
+    pub pi: PathBuf,
+    /// pi-claude-code's extension, which pi's model requests go through.
+    pub pi_claude_code: PathBuf,
     /// Prepare everything but don't start the agent.
     pub dry_run: bool,
     /// The run's folder in DevSpace's data folder, where a copy of the report
@@ -151,6 +155,8 @@ impl Setup {
             plugins: crate::paths::home_dir().join("Library/Application Support/DevSpace/plugins"),
             versions: crate::paths::home_dir()
                 .join("Library/Application Support/DevSpace/agent-versions"),
+            pi: "pi".into(),
+            pi_claude_code: super::pi::claude_code_extension(&crate::paths::home_dir()),
             dry_run: std::env::var("DRY_RUN").is_ok_and(|v| !v.is_empty() && v != "0"),
             run_dir: std::env::var_os(RUN_DIR_ENV).map(PathBuf::from),
         }
@@ -398,7 +404,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     let settings_file = work.join(format!(".settings-{pid}.json"));
     let mcp_file = work.join(format!(".mcp-{pid}.json"));
     let library = work.join(format!(".plugins-{pid}"));
-    let _cleanup = Cleanup(vec![
+    let mut cleanup = Cleanup(vec![
         plugin.clone(),
         settings_file.clone(),
         mcp_file.clone(),
@@ -545,15 +551,32 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
                 .unwrap_or_default()
         ),
     );
-    let outcome = run_claude(
-        setup,
-        &cwd,
-        &claude_args,
-        config_dir.as_deref(),
-        &log,
-        def.only_named_subagents,
-        out,
-    )?;
+    let outcome = if def.harness == super::Harness::Pi {
+        let pi_args = pi_setup(
+            setup,
+            def,
+            &agent,
+            &work,
+            &cwd,
+            &report,
+            &deny,
+            &plugin_dirs,
+            &prompt,
+            &mut cleanup,
+            out,
+        )?;
+        run_pi(setup, &cwd, &pi_args, config_dir.as_deref(), &log, out)?
+    } else {
+        run_claude(
+            setup,
+            &cwd,
+            &claude_args,
+            config_dir.as_deref(),
+            &log,
+            def.only_named_subagents,
+            out,
+        )?
+    };
 
     // What it left.
     if report.is_file() {
@@ -1487,9 +1510,6 @@ fn run_claude(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Couldn't start Claude Code: {e}"))?;
-    let mut file = fs::File::create(log).map_err(|e| e.to_string())?;
-    let _ = fs::set_permissions(log, fs::Permissions::from_mode(0o600));
-
     let stderr = child.stderr.take();
     let errors = std::thread::spawn(move || {
         let mut lines = Vec::new();
@@ -1501,80 +1521,230 @@ fn run_claude(
         lines
     });
 
-    let mut outcome = Outcome {
-        code: 1,
-        is_error: false,
-        cost: None,
-        turns: None,
-        refusals: Vec::new(),
-    };
-    // Refused sub-agents: error results, not permission denials.
-    let mut refused_agents: Vec<Value> = Vec::new();
+    let mut lines = LogLines::new(log, only_named)?;
     if let Some(stdout) = child.stdout.take() {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let _ = writeln!(file, "{line}");
-            let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                let _ = writeln!(out, "{line}");
-                continue;
-            };
-            match v["type"].as_str() {
-                Some("assistant") => {
-                    let indent = if v["parent_tool_use_id"].is_string() {
-                        "    "
-                    } else {
-                        "  "
-                    };
-                    for b in v["message"]["content"].as_array().into_iter().flatten() {
-                        if b["type"] == "tool_use" {
-                            let name = b["name"].as_str().unwrap_or("?");
-                            let summary = crate::agentlogs::summarise(name, &b["input"]);
-                            let _ = writeln!(out, "{indent}{name} {summary}");
-                        }
-                    }
-                }
-                Some("system") if only_named && v["subtype"] == "init" => {
-                    let unknown = unblocked_agents(&v["agents"]);
-                    if !unknown.is_empty() {
-                        let _ = writeln!(
-                            out,
-                            "Sub-agents not refused (neither named here nor built in): {}",
-                            unknown.join(", ")
-                        );
-                    }
-                }
-                Some("user") => {
-                    for b in v["message"]["content"].as_array().into_iter().flatten() {
-                        if let Some(t) = crate::agentlogs::denied_agent_type(b) {
-                            let _ = writeln!(out, "  Agent {t}: refused, not a named sub-agent");
-                            refused_agents
-                                .push(json!({ "tool": "Agent", "input": { "subagent_type": t } }));
-                        }
-                    }
-                }
-                Some("result") => {
-                    outcome.is_error = v["is_error"].as_bool().unwrap_or(false);
-                    outcome.cost = v["total_cost_usd"].as_f64();
-                    outcome.turns = v["num_turns"].as_u64();
-                    outcome.refusals = v["permission_denials"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|d| json!({ "tool": d["tool_name"], "input": d["tool_input"] }))
-                        .chain(refused_agents.drain(..))
-                        .collect();
-                }
-                _ => {}
-            }
-            let _ = out.flush();
+            lines.handle(&line, out);
         }
     }
     let status = child.wait().map_err(|e| e.to_string())?;
-    for line in errors.join().unwrap_or_default() {
-        let _ = writeln!(file, "{line}");
-        let _ = writeln!(out, "{line}");
-    }
+    let mut outcome = lines.finish(errors.join().unwrap_or_default(), out);
     outcome.code = status.code().unwrap_or(1);
     Ok(outcome)
+}
+
+/// The run's session log as Claude Code's `stream-json`, written as it
+/// arrives, with each tool call printed and the result read.
+struct LogLines {
+    file: fs::File,
+    only_named: bool,
+    outcome: Outcome,
+    /// Refused sub-agents: error results, not permission denials.
+    refused_agents: Vec<Value>,
+}
+
+impl LogLines {
+    fn new(log: &Path, only_named: bool) -> Result<Self, String> {
+        let file = fs::File::create(log).map_err(|e| e.to_string())?;
+        let _ = fs::set_permissions(log, fs::Permissions::from_mode(0o600));
+        Ok(LogLines {
+            file,
+            only_named,
+            outcome: Outcome {
+                code: 1,
+                is_error: false,
+                cost: None,
+                turns: None,
+                refusals: Vec::new(),
+            },
+            refused_agents: Vec::new(),
+        })
+    }
+
+    fn handle(&mut self, line: &str, out: &mut dyn Write) {
+        let _ = writeln!(self.file, "{line}");
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            let _ = writeln!(out, "{line}");
+            return;
+        };
+        match v["type"].as_str() {
+            Some("assistant") => {
+                let indent = if v["parent_tool_use_id"].is_string() {
+                    "    "
+                } else {
+                    "  "
+                };
+                for b in v["message"]["content"].as_array().into_iter().flatten() {
+                    if b["type"] == "tool_use" {
+                        let name = b["name"].as_str().unwrap_or("?");
+                        let summary = crate::agentlogs::summarise(name, &b["input"]);
+                        let _ = writeln!(out, "{indent}{name} {summary}");
+                    }
+                }
+            }
+            Some("system") if self.only_named && v["subtype"] == "init" => {
+                let unknown = unblocked_agents(&v["agents"]);
+                if !unknown.is_empty() {
+                    let _ = writeln!(
+                        out,
+                        "Sub-agents not refused (neither named here nor built in): {}",
+                        unknown.join(", ")
+                    );
+                }
+            }
+            Some("user") => {
+                for b in v["message"]["content"].as_array().into_iter().flatten() {
+                    if let Some(t) = crate::agentlogs::denied_agent_type(b) {
+                        let _ = writeln!(out, "  Agent {t}: refused, not a named sub-agent");
+                        self.refused_agents
+                            .push(json!({ "tool": "Agent", "input": { "subagent_type": t } }));
+                    }
+                }
+            }
+            Some("result") => {
+                self.outcome.is_error = v["is_error"].as_bool().unwrap_or(false);
+                self.outcome.cost = v["total_cost_usd"].as_f64();
+                self.outcome.turns = v["num_turns"].as_u64();
+                self.outcome.refusals = v["permission_denials"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|d| json!({ "tool": d["tool_name"], "input": d["tool_input"] }))
+                    .chain(self.refused_agents.drain(..))
+                    .collect();
+            }
+            _ => {}
+        }
+        let _ = out.flush();
+    }
+
+    /// Writes what the harness printed to stderr, and returns the outcome.
+    fn finish(mut self, errors: Vec<String>, out: &mut dyn Write) -> Outcome {
+        for line in errors {
+            let _ = writeln!(self.file, "{line}");
+            let _ = writeln!(out, "{line}");
+        }
+        self.outcome
+    }
+}
+
+/// Runs pi (`pi.rs`), translating its JSON events into the same log.
+fn run_pi(
+    setup: &Setup,
+    cwd: &Path,
+    args: &[String],
+    config_dir: Option<&Path>,
+    log: &Path,
+    out: &mut dyn Write,
+) -> Result<Outcome, String> {
+    let mut cmd = Command::new(&setup.pi);
+    cmd.args(args)
+        .current_dir(cwd)
+        .env("PI_OFFLINE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = config_dir {
+        // pi-claude-code passes it to Claude Code as CLAUDE_CONFIG_DIR.
+        cmd.env("PI_CLAUDE_CODE_CONFIG_DIR", dir);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Couldn't start pi: {e}"))?;
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        stderr
+            .map(|e| BufReader::new(e).lines().map_while(Result::ok).collect())
+            .unwrap_or_default()
+    });
+    let mut lines = LogLines::new(log, false)?;
+    let mut translator = super::pi::Translator::default();
+    let mut settled = false;
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                lines.handle(&line, out);
+                continue;
+            };
+            settled |= event["type"] == "agent_settled";
+            for v in translator.line(&event) {
+                lines.handle(&v.to_string(), out);
+            }
+        }
+    }
+    if !settled {
+        lines.handle(&translator.result().to_string(), out);
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let mut outcome = lines.finish(errors.join().unwrap_or_default(), out);
+    outcome.code = status.code().unwrap_or(1);
+    Ok(outcome)
+}
+
+/// What a pi run needs: DevSpace's sandbox profile and extension, written
+/// for this run, and pi's command line.
+#[allow(clippy::too_many_arguments)]
+fn pi_setup(
+    setup: &Setup,
+    def: &AgentDef,
+    agent: &Found,
+    work: &Path,
+    cwd: &Path,
+    report: &Path,
+    deny: &[String],
+    plugin_dirs: &[PathBuf],
+    prompt: &str,
+    cleanup: &mut Cleanup,
+    out: &mut dyn Write,
+) -> Result<Vec<String>, String> {
+    let home = crate::paths::home_dir();
+    let claude_code = setup.pi_claude_code.clone();
+    if !claude_code.is_file() {
+        return Err("The pi harness needs pi-claude-code: pi install https://github.com/earendil-works/pi-claude-code".into());
+    }
+    let pid = std::process::id();
+    let profile = work.join(format!(".sandbox-{pid}.sb"));
+    let extension = work.join(format!(".pi-{pid}.ts"));
+    cleanup.0.push(profile.clone());
+    cleanup.0.push(extension.clone());
+    // The report's folder always; the worktree only for agents that edit it.
+    let mut writable = vec![report.parent().unwrap_or(work).to_path_buf()];
+    let edits = def.permissions == Permissions::Edit && def.workspace != Workspace::ReadOnly;
+    if edits || def.workspace == Workspace::None {
+        writable.push(cwd.to_path_buf());
+    }
+    let io = |e: std::io::Error| e.to_string();
+    fs::write(&profile, super::sandbox::profile(deny, &writable, &home)).map_err(io)?;
+    fs::write(
+        &extension,
+        super::pi::extension(&profile, deny, &writable, cwd),
+    )
+    .map_err(io)?;
+    let say = |out: &mut dyn Write, line: &str| {
+        let _ = writeln!(out, "{line}");
+    };
+    say(
+        out,
+        "Harness: pi, through Claude Code on your Claude login; its commands run in DevSpace's sandbox (no network).",
+    );
+    if !def.during().is_empty() {
+        say(
+            out,
+            "Note: connector reads during the run aren't available with pi yet; Before reads are.",
+        );
+    }
+    if agent.dir.join("subagents").is_dir() || def.only_named_subagents {
+        say(out, "Note: sub-agents aren't loaded with pi.");
+    }
+    let skills: Vec<PathBuf> = plugin_dirs
+        .iter()
+        .map(|d| d.join("skills"))
+        .filter(|d| d.is_dir())
+        .collect();
+    Ok(super::pi::args(
+        def,
+        &[claude_code, extension],
+        &skills,
+        &prompt.replacen("/devspace-agent:", "/skill:", 1),
+    ))
 }
 
 /// The sub-agents Claude Code offers (its `init` event's `agents`) that a
@@ -1653,6 +1823,14 @@ fn clean_leftovers(work: &Path) {
                 name.strip_prefix(".settings-")
                     .or_else(|| name.strip_prefix(".mcp-"))
                     .and_then(|n| n.strip_suffix(".json"))
+            })
+            .or_else(|| {
+                name.strip_prefix(".pi-")
+                    .and_then(|n| n.strip_suffix(".ts"))
+            })
+            .or_else(|| {
+                name.strip_prefix(".sandbox-")
+                    .and_then(|n| n.strip_suffix(".sb"))
             })
             .and_then(|p| p.parse::<i32>().ok());
         if let Some(pid) = pid
@@ -1875,6 +2053,8 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             devspace: bin.join("DevSpace"),
             plugins: dir.join("plugin-store"),
             versions: dir.join("versions"),
+            pi: bin.join("pi"),
+            pi_claude_code: bin.join("pi-claude-code.ts"),
             gh: bin.join("gh"),
             curl: bin.join("curl"),
             git: "git".into(),
@@ -2209,6 +2389,80 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         let skill = read(&w, "skill.md");
         assert!(skill.contains("## Your tools"));
         assert!(skill.contains("/tools/routes.sh [dir]`: Lists the routes."));
+    }
+
+    #[test]
+    fn runs_an_agent_on_pi_inside_devspaces_sandbox() {
+        let w = world(r#"{"name":"Triage","harness":"pi","reportFields":["size"]}"#);
+        let rec = w.dir.join("rec");
+        fs::write(&w.setup.pi_claude_code, "// stand-in").unwrap();
+        script(
+            &w.setup.pi,
+            &format!(
+                r#"for a in "$@"; do echo "$a"; done > "{rec}/pi-args"
+echo "$PI_CLAUDE_CODE_CONFIG_DIR" > "{rec}/pi-env"
+prev=""; for a in "$@"; do [ "$prev" = "--extension" ] && cp "$a" "{rec}/ext-$(basename "$a")"; prev="$a"; done
+report=$(printf '%s' "${{@: -1}}" | sed -E 's/.*report="([^"]*)".*/\1/')
+printf 'size: S\n' > "$report"
+echo '{{"type":"session","id":"p1","timestamp":"2026-11-05T10:00:00.000Z"}}'
+echo '{{"type":"message_end","message":{{"role":"assistant","model":"opus","timestamp":1762336800000,"usage":{{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"cost":{{"total":0.3}}}},"stopReason":"toolUse","content":[{{"type":"toolCall","id":"c1","name":"bash","arguments":{{"command":"ls"}}}}]}}}}'
+echo '{{"type":"message_end","message":{{"role":"toolResult","toolCallId":"c1","isError":false,"content":"a.ts","timestamp":1762336801000}}}}'
+echo '{{"type":"agent_settled","aborted":false}}'"#,
+                rec = rec.display()
+            ),
+        );
+        let mut out = Vec::new();
+        let code = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("Harness: pi"));
+        assert!(out.contains("  Bash ls"), "the tool call is printed: {out}");
+        assert!(out.contains("$0.30"));
+        assert!(
+            !w.dir.join("rec/claude-args").exists(),
+            "Claude Code isn't run"
+        );
+
+        let pi_args = read(&w, "pi-args");
+        let lines: Vec<&str> = pi_args.lines().collect();
+        let after = |f: &str| lines[lines.iter().position(|l| *l == f).unwrap() + 1];
+        assert_eq!(after("--provider"), "claude-code");
+        assert!(lines.contains(&"--no-extensions") && lines.contains(&"--no-mcp"));
+        assert!(lines.last().unwrap().starts_with("/skill:triage "));
+        assert!(
+            read(&w, "pi-env").contains("accounts/work"),
+            "the Claude account"
+        );
+        // The extension it was given holds the guardrails.
+        let ext = fs::read_dir(w.dir.join("rec"))
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("ext-.pi-"))
+            .map(|e| fs::read_to_string(e.path()).unwrap())
+            .expect("DevSpace's extension");
+        assert!(ext.contains("sandbox-exec"));
+        assert!(ext.contains(r"clients/[^/]*\\.env"), "the deny list");
+        // The log reads as a Claude Code session.
+        let logs = w.dir.join("agents/triage/out/logs");
+        let log = fs::read_dir(&logs)
+            .unwrap()
+            .flatten()
+            .next()
+            .unwrap()
+            .path();
+        let session = crate::agentlogs::parse(&fs::read_to_string(log).unwrap());
+        assert_eq!(session.agents[0].tools[0].name, "Bash");
+        assert!(session.result.is_some());
+        // Nothing left behind.
+        assert!(
+            !fs::read_dir(w.dir.join("agents/triage/out"))
+                .unwrap()
+                .flatten()
+                .any(|e| {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    n.starts_with(".pi-") || n.starts_with(".sandbox-")
+                })
+        );
     }
 
     #[test]

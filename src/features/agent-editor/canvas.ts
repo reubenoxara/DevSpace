@@ -232,7 +232,12 @@ export function canvasLayout(
     key: "agent",
     kind: "agent",
     label: def.name || "Untitled agent",
-    detail: [def.model ?? "Default model", def.effort, `${def.maxTurns} turns`]
+    detail: [
+      def.harness === "pi" ? "pi" : null,
+      def.model ?? "Default model",
+      def.effort,
+      `${def.maxTurns} turns`,
+    ]
       .filter(Boolean)
       .join(" · "),
     target: "settings",

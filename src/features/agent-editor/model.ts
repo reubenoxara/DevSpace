@@ -69,6 +69,7 @@ export function formatAgentJson(def: AgentDef): string {
     ]);
   }
   if (def.onlyNamedSubagents) fields.push(["onlyNamedSubagents", true]);
+  if (def.harness === "pi") fields.push(["harness", "pi"]);
   if (def.model) fields.push(["model", def.model]);
   if (def.effort) fields.push(["effort", def.effort]);
   if (def.account) fields.push(["account", def.account]);
@@ -573,6 +574,7 @@ export function defFromJson(text: string): AgentDef {
     tools: j.tools ?? [],
     plugins: j.plugins ?? [],
     ...(j.onlyNamedSubagents ? { onlyNamedSubagents: true } : {}),
+    ...(j.harness === "pi" ? { harness: "pi" as const } : {}),
     model: j.model ?? null,
     effort: j.effort ?? null,
     maxTurns: j.maxTurns ?? 40,

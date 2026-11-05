@@ -14,8 +14,10 @@ pub mod connectors;
 pub mod edit;
 pub mod evaluate;
 pub mod lastrun;
+pub mod pi;
 pub mod plugins;
 pub mod run;
+pub mod sandbox;
 pub mod tools;
 pub mod versions;
 
@@ -87,6 +89,9 @@ pub struct AgentDef {
     pub effort: Option<String>,
     #[serde(default = "default_max_turns")]
     pub max_turns: u32,
+    /// What runs it: Claude Code (the default) or pi.
+    #[serde(default, skip_serializing_if = "Harness::is_claude_code")]
+    pub harness: Harness,
     /// A Claude login made with jira-pickup's `login.sh`; the client's
     /// `CLAUDE_ACCOUNT`, else the normal login, when empty.
     #[serde(default)]
@@ -233,6 +238,24 @@ pub fn check_inputs(inputs: &[AgentInput]) -> Option<String> {
         }
     }
     None
+}
+
+/// What runs an agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "AgentHarness")]
+pub enum Harness {
+    #[default]
+    ClaudeCode,
+    /// pi, its model requests through Claude Code on the user's login
+    /// (pi-claude-code), its commands in DevSpace's sandbox.
+    Pi,
+}
+
+impl Harness {
+    fn is_claude_code(&self) -> bool {
+        *self == Harness::ClaudeCode
+    }
 }
 
 /// When a connector's read happens.

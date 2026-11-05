@@ -83,6 +83,23 @@ describe("Agent tab", () => {
     expect(JSON.parse(changes[0].text!)).toMatchObject({ name: "Triage", permissions: "edit" });
   });
 
+  it("runs the agent on pi when chosen, and says what pi lacks", async () => {
+    const user = userEvent.setup();
+    renderApp(PAGE);
+    await openSettings(user);
+    expect(
+      await screen.findByText("Claude Code runs the agent, with its own sandbox."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Harness" }));
+    await user.click(await screen.findByRole("option", { name: "pi" }));
+    expect(screen.getByText(/Its commands get no network/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    expect(JSON.parse(ipc.saveAgentFiles.mock.calls[0][2][0].text!).harness).toBe("pi");
+  });
+
   it("opens on the canvas, edits a box in its panel, and gives a sub-agent a tool", async () => {
     const user = userEvent.setup();
     const files = makeAgentFiles();
