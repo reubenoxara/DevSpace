@@ -28,7 +28,7 @@ Each entry in `tickets` is one ticket:
   - `move`: nothing changed in the design, but its status would move (`jiraStatus` → `plannedStatus`).
   - `criteria`: nothing changed, but it's ready, not started, and has no acceptance criteria yet.
 - `change` (for a design change): `level` as the pull rated it (none, minor or major) and `summary`, the list of what changed.
-- `plannedAction`: what that change does to a started ticket: `flag` (flagged, with a Design updates entry and a comment), `reopen` (a Done ticket moved back to To Do) or null.
+- `plannedAction`: what that change does to a started ticket: `flag` (flagged, with a Design updates entry and a comment), `reopen` (a Done ticket moved back to To Do, only if you confirm it, see below) or null.
 - `plannedStatus`: the status it will end in by the Figma rules.
 - `screenshot`: a PNG of the design. Open it with Read. If Read refuses it, carry on without it.
 - `description`: the ticket's Figma details in Jira wiki markup: links, variants, the blocks or atoms it uses, where it's used, the designer's annotations and notes.
@@ -46,15 +46,17 @@ If `tickets` is empty, write an empty decisions file and a short report, and sto
 Only for `update` with a `change`. The pull rates a change by these rules:
 
 - **Major**: copy changed, layers added or removed, a component swapped or a variant changed, auto layout direction changed, or the component's own properties changed.
-- **Minor**: anything else that's built: colours, tokens, typography, spacing, size, radius, effects, annotations or Figma notes. Changes that only come from inside an atom placed in a block count as minor for the block, since the atom's own ticket covers them.
-- **None**: nothing that's built changed.
+- **Minor**: anything else that's built: colours, typography, spacing, size, radius, effects, annotations or Figma notes. Changes that only come from inside an atom placed in a block count as minor for the block, since the atom's own ticket covers them.
+- **None**: nothing that's built changed. That includes layers linked to other variables that give the same value (counted on one `Tokens: N values linked to other variables with the same result` line) and a wrapper frame removed with its children moved up in the same layout.
 
 Check the rating against the summary, the screenshot, the designer's note (`Ready for dev note` in the description) and `notes`. Give a different `level` only when you're sure:
 
-- Lower it when the change isn't work for a developer: for example a text layer renamed but its copy unchanged, or a summary that only lists layers being reordered with nothing else. A one-for-one swap of tokens across the whole component (every `token A → token B` the same) is usually the design system being reorganised; it's `minor` unless the designer's note or the user's `notes` say nothing visible changed, in which case it's `none`.
+- Lower it when the change isn't work for a developer: for example a text layer renamed but its copy unchanged, or a summary that only lists layers being reordered with nothing else. Variables that kept their value are already left out of the rating. A colour line that's still listed shows the value beside each variable, `token A (#F5F5F5) → token B (#FAFAFA)`, so the colour really changed: judge it by how visible the change is in the screenshot.
 - Raise it to `major` when a "minor" change clearly changes what's built, for example a whole section's spacing and typography redone, or a variant that's visibly different in the screenshot.
 
 The level decides what happens to a started ticket: `none` refreshes the description quietly, `minor` flags it, and `major` on a Done ticket moves it back to To Do. So lowering a level stops a flag, and raising one can reopen finished work. Say why in `reason` whenever you change it.
+
+A Done ticket goes back to To Do only when you set `level: "major"` yourself. If you leave `level` out on a `reopen`, it is flagged instead, which is the safe default. Confirm major only when a developer has to rebuild part of what was signed off: new or removed content or layers that are built, a new variant or CMS option, or a layout that's visibly different in the screenshot. Smaller changes (a colour, spacing, a size, a renamed or reordered layer) are minor: the ticket stays Done and is flagged. Say in `reason` what has to be rebuilt.
 
 Skip the update (`decision: "skip"`) when the design looks unfinished or broken rather than changed: placeholder copy (lorem ipsum, "Text"), layers removed that the annotations still describe, a page that has lost its blocks, or annotations that contradict the design. Add a question for the designer saying what looks wrong. A skipped ticket is picked up again on the next run.
 
