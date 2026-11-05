@@ -105,6 +105,11 @@ export const commands = {
 	stopEvaluation: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("stop_evaluation", { id })),
 	rateRun: (evaluationId: string, runId: string, score: number, note: string | null) => typedError<null, AppError>(__TAURI_INVOKE("rate_run", { evaluationId, runId, score, note })),
 	evaluationView: (id: string) => typedError<EvaluationView_Serialize, AppError>(__TAURI_INVOKE("evaluation_view", { id })),
+	/**
+	 *  This agent run and the one before it on the same ticket (or, for agents
+	 *  without one, the same client).
+	 */
+	compareWithLastAttempt: (runId: string) => typedError<AttemptComparison_Serialize | null, AppError>(__TAURI_INVOKE("compare_with_last_attempt", { runId })),
 	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
 	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
 	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
@@ -729,6 +734,43 @@ export type AppInfo = {
 	dataDir: string,
 	dbPath: string,
 	schemaVersion: number,
+};
+
+/**  One attempt of an agent on a ticket, for Compare with last attempt. */
+export type Attempt = Attempt_Serialize | Attempt_Deserialize;
+
+export type AttemptComparison = AttemptComparison_Serialize | AttemptComparison_Deserialize;
+
+export type AttemptComparison_Deserialize = {
+	previous: Attempt_Deserialize,
+	this: Attempt_Deserialize,
+};
+
+export type AttemptComparison_Serialize = {
+	previous: Attempt_Serialize,
+	this: Attempt_Serialize,
+};
+
+/**  One attempt of an agent on a ticket, for Compare with last attempt. */
+export type Attempt_Deserialize = {
+	runId: string,
+	createdAt: string,
+	version?: string | null,
+	report?: string | null,
+	costUsd?: number | null,
+	turns?: number | null,
+	refusals: number,
+};
+
+/**  One attempt of an agent on a ticket, for Compare with last attempt. */
+export type Attempt_Serialize = {
+	runId: string,
+	createdAt: string,
+	version: string | null,
+	report: string | null,
+	costUsd: number | null,
+	turns: number | null,
+	refusals: number,
 };
 
 /**

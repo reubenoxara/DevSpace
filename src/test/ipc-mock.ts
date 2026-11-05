@@ -14,6 +14,7 @@ import type {
   PluginLibrary,
   PluginUpdate,
   RunRefusals,
+  AttemptComparison,
   TestSet,
   TestCase,
   Estimate,
@@ -115,6 +116,7 @@ export const ipc = {
   openAgentFile:
     vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
   runRefusals: vi.fn<(id: string) => Promise<RunRefusals | null>>(),
+  compareWithLastAttempt: vi.fn<(runId: string) => Promise<AttemptComparison | null>>(),
   agentTests: vi.fn<(projectId: string, agentId: string) => Promise<TestSet>>(),
   saveAgentTests:
     vi.fn<
@@ -264,6 +266,7 @@ export function resetIpc() {
   ipc.deleteAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.runRefusals.mockReset().mockResolvedValue(null);
+  ipc.compareWithLastAttempt.mockReset().mockResolvedValue(null);
   ipc.agentTests.mockReset().mockResolvedValue({
     agentId: "bug-triage",
     displayFile: "~/Workspace/oxara/DevSpace/agents/bug-triage/out/tests.json",

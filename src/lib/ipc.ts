@@ -22,6 +22,7 @@ import {
   type PluginUpdate,
   type PluginUse_Serialize,
   type RunRefusals_Serialize,
+  type AttemptComparison_Serialize,
   type TestSet_Serialize,
   type TestCase_Serialize,
   type Estimate_Serialize,
@@ -150,6 +151,7 @@ export const ipc = {
   openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) =>
     unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
   runRefusals: (id: string) => unwrap(commands.runRefusals(id)),
+  compareWithLastAttempt: (runId: string) => unwrap(commands.compareWithLastAttempt(runId)),
   agentTests: (projectId: string, agentId: string) =>
     unwrap(commands.agentTests(projectId, agentId)),
   saveAgentTests: (projectId: string, agentId: string, version: string, tests: TestCase[]) =>
@@ -320,6 +322,7 @@ export type PluginCandidate = PluginCandidate_Serialize;
 export type FoundPlugins = FoundPlugins_Serialize;
 export type PluginUse = PluginUse_Serialize;
 export type RunRefusals = RunRefusals_Serialize;
+export type AttemptComparison = AttemptComparison_Serialize;
 export type TestSet = TestSet_Serialize;
 export type TestCase = TestCase_Serialize;
 export type Estimate = Estimate_Serialize;

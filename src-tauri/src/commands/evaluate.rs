@@ -320,3 +320,113 @@ pub async fn evaluation_view(app: AppHandle, id: String) -> AppResult<Evaluation
         pairs: views,
     })
 }
+
+/// One attempt of an agent on a ticket, for Compare with last attempt.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Attempt {
+    pub run_id: String,
+    pub created_at: String,
+    pub version: Option<String>,
+    pub report: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub turns: Option<u32>,
+    pub refusals: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptComparison {
+    pub previous: Attempt,
+    pub this: Attempt,
+}
+
+/// The `--target` an agent run named, if any.
+fn target_of(argv: &[String]) -> Option<&str> {
+    argv.windows(2)
+        .find(|w| w[0] == "--target")
+        .map(|w| w[1].as_str())
+}
+
+/// This agent run and the one before it on the same ticket (or, for agents
+/// without one, the same client).
+#[tauri::command]
+#[specta::specta]
+pub async fn compare_with_last_attempt(
+    app: AppHandle,
+    run_id: String,
+) -> AppResult<Option<AttemptComparison>> {
+    let db = app.state::<Db>();
+    let runs_dir = app.state::<AppPaths>().runs_dir();
+    let (this_run, candidates) = {
+        let conn = db.lock()?;
+        let Some(run) = runs::get(&conn, &run_id)? else {
+            return Ok(None);
+        };
+        if run.argv.get(1).map(String::as_str) != Some(agents::AGENT_ARG) {
+            return Ok(None);
+        }
+        let ids = runs::log_paths_for_tool(&conn, &run.project_id, &run.tool_id)?;
+        let mut others = Vec::new();
+        for (id, _) in ids {
+            if id != run.id
+                && let Some(r) = runs::get(&conn, &id)?
+            {
+                others.push(r);
+            }
+        }
+        (run, others)
+    };
+    let same = |r: &runs::Run| {
+        r.created_at < this_run.created_at
+            && target_of(&r.argv) == target_of(&this_run.argv)
+            && r.client == this_run.client
+            && !matches!(r.status, runs::RunStatus::Queued | runs::RunStatus::Running)
+    };
+    let Some(previous) = candidates
+        .into_iter()
+        .filter(same)
+        .max_by(|a, b| a.created_at.cmp(&b.created_at))
+    else {
+        return Ok(None);
+    };
+    let (project, manifest) = app
+        .state::<Registry>()
+        .find_project(&db, &this_run.project_id)?;
+    let windows = runs::windows(&*db.lock()?, &this_run.project_id)?;
+    let by_run: BTreeMap<String, (Option<f64>, Option<u32>)> =
+        sessions::list(&app.state::<AgentLogs>(), &project, &manifest, &windows)
+            .into_iter()
+            .filter_map(|s| s.run_id.clone().map(|r| (r, (s.cost_usd, s.turns))))
+            .collect();
+    let attempt = |r: &runs::Run| {
+        let dir = PathBuf::from(&r.log_path)
+            .parent()
+            .map(PathBuf::from)
+            .filter(|d| d.starts_with(&runs_dir));
+        let (cost, turns) = by_run.get(&r.id).copied().unwrap_or((None, None));
+        Attempt {
+            run_id: r.id.clone(),
+            created_at: r.created_at.clone(),
+            version: dir.as_deref().and_then(agents::versions::of_run),
+            report: dir
+                .as_deref()
+                .and_then(|d| runs::report(d).ok().flatten())
+                .map(|r| r.text),
+            cost_usd: cost,
+            turns,
+            refusals: dir
+                .as_deref()
+                .map(|d| {
+                    agents::allow::read_kept(d)
+                        .map(|k| k.len() as u32)
+                        .unwrap_or(0)
+                })
+                .unwrap_or(0),
+        }
+    };
+    Ok(Some(AttemptComparison {
+        previous: attempt(&previous),
+        this: attempt(&this_run),
+    }))
+}

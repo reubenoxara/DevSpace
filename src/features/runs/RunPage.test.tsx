@@ -194,6 +194,40 @@ describe("A run of DevSpace's own agent", () => {
     expect(JSON.parse(changes[0].text!).extraTools).toEqual(["Bash(wc:*)"]);
   });
 
+  it("compares the run with the last attempt on the same ticket", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    ipc.compareWithLastAttempt.mockResolvedValue({
+      previous: {
+        runId: "r0",
+        createdAt: new Date(Date.now() - 3_600_000).toISOString(),
+        version: "aaaaaaaaaaaa",
+        report: "size: M\ncause: Old guess\n",
+        costUsd: 0.75,
+        turns: 22,
+        refusals: 1,
+      },
+      this: {
+        runId: RUN_ID,
+        createdAt: new Date().toISOString(),
+        version: "bbbbbbbbbbbb",
+        report: "size: S\ncause: Rounding\n",
+        costUsd: 0.48,
+        turns: 18,
+        refusals: 0,
+      },
+    });
+    renderApp(`/runs/${RUN_ID}`);
+    await user.click(await screen.findByRole("tab", { name: "Compare with last attempt" }));
+    const section = screen.getByRole("region", { name: "Compare with last attempt" });
+    expect(section).toHaveTextContent("$0.75$0.48");
+    expect(within(section).getByLabelText("Diff")).toHaveTextContent("-size: M-cause: Old guess+size: S");
+    expect(within(section).getByRole("link", { name: "previous attempt" })).toHaveAttribute(
+      "href",
+      "/runs/r0",
+    );
+  });
+
   it("has no Refused tab when nothing was refused", async () => {
     ipc.getRun.mockResolvedValue(agentRun(ended));
     ipc.runRefusals.mockResolvedValue({

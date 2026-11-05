@@ -70,6 +70,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::evaluate::stop_evaluation,
             commands::evaluate::rate_run,
             commands::evaluate::evaluation_view,
+            commands::evaluate::compare_with_last_attempt,
             commands::plugins::plugin_library,
             commands::plugins::find_plugins,
             commands::plugins::add_plugin,
