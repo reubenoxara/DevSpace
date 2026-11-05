@@ -7,6 +7,7 @@
   "tools": [
     {
       "id": "jira-lookup",
+      "publishes": true,
       "name": "Delete chill CMS update tickets",
       "kind": "script",
       "description": "scripts/jira-lookup.js: finds every ticket in the chill CMS project whose summary contains \"update\", prints it and deletes it.",

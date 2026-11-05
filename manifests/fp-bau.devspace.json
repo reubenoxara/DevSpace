@@ -7,6 +7,7 @@
   "tools": [
     {
       "id": "sync",
+      "publishes": true,
       "name": "Sprint sync",
       "kind": "script",
       "description": "Run with a PDF when a new sprint arrives, and with Refresh during the sprint to pick up the client's status and assignee changes.",

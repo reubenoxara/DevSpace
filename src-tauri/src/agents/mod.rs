@@ -644,6 +644,7 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         set_env: Default::default(),
         interactive: false,
         confirm: None,
+        publishes: false,
     }
 }
 

@@ -110,6 +110,25 @@ export const commands = {
 	 *  without one, the same client).
 	 */
 	compareWithLastAttempt: (runId: string) => typedError<AttemptComparison_Serialize | null, AppError>(__TAURI_INVOKE("compare_with_last_attempt", { runId })),
+	listPipelines: () => typedError<PipelineView_Serialize[], AppError>(__TAURI_INVOKE("list_pipelines")),
+	getPipeline: (id: string) => typedError<PipelineView_Serialize, AppError>(__TAURI_INVOKE("get_pipeline", { id })),
+	/**
+	 *  Saves a pipeline, problems and all, so a half-built one isn't lost; it
+	 *  can't start until they're fixed.
+	 */
+	savePipeline: (id: string | null, def: PipelineDef_Deserialize) => typedError<PipelineView_Serialize, AppError>(__TAURI_INVOKE("save_pipeline", { id, def })),
+	deletePipeline: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_pipeline", { id })),
+	startPipeline: (id: string, inputs: { [key in string]: string }) => typedError<PipelineRun_Serialize, AppError>(__TAURI_INVOKE("start_pipeline", { id, inputs })),
+	listPipelineRuns: (pipelineId: string | null) => typedError<PipelineRun_Serialize[], AppError>(__TAURI_INVOKE("list_pipeline_runs", { pipelineId })),
+	pipelineRunView: (id: string) => typedError<PipelineRunView_Serialize, AppError>(__TAURI_INVOKE("pipeline_run_view", { id })),
+	/**
+	 *  Continue on a waiting step: the only way a gate opens, and only from the
+	 *  pipeline run's page.
+	 */
+	continuePipelineStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("continue_pipeline_step", { runId, stepId })),
+	stopPipelineRun: (runId: string) => typedError<null, AppError>(__TAURI_INVOKE("stop_pipeline_run", { runId })),
+	retryPipelineStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("retry_pipeline_step", { runId, stepId })),
+	skipPipelineStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("skip_pipeline_step", { runId, stepId })),
 	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
 	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
 	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
@@ -869,6 +888,15 @@ export type CommandPreview_Serialize = {
 	errors: { [key in string]: string },
 };
 
+export type Condition = {
+	step: string,
+	field: string,
+	op: ConditionOp,
+	value: string,
+};
+
+export type ConditionOp = "is" | "isNot" | "contains";
+
 export type ConfigEntry = ConfigEntry_Serialize | ConfigEntry_Deserialize;
 
 export type ConfigEntry_Deserialize = {
@@ -1161,6 +1189,22 @@ export type FoundPlugins_Deserialize = {
 export type FoundPlugins_Serialize = {
 	repo: string,
 	plugins: PluginCandidate_Serialize[],
+};
+
+export type Gate = Gate_Serialize | Gate_Deserialize;
+
+export type Gate_Deserialize = {
+	/**  Waits for Continue on the pipeline run's page. */
+	manual?: boolean,
+	/**  Runs only when an earlier step's field matches. */
+	condition?: Condition | null,
+};
+
+export type Gate_Serialize = {
+	/**  Waits for Continue on the pipeline run's page. */
+	manual: boolean,
+	/**  Runs only when an earlier step's field matches. */
+	condition: Condition | null,
 };
 
 export type Guardrail = {
@@ -1564,6 +1608,107 @@ export type Pin = {
 	path: string,
 	/**  The full commit it's pinned to. */
 	commit: string,
+};
+
+/**  A pipeline as the user builds it. */
+export type PipelineDef = PipelineDef_Serialize | PipelineDef_Deserialize;
+
+/**  A pipeline as the user builds it. */
+export type PipelineDef_Deserialize = {
+	name: string,
+	description?: string | null,
+	/**  What the pipeline asks for when it starts, e.g. the client and ticket. */
+	inputs?: PipelineInput_Deserialize[],
+	steps?: Step_Deserialize[],
+};
+
+/**  A pipeline as the user builds it. */
+export type PipelineDef_Serialize = {
+	name: string,
+	description: string | null,
+	/**  What the pipeline asks for when it starts, e.g. the client and ticket. */
+	inputs: PipelineInput_Serialize[],
+	steps: Step_Serialize[],
+};
+
+export type PipelineInput = PipelineInput_Serialize | PipelineInput_Deserialize;
+
+export type PipelineInput_Deserialize = {
+	name: string,
+	label: string,
+	required?: boolean,
+};
+
+export type PipelineInput_Serialize = {
+	name: string,
+	label: string,
+	required: boolean,
+};
+
+/**  A pipeline run, with the definition as it was when it started. */
+export type PipelineRun = PipelineRun_Serialize | PipelineRun_Deserialize;
+
+export type PipelineRunView = PipelineRunView_Serialize | PipelineRunView_Deserialize;
+
+export type PipelineRunView_Deserialize = {
+	run: PipelineRun_Deserialize,
+	steps: StepView_Deserialize[],
+};
+
+export type PipelineRunView_Serialize = {
+	run: PipelineRun_Serialize,
+	steps: StepView_Serialize[],
+};
+
+/**  A pipeline run, with the definition as it was when it started. */
+export type PipelineRun_Deserialize = {
+	id: string,
+	pipelineId: string,
+	def: PipelineDef_Deserialize,
+	inputs: { [key in string]: string },
+	status: PipelineStatus,
+	createdAt: string,
+	endedAt?: string | null,
+	steps: StepState_Deserialize[],
+};
+
+/**  A pipeline run, with the definition as it was when it started. */
+export type PipelineRun_Serialize = {
+	id: string,
+	pipelineId: string,
+	def: PipelineDef_Serialize,
+	inputs: { [key in string]: string },
+	status: PipelineStatus,
+	createdAt: string,
+	endedAt: string | null,
+	steps: StepState_Serialize[],
+};
+
+export type PipelineStatus = "running" | 
+/**  Nothing is running; a step waits for Continue. */
+"waiting" | "finished" | "failed" | "stopped";
+
+/**  A saved pipeline and what's wrong with it now. */
+export type PipelineView = PipelineView_Serialize | PipelineView_Deserialize;
+
+/**  A saved pipeline and what's wrong with it now. */
+export type PipelineView_Deserialize = {
+	id: string,
+	def: PipelineDef_Deserialize,
+	createdAt: string,
+	updatedAt: string,
+	/**  `steps.<id>: message` lines; a pipeline with any can't start. */
+	problems: string[],
+};
+
+/**  A saved pipeline and what's wrong with it now. */
+export type PipelineView_Serialize = {
+	id: string,
+	def: PipelineDef_Serialize,
+	createdAt: string,
+	updatedAt: string,
+	/**  `steps.<id>: message` lines; a pipeline with any can't start. */
+	problems: string[],
 };
 
 /**  A plugin found in a repository, before it's added. */
@@ -2309,6 +2454,104 @@ export type SpottedRole_Serialize = {
 	kind: RoleKind,
 };
 
+/**  One step: a run of one tool. */
+export type Step = Step_Serialize | Step_Deserialize;
+
+/**  Where one step of a pipeline run is. */
+export type StepState = StepState_Serialize | StepState_Deserialize;
+
+/**  Where one step of a pipeline run is. */
+export type StepState_Deserialize = {
+	stepId: string,
+	status: StepStatus,
+	runId?: string | null,
+	/**  Why it failed or didn't run. */
+	reason?: string | null,
+	waitingSince?: string | null,
+	/**  When the user pressed Continue. */
+	continuedAt?: string | null,
+};
+
+/**  Where one step of a pipeline run is. */
+export type StepState_Serialize = {
+	stepId: string,
+	status: StepStatus,
+	runId: string | null,
+	/**  Why it failed or didn't run. */
+	reason: string | null,
+	waitingSince: string | null,
+	/**  When the user pressed Continue. */
+	continuedAt: string | null,
+};
+
+export type StepStatus = "pending" | 
+/**  Waits for Continue. */
+"waiting" | "running" | "succeeded" | "failed" | 
+/**  The user skipped it after it failed; later steps carry on. */
+"skipped" | 
+/**
+ *  Its condition didn't pass, a step it waits for didn't finish, or the
+ *  pipeline was stopped.
+ */
+"notRun";
+
+/**  One step on a pipeline run's page. */
+export type StepView = StepView_Serialize | StepView_Deserialize;
+
+/**  One step on a pipeline run's page. */
+export type StepView_Deserialize = {
+	stepId: string,
+	/**  The tool's name, or its id if it's gone. */
+	toolName: string,
+	publishes: boolean,
+	/**  What a finished step offers later steps. */
+	fields: { [key in string]: string },
+	/**  For a waiting step: the command it will run. */
+	command?: string[] | null,
+	/**  Why the command can't be worked out yet. */
+	commandError?: string | null,
+};
+
+/**  One step on a pipeline run's page. */
+export type StepView_Serialize = {
+	stepId: string,
+	/**  The tool's name, or its id if it's gone. */
+	toolName: string,
+	publishes: boolean,
+	/**  What a finished step offers later steps. */
+	fields: { [key in string]: string },
+	/**  For a waiting step: the command it will run. */
+	command: string[] | null,
+	/**  Why the command can't be worked out yet. */
+	commandError: string | null,
+};
+
+/**  One step: a run of one tool. */
+export type Step_Deserialize = {
+	/**  Lowercase letters, digits and `-`; placeholders name it. */
+	id: string,
+	projectId: string,
+	toolId: string,
+	/**  The steps that finish before this one starts. */
+	after?: string[],
+	/**  Each param's (or env input's) value, by name, as text with placeholders. */
+	inputs?: { [key in string]: string },
+	gate?: Gate_Deserialize,
+};
+
+/**  One step: a run of one tool. */
+export type Step_Serialize = {
+	/**  Lowercase letters, digits and `-`; placeholders name it. */
+	id: string,
+	projectId: string,
+	toolId: string,
+	/**  The steps that finish before this one starts. */
+	after: string[],
+	/**  Each param's (or env input's) value, by name, as text with placeholders. */
+	inputs: { [key in string]: string },
+	gate: Gate_Serialize,
+};
+
 /**  One test ticket: what to run the agent on, and what a good answer says. */
 export type TestCase = TestCase_Serialize | TestCase_Deserialize;
 
@@ -2473,6 +2716,11 @@ export type Tool_Deserialize = {
 	interactive?: boolean,
 	/**  When set, DevSpace shows this warning and asks before every run. */
 	confirm?: string | null,
+	/**
+	 *  The tool pushes, opens PRs or writes to Jira or GitHub. In a pipeline
+	 *  it always waits for Continue on the pipeline run's page.
+	 */
+	publishes?: boolean,
 };
 
 export type Tool_Serialize = {
@@ -2503,6 +2751,11 @@ export type Tool_Serialize = {
 	interactive: boolean,
 	/**  When set, DevSpace shows this warning and asks before every run. */
 	confirm: string | null,
+	/**
+	 *  The tool pushes, opens PRs or writes to Jira or GitHub. In a pipeline
+	 *  it always waits for Continue on the pipeline run's page.
+	 */
+	publishes: boolean,
 };
 
 export type Trigger = "manual" | "schedule" | "tray";

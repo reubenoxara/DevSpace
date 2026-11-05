@@ -29,6 +29,18 @@ import {
   type Evaluation_Serialize,
   type EvaluationView_Serialize,
   type PairView_Serialize,
+  type PipelineView_Serialize,
+  type PipelineDef_Serialize,
+  type PipelineRun_Serialize,
+  type PipelineRunView_Serialize,
+  type StepView_Serialize,
+  type StepState_Serialize,
+  type Step_Serialize,
+  type PipelineInput_Serialize,
+  type Condition as ConditionType,
+  type ConditionOp,
+  type PipelineStatus,
+  type StepStatus,
   type AgentVersions,
   type VersionFile,
   type LastRun_Serialize,
@@ -171,6 +183,21 @@ export const ipc = {
   rateRun: (evaluationId: string, runId: string, score: number, note: string | null) =>
     unwrap(commands.rateRun(evaluationId, runId, score, note)),
   evaluationView: (id: string) => unwrap(commands.evaluationView(id)),
+  listPipelines: () => unwrap(commands.listPipelines()),
+  getPipeline: (id: string) => unwrap(commands.getPipeline(id)),
+  savePipeline: (id: string | null, def: PipelineDef) => unwrap(commands.savePipeline(id, def)),
+  deletePipeline: (id: string) => unwrap(commands.deletePipeline(id)),
+  startPipeline: (id: string, inputs: Record<string, string>) =>
+    unwrap(commands.startPipeline(id, inputs)),
+  listPipelineRuns: (pipelineId: string | null) => unwrap(commands.listPipelineRuns(pipelineId)),
+  pipelineRunView: (id: string) => unwrap(commands.pipelineRunView(id)),
+  continuePipelineStep: (runId: string, stepId: string) =>
+    unwrap(commands.continuePipelineStep(runId, stepId)),
+  stopPipelineRun: (runId: string) => unwrap(commands.stopPipelineRun(runId)),
+  retryPipelineStep: (runId: string, stepId: string) =>
+    unwrap(commands.retryPipelineStep(runId, stepId)),
+  skipPipelineStep: (runId: string, stepId: string) =>
+    unwrap(commands.skipPipelineStep(runId, stepId)),
   duplicateAgent: (projectId: string, agentId: string, newId: string, name: string) =>
     unwrap(commands.duplicateAgent(projectId, agentId, newId, name)),
   agentVersions: (projectId: string, agentId: string) =>
@@ -329,6 +356,16 @@ export type Estimate = Estimate_Serialize;
 export type Evaluation = Evaluation_Serialize;
 export type EvaluationView = EvaluationView_Serialize;
 export type PairView = PairView_Serialize;
+export type PipelineView = PipelineView_Serialize;
+export type PipelineDef = PipelineDef_Serialize;
+export type PipelineRun = PipelineRun_Serialize;
+export type PipelineRunView = PipelineRunView_Serialize;
+export type PipelineStepView = StepView_Serialize;
+export type StepState = StepState_Serialize;
+export type PipelineStep = Step_Serialize;
+export type PipelineInput = PipelineInput_Serialize;
+export type Condition = ConditionType;
+export type { ConditionOp, PipelineStatus, StepStatus };
 export type { AgentVersions, VersionFile };
 export type LastRun = LastRun_Serialize;
 export type ToolLibrary = ToolLibrary_Serialize;

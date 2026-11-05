@@ -7,6 +7,7 @@
   "tools": [
     {
       "id": "review",
+      "publishes": true,
       "name": "Review a PR",
       "kind": "agent",
       "description": "Reviews the open PR(s) for a ticket, or a PR with no ticket as pr<n>. A PR reviewed before gets a follow-up review of the new commits.",

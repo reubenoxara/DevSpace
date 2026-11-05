@@ -62,6 +62,7 @@ src/                      React app
     outputs/              agent output browser (reports, PR drafts, diffs)
     services/             the service page (code-review's review UI) and its status hooks
     agents/               agent sessions: the Runs page's Agent sessions view, a run's sessions, and the session page (graph, timeline, inspector, playhead)
+    pipelines/            the Pipelines page, a pipeline's editor (canvas and step inspector) and a pipeline run's page
     agent-editor/         the Agents page (runner agents, under `/agents/<project>/<id>`, the ones with problems, the tool library, under `/agents/<project>/tools/<file>`, and the plugin library, under `/agents/<project>/plugins/<name>`), their Agent tab (the canvas, settings form, skill, sub-agents, extra skills, guardrails, diff before saving) and New agent
     settings/             workspace folders and app details
   lib/                    ipc.ts, bindings.ts (generated), queries.ts (shared TanStack Query hooks), utils.ts (cn)
@@ -85,6 +86,7 @@ src-tauri/
   src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
   src/agents/             runner agents: agent.json and finding agents (mod.rs), agent mode, `DevSpace __agent`, which runs one with every guardrail (run.rs), connector mode, `DevSpace __connector`, the read-only Jira, GitHub, Figma, Confluence, Slack and database reads Claude Code gets as its only MCP server, and the same reads fetched before a run from what the ticket links (connect.rs), the connector library: each service's reads, clients' logins (set or missing) and a test read (connectors.rs), the plugin library: pinning, downloading and building each run's copy without hooks or MCP servers (plugins.rs), the custom tool library beside the agents: reading, saving and installing the ticked tools into a run, each allowed by its exact path (tools.rs), what Allow offers for refused calls (allow.rs), the pi harness: its command line, the extension that holds pi's tools to the guardrails and the translation of its events into `stream-json` (pi.rs), DevSpace's own `sandbox-exec` profile for harnesses without a sandbox (sandbox.rs), versions of an agent (versions.rs), test sets and comparisons, run by `DevSpace __evaluate` (evaluate.rs), what an agent's latest session used, part by part, for its canvas (lastrun.rs), and the Agent tab's reading, saving and creating of their own files (edit.rs)
   src/agentlogs/          Claude Code's stream-json agent logs: parsing and the context estimate (mod.rs), listing, caching and matching sessions to runs (sessions.rs), one session for the Agent view with its text masked (view.rs)
+  src/pipelines/          pipelines: definitions, validation, placeholders and storage (mod.rs), and `DevSpace __pipeline`, which drives one pipeline run: starting ready steps, gates, Continue, Retry, Skip and Stop (coordinator.rs)
   src/services/           manifest services: free port, process group, ready check, link from output, stop on quit
   src/shell_env.rs        resolving the user's login-shell PATH and env
   src/db/                 SQLite schema and migrations
@@ -155,6 +157,10 @@ Schedules are stored in SQLite and written as LaunchAgents at `~/Library/LaunchA
 - Schedule plists carry `AssociatedBundleIdentifiers: com.oxara.devspace`. macOS ignores it while DevSpace is ad-hoc signed (no Team ID), so System Settings shows each schedule as a plain "DevSpace" background item from an unidentified developer; with Developer ID signing it shows DevSpace's name and icon.
 - Which binary a schedule runs (`Agents::exe_for`): an installed DevSpace.app (in `/Applications` or `~/Applications`) always takes its schedules; any other binary (the dev build) keeps the one the plist names while that file exists. Updating the app keeps its path, and start-up repair rewrites any plist that differs, so updates need no extra step.
 
+### Pipelines
+
+A pipeline chains tools: each step is a whole run of a tool. Definitions, pipeline runs and their steps are in SQLite (`pipelines`, `pipeline_runs`, `pipeline_steps`); each pipeline run is driven by `DevSpace __pipeline <id> --db <path>` (`pipelines::coordinator`), detached, which starts every step whose earlier steps are done and exits when nothing is running. A step's inputs are text with `{inputs.<name>}` and `{<step>.<field>}` placeholders; a finished step offers `status`, `exitCode` and its report's fields. A tool whose manifest says `"publishes": true` always waits for Continue, which is only on the pipeline run's page: never in a notification or the menu bar.
+
 ### Config and secrets
 
 Secrets stay in the `.env` files the tools already read (`../Workflows/.env`, `clients/*.env`, `env`). The Config tab edits only files listed in the manifest's `configFiles` (`src-tauri/src/config/`): the frontend names a file by its id from `list_config_files`, and every command checks it against the manifest again.
@@ -215,7 +221,7 @@ There is one theme: Vercel's dark dashboard. There is no light mode and no theme
 - **Primary button:** white background, black text (`--fg` on `--bg` inverted), 32px high, 6px radius. Secondary: transparent with a 1px `--border`. Destructive: `--error` text, filled only in confirm dialogs.
 - **Shape:** 6px radius for buttons and inputs, 8px for cards, 12px for dialogs. Separation comes from 1px borders, not shadows; only popovers, menus and dialogs get a soft shadow.
 - **Status:** a small coloured dot plus a label (`● Running`, `● Succeeded`, `● Failed`, `● Cancelled`, `● Scheduled`), like Vercel's deployment status.
-- **Layout:** left sidebar (Scripts, Agents, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
+- **Layout:** left sidebar (Scripts, Agents, Pipelines, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
 - **Icons:** `lucide-react`, 16px, stroke width 1.5.
 - **Motion:** 150ms ease for hover and focus; no page transitions. Respect `prefers-reduced-motion`.
 

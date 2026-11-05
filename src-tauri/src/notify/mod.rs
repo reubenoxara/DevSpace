@@ -62,6 +62,10 @@ pub fn should_notify(settings: &NotificationSettings, run: &Run) -> bool {
     }
 }
 
+/// A notification about a pipeline run has this before its id, so a click
+/// opens the pipeline run rather than a run.
+pub const PIPELINE_PREFIX: &str = "pipeline:";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     /// The run's id, so a click can open it.

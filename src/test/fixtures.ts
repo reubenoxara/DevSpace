@@ -80,6 +80,7 @@ export function makeTool(overrides: Partial<Tool> = {}): Tool {
     setEnv: {},
     interactive: false,
     confirm: null,
+    publishes: false,
     ...overrides,
   };
 }

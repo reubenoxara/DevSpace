@@ -1,11 +1,20 @@
 import { NavLink } from "react-router";
-import { Activity, Bot, Boxes, CalendarClock, Settings, type LucideIcon } from "lucide-react";
+import {
+  Activity,
+  Bot,
+  Boxes,
+  CalendarClock,
+  Settings,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
 import { useAppInfo } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
   { to: "/tools", label: "Scripts", icon: Boxes },
   { to: "/agents", label: "Agents", icon: Bot },
+  { to: "/pipelines", label: "Pipelines", icon: Workflow },
   { to: "/runs", label: "Runs", icon: Activity },
   { to: "/schedules", label: "Schedules", icon: CalendarClock },
 ];

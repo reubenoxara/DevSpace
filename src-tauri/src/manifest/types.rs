@@ -104,6 +104,10 @@ pub struct Tool {
     /// When set, DevSpace shows this warning and asks before every run.
     #[serde(default)]
     pub confirm: Option<String>,
+    /// The tool pushes, opens PRs or writes to Jira or GitHub. In a pipeline
+    /// it always waits for Continue on the pipeline run's page.
+    #[serde(default)]
+    pub publishes: bool,
 }
 
 /// One argument, or a group of arguments that stay or go together.

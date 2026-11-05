@@ -20,6 +20,10 @@ import type {
   Estimate,
   Evaluation,
   EvaluationView,
+  PipelineView,
+  PipelineDef,
+  PipelineRun,
+  PipelineRunView,
   AgentVersions,
   VersionFile,
   LastRun,
@@ -143,6 +147,17 @@ export const ipc = {
       (evaluationId: string, runId: string, score: number, note: string | null) => Promise<null>
     >(),
   evaluationView: vi.fn<(id: string) => Promise<EvaluationView>>(),
+  listPipelines: vi.fn<() => Promise<PipelineView[]>>(),
+  getPipeline: vi.fn<(id: string) => Promise<PipelineView>>(),
+  savePipeline: vi.fn<(id: string | null, def: PipelineDef) => Promise<PipelineView>>(),
+  deletePipeline: vi.fn<(id: string) => Promise<null>>(),
+  startPipeline: vi.fn<(id: string, inputs: Record<string, string>) => Promise<PipelineRun>>(),
+  listPipelineRuns: vi.fn<(pipelineId: string | null) => Promise<PipelineRun[]>>(),
+  pipelineRunView: vi.fn<(id: string) => Promise<PipelineRunView>>(),
+  continuePipelineStep: vi.fn<(runId: string, stepId: string) => Promise<null>>(),
+  stopPipelineRun: vi.fn<(runId: string) => Promise<null>>(),
+  retryPipelineStep: vi.fn<(runId: string, stepId: string) => Promise<null>>(),
+  skipPipelineStep: vi.fn<(runId: string, stepId: string) => Promise<null>>(),
   duplicateAgent:
     vi.fn<
       (projectId: string, agentId: string, newId: string, name: string) => Promise<AgentFiles>
@@ -280,6 +295,17 @@ export function resetIpc() {
   ipc.stopEvaluation.mockReset().mockResolvedValue(null);
   ipc.rateRun.mockReset().mockResolvedValue(null);
   ipc.evaluationView.mockReset();
+  ipc.listPipelines.mockReset().mockResolvedValue([]);
+  ipc.getPipeline.mockReset();
+  ipc.savePipeline.mockReset();
+  ipc.deletePipeline.mockReset().mockResolvedValue(null);
+  ipc.startPipeline.mockReset();
+  ipc.listPipelineRuns.mockReset().mockResolvedValue([]);
+  ipc.pipelineRunView.mockReset();
+  ipc.continuePipelineStep.mockReset().mockResolvedValue(null);
+  ipc.stopPipelineRun.mockReset().mockResolvedValue(null);
+  ipc.retryPipelineStep.mockReset().mockResolvedValue(null);
+  ipc.skipPipelineStep.mockReset().mockResolvedValue(null);
   ipc.duplicateAgent.mockReset();
   ipc.agentVersions.mockReset().mockResolvedValue({ current: "000000000000", versions: [] });
   ipc.agentVersionFiles.mockReset().mockResolvedValue([]);

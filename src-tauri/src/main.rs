@@ -27,6 +27,11 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(devspace_lib::EVALUATE_ARG) {
         std::process::exit(devspace_lib::run_evaluate(&args[2..]));
     }
+    // `DevSpace __pipeline <id> --db <path>`: a pipeline run, started from the
+    // app, starting each step's run when it's ready.
+    if args.get(1).map(String::as_str) == Some(devspace_lib::PIPELINE_ARG) {
+        std::process::exit(devspace_lib::run_pipeline(&args[2..]));
+    }
     // `DevSpace __schedule <id> --db <path>`: a schedule's LaunchAgent firing.
     if args.get(1).map(String::as_str) == Some(devspace_lib::SCHEDULE_ARG) {
         std::process::exit(devspace_lib::run_schedule(&args[2..]));

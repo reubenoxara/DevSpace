@@ -124,4 +124,36 @@ pub const MIGRATIONS: &[&str] = &[
         rated_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
     "#,
+    // 7: pipelines: their definitions, each pipeline run (with the definition
+    // it started with) and where each of its steps is
+    r#"
+    CREATE TABLE pipelines (
+        id          TEXT PRIMARY KEY,
+        definition  TEXT NOT NULL,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE TABLE pipeline_runs (
+        id          TEXT PRIMARY KEY,
+        pipeline_id TEXT NOT NULL,
+        definition  TEXT NOT NULL,
+        inputs      TEXT NOT NULL,
+        status      TEXT NOT NULL CHECK (status IN ('running', 'waiting', 'finished', 'failed', 'stopped')),
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        ended_at    TEXT
+    );
+    CREATE INDEX pipeline_runs_by_pipeline ON pipeline_runs (pipeline_id, created_at DESC);
+    CREATE TABLE pipeline_steps (
+        pipeline_run_id TEXT NOT NULL,
+        step_id         TEXT NOT NULL,
+        position        INTEGER NOT NULL,
+        status          TEXT NOT NULL,
+        run_id          TEXT,
+        reason          TEXT,
+        waiting_since   TEXT,
+        continued_at    TEXT,
+        PRIMARY KEY (pipeline_run_id, step_id)
+    );
+    CREATE INDEX pipeline_steps_by_run ON pipeline_steps (run_id);
+    "#,
 ];

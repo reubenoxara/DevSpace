@@ -480,6 +480,11 @@
             "$ref": "#/$defs/Param"
           }
         },
+        "publishes": {
+          "description": "The tool pushes, opens PRs or writes to Jira or GitHub. In a pipeline\nit always waits for Continue on the pipeline run's page.",
+          "type": "boolean",
+          "default": false
+        },
         "setEnv": {
           "description": "Fixed environment variables set on every run.",
           "type": "object",

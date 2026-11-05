@@ -7,6 +7,7 @@ pub mod app;
 pub mod config;
 pub mod evaluate;
 pub mod outputs;
+pub mod pipelines;
 pub mod plugins;
 pub mod runs;
 pub mod schedules;

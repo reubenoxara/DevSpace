@@ -7,6 +7,7 @@
   "tools": [
     {
       "id": "sync",
+      "publishes": true,
       "name": "Wireframe sync",
       "kind": "script",
       "description": "Clone and sync every release with an open client ticket, or just one release.",

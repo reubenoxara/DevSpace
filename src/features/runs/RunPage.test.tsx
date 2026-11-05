@@ -221,7 +221,9 @@ describe("A run of DevSpace's own agent", () => {
     await user.click(await screen.findByRole("tab", { name: "Compare with last attempt" }));
     const section = screen.getByRole("region", { name: "Compare with last attempt" });
     expect(section).toHaveTextContent("$0.75$0.48");
-    expect(within(section).getByLabelText("Diff")).toHaveTextContent("-size: M-cause: Old guess+size: S");
+    expect(within(section).getByLabelText("Diff")).toHaveTextContent(
+      "-size: M-cause: Old guess+size: S",
+    );
     expect(within(section).getByRole("link", { name: "previous attempt" })).toHaveAttribute(
       "href",
       "/runs/r0",

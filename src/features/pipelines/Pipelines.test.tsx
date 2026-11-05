@@ -1,0 +1,258 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { makeManifest, makeParam, makeProject, makeTool } from "@/test/fixtures";
+import { ipc, resetIpc } from "@/test/ipc-mock";
+import { renderApp } from "@/test/render";
+import type { PipelineDef, PipelineRunView, PipelineView } from "@/lib/ipc";
+import { layoutSteps, nextStepId, removeStep, renameStep } from "./model";
+
+vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
+
+const projects = () => [
+  makeProject({
+    manifest: makeManifest({ tools: [makeTool({ publishes: true })] }),
+  }),
+  makeProject({
+    manifest: makeManifest({
+      id: "agents",
+      name: "Agents",
+      tools: [
+        makeTool({
+          id: "bug-triage",
+          name: "Bug triage",
+          params: [
+            makeParam({ name: "client", type: "client", label: "Client", required: true }),
+            makeParam({ name: "target", type: "string", label: "Ticket" }),
+          ],
+          env: [],
+        }),
+      ],
+    }),
+  }),
+];
+
+const def = (): PipelineDef => ({
+  name: "Bug to draft PR",
+  description: null,
+  inputs: [
+    { name: "client", label: "Client", required: true },
+    { name: "ticket", label: "Ticket", required: true },
+  ],
+  steps: [
+    {
+      id: "triage",
+      projectId: "agents",
+      toolId: "bug-triage",
+      after: [],
+      inputs: { client: "{inputs.client}", target: "{inputs.ticket}" },
+      gate: { manual: false, condition: null },
+    },
+    {
+      id: "pickup",
+      projectId: "jira-pickup",
+      toolId: "pickup",
+      after: ["triage"],
+      inputs: { client: "{inputs.client}", tickets: "{inputs.ticket}", DRY_RUN: "true" },
+      gate: {
+        manual: false,
+        condition: { step: "triage", field: "size", op: "isNot", value: "L" },
+      },
+    },
+  ],
+});
+
+const view = (overrides: Partial<PipelineView> = {}): PipelineView => ({
+  id: "p1",
+  def: def(),
+  createdAt: "2026-11-05T10:00:00.000Z",
+  updatedAt: "2026-11-05T10:00:00.000Z",
+  problems: [],
+  ...overrides,
+});
+
+beforeEach(() => {
+  resetIpc();
+  ipc.listProjects.mockResolvedValue(projects());
+});
+
+describe("Pipeline editor", () => {
+  it("draws the steps, padlocks the one that publishes, and saves edits", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue(view());
+    ipc.savePipeline.mockImplementation(async (_id, d) => view({ def: d }));
+    renderApp("/pipelines/p1");
+
+    const canvas = await screen.findByRole("group", { name: "Pipeline canvas" });
+    const pickup = await within(canvas).findByRole("button", {
+      name: "Step pickup: Pick up tickets",
+    });
+    expect(
+      within(pickup).getByLabelText("Publishes: always waits for Continue"),
+    ).toBeInTheDocument();
+    expect(within(pickup).getByLabelText("Has a condition")).toBeInTheDocument();
+
+    await user.click(pickup);
+    const inspector = screen.getByRole("complementary", { name: "Step pickup" });
+    expect(inspector).toHaveTextContent("always waits for Continue");
+    expect(within(inspector).queryByRole("checkbox", { name: "Wait for Continue" })).toBeNull();
+    expect(within(inspector).getByLabelText("Condition field")).toHaveValue("size");
+
+    const tickets = within(inspector).getByLabelText("Tickets");
+    await user.clear(tickets);
+    await user.type(tickets, "{{triage.ticket}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(ipc.savePipeline).toHaveBeenCalled());
+    const [id, saved] = ipc.savePipeline.mock.calls[0];
+    expect(id).toBe("p1");
+    expect(saved.steps[1].inputs.tickets).toBe("{triage.ticket}");
+  });
+
+  it("won't run with problems, and shows them on the step", async () => {
+    ipc.getPipeline.mockResolvedValue(
+      view({ problems: ["steps.triage.inputs.target: the pipeline has no input nope."] }),
+    );
+    renderApp("/pipelines/p1");
+    expect(await screen.findByRole("button", { name: "Run…" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Step triage: Bug triage" })).toContainElement(
+      screen.getByLabelText("1 problem"),
+    );
+  });
+
+  it("asks for the pipeline's inputs and starts it", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue(view());
+    ipc.startPipeline.mockResolvedValue({
+      id: "r1",
+      pipelineId: "p1",
+      def: def(),
+      inputs: {},
+      status: "running",
+      createdAt: "2026-11-05T10:00:00.000Z",
+      endedAt: null,
+      steps: [],
+    });
+    ipc.pipelineRunView.mockResolvedValue(runView());
+    renderApp("/pipelines/p1");
+    await user.click(await screen.findByRole("button", { name: "Run…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Run Bug to draft PR" });
+    await user.type(within(dialog).getByLabelText("Client *"), "FP_BAU");
+    await user.type(within(dialog).getByLabelText("Ticket *"), "DE-1");
+    await user.click(within(dialog).getByRole("button", { name: "Start" }));
+    expect(ipc.startPipeline).toHaveBeenCalledWith("p1", { client: "FP_BAU", ticket: "DE-1" });
+    expect(await screen.findByRole("complementary", { name: "Step pickup" })).toBeInTheDocument();
+  });
+});
+
+const runView = (): PipelineRunView => ({
+  run: {
+    id: "r1",
+    pipelineId: "p1",
+    def: def(),
+    inputs: { client: "FP_BAU", ticket: "DE-1" },
+    status: "waiting",
+    createdAt: "2026-11-05T10:00:00.000Z",
+    endedAt: null,
+    steps: [
+      {
+        stepId: "triage",
+        status: "succeeded",
+        runId: "run-1",
+        reason: null,
+        waitingSince: null,
+        continuedAt: null,
+      },
+      {
+        stepId: "pickup",
+        status: "waiting",
+        runId: null,
+        reason: null,
+        waitingSince: "2026-11-05T10:02:00.000Z",
+        continuedAt: null,
+      },
+    ],
+  },
+  steps: [
+    {
+      stepId: "triage",
+      toolName: "Bug triage",
+      publishes: false,
+      fields: { status: "succeeded", size: "S" },
+      command: null,
+      commandError: null,
+    },
+    {
+      stepId: "pickup",
+      toolName: "Pick up tickets",
+      publishes: true,
+      fields: {},
+      command: ["./agent-pickup.sh", "FP_BAU", "DE-1"],
+      commandError: null,
+    },
+  ],
+});
+
+describe("Pipeline run", () => {
+  it("shows the waiting gate with the command it will run, and continues it", async () => {
+    const user = userEvent.setup();
+    ipc.pipelineRunView.mockResolvedValue(runView());
+    renderApp("/pipelines/runs/r1");
+    const panel = await screen.findByRole("complementary", { name: "Step pickup" });
+    expect(panel).toHaveTextContent("Pick up tickets publishes");
+    expect(panel).toHaveTextContent("./agent-pickup.sh FP_BAU DE-1");
+    expect(
+      screen.getByRole("button", { name: "Step triage: Bug triage (Succeeded)" }),
+    ).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Continue" }));
+    expect(ipc.continuePipelineStep).toHaveBeenCalledWith("r1", "pickup");
+  });
+
+  it("offers Retry and Skip for a failed step", async () => {
+    const user = userEvent.setup();
+    const v = runView();
+    v.run.status = "failed";
+    v.run.steps[1] = {
+      ...v.run.steps[1],
+      status: "failed",
+      reason: "Its run failed.",
+      runId: "run-2",
+    };
+    ipc.pipelineRunView.mockResolvedValue(v);
+    renderApp("/pipelines/runs/r1");
+    const panel = await screen.findByRole("complementary", { name: "Step pickup" });
+    expect(panel).toHaveTextContent("Its run failed.");
+    expect(within(panel).getByRole("link", { name: "Open its run" })).toHaveAttribute(
+      "href",
+      "/runs/run-2",
+    );
+    await user.click(within(panel).getByRole("button", { name: "Skip" }));
+    expect(ipc.skipPipelineStep).toHaveBeenCalledWith("r1", "pickup");
+    expect(screen.queryByRole("button", { name: "Stop pipeline" })).toBeNull();
+  });
+});
+
+describe("pipeline model", () => {
+  it("puts each step right of what it waits for", () => {
+    const d = def();
+    d.steps.push(
+      { ...d.steps[1], id: "review", after: ["pickup"] },
+      { ...d.steps[1], id: "qa", after: ["pickup"] },
+    );
+    const { placed } = layoutSteps(d.steps);
+    const at = (id: string) => placed.find((p) => p.step.id === id)!;
+    expect(at("triage").x).toBeLessThan(at("pickup").x);
+    expect(at("review").x).toBe(at("qa").x);
+    expect(at("review").y).not.toBe(at("qa").y);
+  });
+
+  it("renames and removes steps with their references", () => {
+    const renamed = renameStep(def(), "triage", "size-up");
+    expect(renamed.steps[1].after).toEqual(["size-up"]);
+    expect(renamed.steps[1].gate.condition?.step).toBe("size-up");
+    const removed = removeStep(def(), "triage");
+    expect(removed.steps[0].after).toEqual([]);
+    expect(removed.steps[0].gate.condition).toBeNull();
+    expect(nextStepId(def().steps, "triage")).toBe("triage-2");
+    expect(nextStepId([], "Bug Triage!")).toBe("bug-triage");
+  });
+});

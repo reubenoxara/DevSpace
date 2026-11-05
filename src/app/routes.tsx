@@ -10,6 +10,9 @@ import { PluginCrumb, PluginPage } from "@/features/agent-editor/PluginLibrary";
 import { CustomToolCrumb, CustomToolPage } from "@/features/agent-editor/ToolLibrary";
 import { EvaluationCrumb, EvaluationPage } from "@/features/agent-editor/Evaluate";
 import { ConnectorCrumb, ConnectorPage } from "@/features/agent-editor/ConnectorLibrary";
+import { PipelinesPage } from "@/features/pipelines/PipelinesPage";
+import { PipelineCrumb, PipelinePage } from "@/features/pipelines/PipelinePage";
+import { PipelineRunCrumb, PipelineRunPage } from "@/features/pipelines/PipelineRunPage";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
@@ -68,6 +71,19 @@ export const routes: RouteObject[] = [
           },
           // The same page as a tool's, with the Agent tab.
           { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: AgentCrumb } },
+        ],
+      },
+      {
+        path: "pipelines",
+        handle: { crumb: "Pipelines" },
+        children: [
+          { index: true, element: <PipelinesPage /> },
+          {
+            path: "runs/:id",
+            element: <PipelineRunPage />,
+            handle: { crumb: PipelineRunCrumb },
+          },
+          { path: ":id", element: <PipelinePage />, handle: { crumb: PipelineCrumb } },
         ],
       },
       {

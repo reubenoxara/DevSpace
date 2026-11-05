@@ -7,6 +7,7 @@
   "tools": [
     {
       "id": "figma-to-jira",
+      "publishes": true,
       "name": "Figma to Jira",
       "kind": "script",
       "description": "Builds a ticket for every Figma component marked Ready for dev, and creates, updates and links them in Jira.",
@@ -61,6 +62,7 @@
     },
     {
       "id": "audit-update-tickets",
+      "publishes": true,
       "name": "Audit update tickets",
       "kind": "script",
       "description": "Reports on the old \"(update …)\" tickets and writes a CSV. With Apply, it also comments \"safe to cancel\" on the ones with no real change.",
