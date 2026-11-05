@@ -537,6 +537,68 @@ Decisions so far for Phases 9–15:
   - Evaluate's judge agent: later.
   - Still open: whether the slot's account should follow `agent.json`'s `account` first, as agent mode does; whether an orchestrator gets the results' reports inline (up to 8 KB each, as built) or their paths; whether Approve / Request changes with feedback comes next for pipelines; and whether the seven `publishes` tools are the right ones.
 
+### Phase 16: Clients in DevSpace
+
+Today a client's settings are copied across tools: jira-pickup's `clients/*.env` (4 clients) and `env`, code-review's own `clients/*.env` (3, named with different case: `Chill_FE_CMS` / `CHILL_FE_CMS`) and `env`, and `Workflows/.env`, a third copy of the Jira login plus `FIGMA_TOKEN`. Runner agents borrow jira-pickup's files. This phase gives every client one home, owned by DevSpace.
+
+Agreed with the user (2026-11-05):
+
+- The one copy lives in DevSpace's data folder: `clients/<NAME>.env` per client and `clients/shared.env` for what every client shares (a client's value wins over the shared one), folder `700`, files `600`, written by `envfile` as today.
+- It's edited from **Settings › Clients**. Values stay in `.env` files, not the Keychain.
+- DevSpace doesn't write copies into jira-pickup's or code-review's folders. Those two move onto the runner as runner agents and read the store; until each moves, its own files stay as they are.
+- A client holds Jira, the repo and SSH key, its Claude account, the sandbox extras (`EXTRA_TOOLS`, `SANDBOX_DOMAINS`) and the connectors' settings. Allowed model providers and a spend budget per client are left for later.
+
+Tasks:
+
+- [ ] **Store** (`src-tauri/src/clients/`): list, read (masked as `read_dotenv` does), save (set/remove changes with the version opened; a changed file is a conflict), create from a template, rename, delete to the Trash. Names are unique ignoring case. Known keys are grouped (Jira: `JIRA_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT`; Repository: `REPO_DIR`, `GIT_SSH_KEY`; Claude: `CLAUDE_ACCOUNT`; Sandbox: `EXTRA_TOOLS`, `SANDBOX_DOMAINS`; Connectors: `CONFLUENCE_URL`, `FIGMA_TOKEN`, `SLACK_TOKEN`, `DATABASE_URL`); other keys are kept and shown as Other
+- [ ] **Import from the tools**, once, from Settings: reads jira-pickup's and code-review's `clients/*.env` and `env` and `Workflows/.env`, merges clients by name ignoring case, and where two files disagree on a key shows both (masked hints and which file) for the user to pick. The tools' files are never changed or deleted
+- [ ] **Settings › Clients**: the list (name, Jira project, repo, account, which connectors are set), a client's page with the groups above, secrets replaceable but never shown, the shared settings as their own entry, a Test button per connector (the connector library's test read), and New client
+- [ ] **The runner reads the store**: `agents.devspace.json`'s `clients` names DevSpace's store instead of jira-pickup's files, `agents::run::Client::load` reads `shared.env` then the client's file, and the store's folder joins the sandbox's deny list (Claude Code's and pi's) and the secrets the runner masks
+- [ ] **Scripts get the shared logins at run time**: a manifest tool can name keys to take from the store (e.g. `JIRA_EMAIL`, `JIRA_API_TOKEN`, `FIGMA_TOKEN`), set in the run's environment and masked in its output. Node's `process.loadEnvFile`, which the Workflows scripts use, keeps a variable already in the environment, so the values DevSpace sets win over `Workflows/.env`; that file then only needs to exist, and emptying it is the user's change in that repo
+- [ ] **jira-pickup and code-review as runner agents** (their own phase, after this one): `agents/jira-pickup` and `agents/code-review` doing what the scripts do, compared against them with Evaluate on the same tickets before the old manifests are retired. Once they are, the old `clients/*.env` files aren't read by anything, and removing them is the user's call
+- [ ] `AGENTS.md`: the Config and secrets section and the rules name the store
+
+**Done when:** every client is in Settings › Clients, imported from the tools without losing a value, a runner agent and a Workflows script run on the store's settings, and the store is unreadable inside an agent's sandbox.
+
+### Phase 17: Home
+
+What's waiting on the user is spread across pages: gates on pipeline runs, questions and caps on orchestrations, refused calls on run pages, paused accounts and failed scheduled runs on the Runs page. Home is the first item in the sidebar and the page DevSpace opens on, and it answers three things in order: what needs me, what's running, how things are going. It's built from what DevSpace already records; it never approves or continues anything itself.
+
+- [ ] **Needs you**, oldest first, each row saying what waits, for what (ticket key, step, round) and for how long, with one button that opens the page where it's answered:
+  - pipeline steps waiting for Continue (Review → the pipeline run page; Continue stays only there)
+  - orchestration requests waiting for Approve, questions waiting for an answer, and caps waiting for Allow more
+  - failed and lost runs not yet opened, scheduled ones first, since nobody was watching
+  - runner agent runs with refused calls not yet looked at (looking at the Refused tab marks them seen; that's the only new state, a `seen` mark per run)
+  - accounts paused after a rate limit, with Resume now
+  - A row leaves the list when it's answered or opened. The count shows beside Home in the sidebar and in the menu bar's header ("3 need you")
+- [ ] **Running and queued**: the Runs page's queue cut short (tool, ticket, elapsed time, and for queued runs why they wait), linking to the Runs page
+- [ ] **Claude accounts**: each account's runs going and paused-until time from `runs::slots`. How much of its five-hour window it has used, estimated from the token counts in its sessions' logs and labelled as an estimate, comes second, once the estimate has been checked against a real rejection
+- [ ] **Coming up today**: the next firings of enabled schedules (tool, client, time), so a run at 08:00 isn't a surprise
+- [ ] **This week**: runs, the share that succeeded, agent spend and tickets touched, each opening the Runs page or Spend with that filter
+- [ ] One Rust command (`home_summary`) returning all of it, refreshed on the run, pipeline, orchestration and services events the app already gets; an empty Home says what to set up first (a workspace folder, a client)
+
+**Done when:** a waiting gate, an orchestrator's question, a failed scheduled run, unseen refusals and a paused account all show on Home with how long they've waited, each button opens the right page, and the count matches the menu bar.
+
+### Phase 18: Plugin scripts as tools, plugin roles on the canvas
+
+Found on Security Auditor's run `1a1a96a0d86-703b` (CHILL_WP_CMS, `quick`, 2026-11-05): the run says Succeeded, but its report says `status: incomplete: validators_refused`. Every audit phase ran, but the security-audit-skill plugin's checks didn't:
+
+- The main agent's `node …/validate-findings.cjs` (three times) and `python3 -I -c …` were refused ("This command requires approval"): a `readOnly` agent may run only the fixed read commands, and a plugin's scripts aren't tools. Allow couldn't fix it for good: the run's copy of the plugin is at `out/.plugins-<pid>/`, a new path every run, so a rule for one run's path never matches the next.
+- The sub-agents' 11 `git -C "<worktree>" …` calls were refused: the read rules are prefixes (`Bash(git log:*)`), and `git -C <path> log` doesn't start with `git log`.
+- The header's "15 refused" counts every refusal in the session log; the Refused tab's 2 come from Claude Code's `permission_denials`, which list the main agent's only, once per distinct call. So the sub-agents' refusals can't be seen or allowed there.
+
+The plugin ships no sub-agent files: its skill names two roles in its text (`research` and `general`), which DevSpace already spots (`SpottedRole`), and the agent fills them with its own `subagents/research.md` and `general.md` (they ran: 5 and 15 times). The library row and the canvas don't show this; they say "1 skill".
+
+- [ ] **Scripts in plugins**: the plugin library lists the scripts in each skill's folder (`TOOL_EXTENSIONS`, no symlinks), with what the skill's text says about them and the interpreter (`node`, `python3`, `bash`, from the extension or a shebang). Tests (`*.test.*`) are listed but not offered by default. The row reads "1 skill · 2 scripts · 2 roles"
+- [ ] **Ticking them**: `agent.json`'s `plugins[].tools` names the scripts an agent may run, e.g. `skills/security-audit/validate-findings.cjs`. The runner allows each by the run copy's exact path and its interpreter (`Bash(node <path>:*)`), written fresh every run as the tool library's tools are, so the changing `.plugins-<pid>` path doesn't matter. They run inside the agent's sandbox with its writable folders, never by DevSpace. A plugin update's diff already shows script changes; ticked scripts that changed are called out
+- [ ] **The canvas**: a plugin's ticked scripts appear as tools under it, drawn as the library's tools are, and its roles as sub-agent slots joined to the agent's sub-agent that fills each (`research` → `subagents/research.md`), or flagged when none does, with **Add sub-agent** making one from the role's description
+- [ ] **git in the worktree**: the read rules also allow `git -C <this run's worktree> log|show|diff|blame|status|grep`, by the run's exact worktree path, so agents and sub-agents that name the folder aren't refused
+- [ ] **Refusals that add up**: the runner keeps the refusals from the session log too, with which sub-agent made each, so the Refused tab lists all of them (grouped by command, with a count) and its number matches the header; Allow works for a sub-agent's refusal the same way
+- [ ] **A report that says incomplete**: when a report's `status` field starts with `incomplete`, the run's header shows it beside the run's status ("Succeeded · report incomplete"), and so do the Runs page and Home
+- [ ] `AGENTS.md`: a run loads a plugin's skills, sub-agents, commands and the scripts its agent ticks; DevSpace still runs nothing in a plugin itself
+
+**Done when:** Security Auditor, run again on CHILL_WP_CMS (`quick`), runs both validators with nothing refused and reports `complete`, its sub-agents' git reads aren't refused, and its canvas shows the plugin's two scripts and the two roles filled by `research` and `general`.
+
 ## Risks and open questions
 
 - **Shell env in GUI apps.** nvm, asdf or Homebrew set up in `.zshrc` may need an interactive shell; `-l -i` covers most cases, but a slow `.zshrc` can stall start-up. The timeout and the Settings readout make this visible.
