@@ -17,3 +17,6 @@ this file is for human reference only
 - securit agent - hunters fall under "general" would prefer they be called hunters
 - ecurit agent - Search history for live key patterns is detached from orecstraotr
 - pause and resume long running agentS?
+- add installing Agents + Scripts + Pipeline from a Repo
+- On Agent Replay Don't show unspawned agents until they're spawned
+- On Agent Runs I'd like to see what model + effort - also i'd like to see what the default model is in general

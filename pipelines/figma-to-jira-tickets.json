@@ -73,8 +73,8 @@
         "preview"
       ],
       "inputs": {
-        "dryRun": "true",
-        "batch": "{review.batch}"
+        "batch": "{review.batch}",
+        "dryRun": "false"
       },
       "gate": {
         "manual": true,
