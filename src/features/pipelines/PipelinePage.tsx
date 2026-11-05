@@ -38,6 +38,7 @@ import { useProjects } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { PipelineCanvas } from "./PipelineCanvas";
 import {
+  clientChoices,
   nextStepId,
   pipelineStatus,
   problemsFor,
@@ -604,6 +605,8 @@ function StepInspector({
   );
 }
 
+const NONE = "__none__";
+
 function RunPipelineDialog({
   open,
   onOpenChange,
@@ -617,6 +620,12 @@ function RunPipelineDialog({
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [lanes, setLanes] = useState<string>("none");
+  const projects = useProjects();
+  const clients = useMemo(
+    () => clientChoices(pipeline.def, projects.data ?? []),
+    [pipeline.def, projects.data],
+  );
+  const set = (name: string, value: string) => setValues({ ...values, [name]: value });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const start = async () => {
@@ -644,17 +653,45 @@ function RunPipelineDialog({
                 {i.label || i.name}
                 {i.required ? " *" : ""}
               </Label>
-              <Input
-                id={`run-${i.name}`}
-                value={values[i.name] ?? ""}
-                onChange={(e) => setValues({ ...values, [i.name]: e.target.value })}
-              />
+              {clients[i.name]?.length && lanes !== i.name ? (
+                <Select
+                  value={values[i.name] || NONE}
+                  onValueChange={(v) => set(i.name, v === NONE ? "" : v)}
+                >
+                  <SelectTrigger id={`run-${i.name}`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE} disabled={i.required}>
+                      {i.required ? "Choose…" : "None"}
+                    </SelectItem>
+                    {clients[i.name].map((c) => (
+                      <SelectItem key={c} value={c}>
+                        <span className="font-mono">{c}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  id={`run-${i.name}`}
+                  value={values[i.name] ?? ""}
+                  onChange={(e) => set(i.name, e.target.value)}
+                />
+              )}
             </div>
           ))}
           {pipeline.def.inputs.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="run-lanes">Lanes</Label>
-              <Select value={lanes} onValueChange={setLanes}>
+              <Select
+                value={lanes}
+                onValueChange={(v) => {
+                  // Leaving a client's lanes: its list of clients won't fit the dropdown.
+                  if (clients[lanes]?.length) set(lanes, "");
+                  setLanes(v);
+                }}
+              >
                 <SelectTrigger id="run-lanes" aria-label="Lanes">
                   <SelectValue />
                 </SelectTrigger>

@@ -1,5 +1,5 @@
 import type { Status } from "@/components/ui/status-dot";
-import type { PipelineDef, PipelineStatus, PipelineStep, StepStatus } from "@/lib/ipc";
+import type { PipelineDef, PipelineStatus, PipelineStep, Project, StepStatus } from "@/lib/ipc";
 
 export const BOX_W = 200;
 export const BOX_H = 64;
@@ -137,6 +137,31 @@ const STEP_STATUS: Record<StepStatus, { status: Status; label: string }> = {
 
 export function stepStatus(s: StepStatus) {
   return STEP_STATUS[s];
+}
+
+/**
+ * The clients each pipeline input can be, for inputs that are the whole value
+ * of a step's client param (`"client": "{inputs.client}"`): the clients every
+ * such step's project has, matched ignoring case. Inputs used no other way
+ * aren't listed; steps whose project or tool isn't found don't narrow it.
+ */
+export function clientChoices(def: PipelineDef, projects: Project[]): Record<string, string[]> {
+  const choices: Record<string, string[]> = {};
+  for (const step of def.steps) {
+    const project = projects.find((p) => p.id === step.projectId);
+    const tool = project?.manifest?.tools.find((t) => t.id === step.toolId);
+    if (!project || !tool) continue;
+    for (const param of [...tool.params, ...tool.env]) {
+      if (param.type !== "client") continue;
+      const name = /^\{inputs\.([a-z0-9_]+)\}$/.exec(step.inputs[param.name]?.trim() ?? "")?.[1];
+      if (!name) continue;
+      const known = choices[name];
+      choices[name] = known
+        ? known.filter((c) => project.clients.some((x) => x.toLowerCase() === c.toLowerCase()))
+        : [...project.clients];
+    }
+  }
+  return choices;
 }
 
 /** The problems that belong to one step. */

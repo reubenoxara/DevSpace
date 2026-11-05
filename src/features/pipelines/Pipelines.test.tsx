@@ -5,7 +5,7 @@ import { makeManifest, makeParam, makeProject, makeTool } from "@/test/fixtures"
 import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
 import type { PipelineDef, PipelineRunView, PipelineView } from "@/lib/ipc";
-import { layoutSteps, nextStepId, removeStep, renameStep } from "./model";
+import { clientChoices, layoutSteps, nextStepId, removeStep, renameStep } from "./model";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 
@@ -141,7 +141,8 @@ describe("Pipeline editor", () => {
     renderApp("/pipelines/p1");
     await user.click(await screen.findByRole("button", { name: "Run…" }));
     const dialog = await screen.findByRole("dialog", { name: "Run Bug to draft PR" });
-    await user.type(within(dialog).getByLabelText("Client *"), "FP_BAU");
+    await user.click(within(dialog).getByLabelText("Client *"));
+    await user.click(await screen.findByRole("option", { name: "FP_BAU" }));
     await user.type(within(dialog).getByLabelText("Ticket *"), "DE-1");
     await user.click(within(dialog).getByRole("button", { name: "Start" }));
     expect(ipc.startPipeline).toHaveBeenCalledWith(
@@ -150,6 +151,25 @@ describe("Pipeline editor", () => {
       null,
     );
     expect(await screen.findByRole("complementary", { name: "Step pickup" })).toBeInTheDocument();
+  });
+
+  it("types the clients in when they're the lanes", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue(view());
+    renderApp("/pipelines/p1");
+    await user.click(await screen.findByRole("button", { name: "Run…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Run Bug to draft PR" });
+    expect(within(dialog).getByLabelText("Client *")).toHaveRole("combobox");
+    await user.click(within(dialog).getByRole("combobox", { name: "Lanes" }));
+    await user.click(await screen.findByRole("option", { name: "One lane per client" }));
+    await user.type(within(dialog).getByLabelText("Client *"), "FP_BAU, CHILL_FE_CMS");
+    await user.type(within(dialog).getByLabelText("Ticket *"), "DE-1");
+    await user.click(within(dialog).getByRole("button", { name: "Start" }));
+    expect(ipc.startPipeline).toHaveBeenCalledWith(
+      "p1",
+      { client: "FP_BAU, CHILL_FE_CMS", ticket: "DE-1" },
+      "client",
+    );
   });
 });
 
@@ -285,6 +305,17 @@ describe("pipeline model", () => {
     expect(at("triage").x).toBeLessThan(at("pickup").x);
     expect(at("review").x).toBe(at("qa").x);
     expect(at("review").y).not.toBe(at("qa").y);
+  });
+
+  it("offers the clients every step's project has for an input that is a step's client", () => {
+    const d = def();
+    d.inputs.push({ name: "notes", label: "Notes", required: false });
+    const [jiraPickup, agents] = projects();
+    agents.clients = ["fp_bau", "ACME"];
+    // The first step's spelling is kept.
+    expect(clientChoices(d, [jiraPickup, agents])).toEqual({ client: ["fp_bau"] });
+    // A step whose project isn't found doesn't narrow it.
+    expect(clientChoices(d, [agents])).toEqual({ client: ["fp_bau", "ACME"] });
   });
 
   it("renames and removes steps with their references", () => {
