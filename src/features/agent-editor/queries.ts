@@ -173,6 +173,25 @@ export function useSaveTool(projectId: string) {
   });
 }
 
+export function useAgentVersions(projectId: string, agentId: string) {
+  return useQuery({
+    queryKey: ["agentVersions", projectId, agentId],
+    queryFn: () => ipc.agentVersions(projectId, agentId),
+  });
+}
+
+export function useDuplicateAgent(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (a: { agentId: string; newId: string; name: string }) =>
+      ipc.duplicateAgent(projectId, a.agentId, a.newId, a.name),
+    onSuccess: async (files) => {
+      client.setQueryData(agentFileKeys.files(projectId, files.id), files);
+      await client.invalidateQueries({ queryKey: queryKeys.projects });
+    },
+  });
+}
+
 export function useConnectorLibrary(projectId: string | undefined) {
   return useQuery({
     queryKey: ["connectors", projectId ?? ""],

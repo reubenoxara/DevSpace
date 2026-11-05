@@ -314,6 +314,7 @@ mod tests {
             manifest: None,
             errors: Vec::new(),
             agent_problems: Vec::new(),
+            agent_variants: Default::default(),
             clients: Vec::new(),
         }
     }

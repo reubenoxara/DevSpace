@@ -353,6 +353,7 @@ mod tests {
             manifest: Some(manifest.clone()),
             errors: vec![],
             agent_problems: Vec::new(),
+            agent_variants: Default::default(),
             clients: vec![],
         };
         (project, manifest)

@@ -85,6 +85,12 @@ export const commands = {
 	connectorLibrary: (projectId: string) => typedError<ConnectorInfo_Serialize[], AppError>(__TAURI_INVOKE("connector_library", { projectId })),
 	/**  One harmless read with a client's login, to check a connector works. */
 	testConnector: (projectId: string, service: ConnectorServiceId, client: string) => typedError<string, AppError>(__TAURI_INVOKE("test_connector", { projectId, service, client })),
+	/**  Duplicate as variant: a copy of an agent to try something else beside it. */
+	duplicateAgent: (projectId: string, agentId: string, newId: string, name: string) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("duplicate_agent", { projectId, agentId, newId, name })),
+	/**  An agent's versions, with the runs of each. */
+	agentVersions: (projectId: string, agentId: string) => typedError<AgentVersions, AppError>(__TAURI_INVOKE("agent_versions", { projectId, agentId })),
+	/**  One version's files, to compare or restore. */
+	agentVersionFiles: (agentId: string, hash: string) => typedError<VersionFile[], AppError>(__TAURI_INVOKE("agent_version_files", { agentId, hash })),
 	pluginLibrary: (projectId: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("plugin_library", { projectId })),
 	/**  Downloads `repo` and lists the plugins it offers, without adding any. */
 	findPlugins: (repo: string) => typedError<FoundPlugins_Serialize, AppError>(__TAURI_INVOKE("find_plugins", { repo })),
@@ -272,6 +278,11 @@ export type AgentDef_Deserialize = {
 	name: string,
 	description?: string | null,
 	/**
+	 *  The agent this is a variant of, made with Duplicate as variant to try
+	 *  another model, skill or plugins beside it.
+	 */
+	variantOf?: string | null,
+	/**
 	 *  Where it works: no repository, a read-only worktree of the client's
 	 *  default branch, or a worktree on its own branch for the ticket.
 	 */
@@ -333,6 +344,11 @@ export type AgentDef_Deserialize = {
 export type AgentDef_Serialize = {
 	name: string,
 	description: string | null,
+	/**
+	 *  The agent this is a variant of, made with Duplicate as variant to try
+	 *  another model, skill or plugins beside it.
+	 */
+	variantOf?: string,
 	/**
 	 *  Where it works: no repository, a read-only worktree of the client's
 	 *  default branch, or a worktree on its own branch for the ticket.
@@ -585,6 +601,12 @@ export type AgentTemplate =
 "repository" | 
 /**  Works on a ticket in its own branch of a worktree, committing locally. */
 "ticket";
+
+export type AgentVersions = {
+	/**  The version the agent's files are now. */
+	current: string,
+	versions: VersionRuns[],
+};
 
 export type AgentView = AgentView_Serialize | AgentView_Deserialize;
 
@@ -1501,6 +1523,8 @@ export type Project_Deserialize = {
 	 *  no `SKILL.md`), without making the project's other agents unusable.
 	 */
 	agentProblems: AgentProblem[],
+	/**  Runner agents that are variants of another, by id: the original's id. */
+	agentVariants: { [key in string]: string },
 	/**  Names matched by the manifest's `clients` globs. */
 	clients: string[],
 };
@@ -1528,6 +1552,8 @@ export type Project_Serialize = {
 	 *  no `SKILL.md`), without making the project's other agents unusable.
 	 */
 	agentProblems: AgentProblem[],
+	/**  Runner agents that are variants of another, by id: the original's id. */
+	agentVariants: { [key in string]: string },
 	/**  Names matched by the manifest's `clients` globs. */
 	clients: string[],
 };
@@ -2225,6 +2251,27 @@ export type UsedBy = {
 	before: number,
 	during: number,
 };
+
+/**  One version, as the Agent tab lists it. */
+export type Version = {
+	/**  12 hex characters. */
+	hash: string,
+	/**  When it was first seen, as an ISO time. */
+	createdAt: string,
+	/**  What it holds, by path: `agent.json`, `tools/routes.sh`, `plugins.lock`… */
+	files: string[],
+};
+
+/**  One file of a version. */
+export type VersionFile = {
+	path: string,
+	text: string,
+};
+
+/**  One version with the runs that ran it, newest first. */
+export type VersionRuns = {
+	runs: string[],
+} & Version;
 
 export type Workspace = {
 	id: number,

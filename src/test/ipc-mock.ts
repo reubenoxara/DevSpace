@@ -14,6 +14,8 @@ import type {
   PluginLibrary,
   PluginUpdate,
   RunRefusals,
+  AgentVersions,
+  VersionFile,
   LastRun,
   ToolLibrary,
   ConnectorInfo,
@@ -108,6 +110,12 @@ export const ipc = {
   openAgentFile:
     vi.fn<(projectId: string, agentId: string, path: string, reveal: boolean) => Promise<null>>(),
   runRefusals: vi.fn<(id: string) => Promise<RunRefusals | null>>(),
+  duplicateAgent:
+    vi.fn<
+      (projectId: string, agentId: string, newId: string, name: string) => Promise<AgentFiles>
+    >(),
+  agentVersions: vi.fn<(projectId: string, agentId: string) => Promise<AgentVersions>>(),
+  agentVersionFiles: vi.fn<(agentId: string, hash: string) => Promise<VersionFile[]>>(),
   agentLastRun: vi.fn<(projectId: string, agentId: string) => Promise<LastRun | null>>(),
   toolLibrary: vi.fn<(projectId: string) => Promise<ToolLibrary>>(),
   connectorLibrary: vi.fn<(projectId: string) => Promise<ConnectorInfo[]>>(),
@@ -225,6 +233,9 @@ export function resetIpc() {
   ipc.deleteAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.runRefusals.mockReset().mockResolvedValue(null);
+  ipc.duplicateAgent.mockReset();
+  ipc.agentVersions.mockReset().mockResolvedValue({ current: "000000000000", versions: [] });
+  ipc.agentVersionFiles.mockReset().mockResolvedValue([]);
   ipc.agentLastRun.mockReset().mockResolvedValue(null);
   ipc.pickFile.mockReset().mockResolvedValue(null);
   ipc.toolLibrary

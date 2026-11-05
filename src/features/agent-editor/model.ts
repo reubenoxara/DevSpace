@@ -8,6 +8,7 @@ import type {
   PluginUse,
   Project,
   SpottedRole,
+  VersionFile,
 } from "@/lib/ipc";
 
 /** The only `agents` glob New agent adds folders to (as the runner checks). */
@@ -48,6 +49,7 @@ const inline = (value: unknown): string => {
 export function formatAgentJson(def: AgentDef): string {
   const fields: [string, unknown][] = [["name", def.name]];
   if (def.description) fields.push(["description", def.description]);
+  if (def.variantOf) fields.push(["variantOf", def.variantOf]);
   fields.push(
     ["workspace", def.workspace ?? "readOnly"],
     ["context", { ticket: def.context?.ticket ?? true, images: def.context?.images ?? true }],
@@ -527,4 +529,52 @@ export function pluginCounts(plugin: PluginInfo): string {
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/** The agent's own files, which a version can put back. */
+export const OWN_FILE = (path: string) =>
+  path === "agent.json" ||
+  path === "SKILL.md" ||
+  path.startsWith("subagents/") ||
+  path.startsWith("skills/");
+
+/** A unified diff of two versions' files, every file that differs. */
+export function versionsDiff(before: VersionFile[], after: VersionFile[]): string {
+  const paths = [...new Set([...before, ...after].map((f) => f.path))].sort();
+  const text = (files: VersionFile[], p: string) => files.find((f) => f.path === p)?.text ?? null;
+  return paths
+    .filter((p) => text(before, p) !== text(after, p))
+    .map((p) => unifiedDiff(p, text(before, p), text(after, p)))
+    .join("\n");
+}
+
+/**
+ * An `agent.json` read as text (a version's, say) as the full settings the
+ * form works with: what it leaves out takes the runner's defaults, and the
+ * old list form of `connectors` reads as During.
+ */
+export function defFromJson(text: string): AgentDef {
+  const j = JSON.parse(text) as Partial<AgentDef> & { connectors?: unknown };
+  const connectors: ConnectorUses = Array.isArray(j.connectors)
+    ? Object.fromEntries((j.connectors as AgentConnector[]).map((c) => [c, "during"]))
+    : ((j.connectors as ConnectorUses | undefined) ?? {});
+  return {
+    name: j.name ?? "",
+    description: j.description ?? null,
+    ...(j.variantOf ? { variantOf: j.variantOf } : {}),
+    workspace: j.workspace ?? "readOnly",
+    context: { ticket: j.context?.ticket ?? true, images: j.context?.images ?? true },
+    inputs: j.inputs ?? [],
+    permissions: j.permissions ?? "readOnly",
+    extraTools: j.extraTools ?? [],
+    connectors,
+    tools: j.tools ?? [],
+    plugins: j.plugins ?? [],
+    ...(j.onlyNamedSubagents ? { onlyNamedSubagents: true } : {}),
+    model: j.model ?? null,
+    effort: j.effort ?? null,
+    maxTurns: j.maxTurns ?? 40,
+    account: j.account ?? null,
+    reportFields: j.reportFields ?? [],
+  };
 }

@@ -600,6 +600,20 @@ pub fn last_inputs(
     Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
 }
 
+/// Every run of a tool with its log's path, newest first, for matching runs
+/// to what they kept in their folders.
+pub fn log_paths_for_tool(
+    conn: &rusqlite::Connection,
+    project_id: &str,
+    tool_id: &str,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, log_path FROM runs WHERE project_id = ?1 AND tool_id = ?2 ORDER BY created_at DESC LIMIT 2000",
+    )?;
+    let rows = stmt.query_map([project_id, tool_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

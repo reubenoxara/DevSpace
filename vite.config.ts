@@ -40,5 +40,7 @@ export default defineConfig(() => ({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     css: false,
+    // Only this checkout's tests: not other sessions' git worktrees under .claude/.
+    include: ["src/**/*.test.{ts,tsx}"],
   },
 }));

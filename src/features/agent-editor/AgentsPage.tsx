@@ -65,7 +65,14 @@ export function AgentsPage() {
 }
 
 function AgentList({ project, titled }: { project: Project; titled: boolean }) {
-  const tools = project.errors.length ? [] : (project.manifest?.tools ?? []);
+  const all = project.errors.length ? [] : (project.manifest?.tools ?? []);
+  const variants = project.agentVariants ?? {};
+  // Each agent followed by its variants; a variant whose original is gone at the end.
+  const originals = all.filter((t) => !variants[t.id]);
+  const tools = [
+    ...originals.flatMap((o) => [o, ...all.filter((t) => variants[t.id] === o.id)]),
+    ...all.filter((t) => variants[t.id] && !originals.some((o) => o.id === variants[t.id])),
+  ];
   const problems = project.agentProblems;
 
   return (
@@ -110,9 +117,23 @@ function AgentList({ project, titled }: { project: Project; titled: boolean }) {
                   to={agentPath(project.id, tool.id)}
                   className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
                 >
+                  {variants[tool.id] && (
+                    <span
+                      aria-hidden
+                      className="-mr-2 w-4 shrink-0 border-l border-b border-border-strong self-stretch"
+                    />
+                  )}
                   <ToolIcon kind="agent" />
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-sm font-medium text-fg">{tool.name}</span>
+                    <span className="flex items-center gap-2 text-sm font-medium text-fg">
+                      {tool.name}
+                      {variants[tool.id] && (
+                        <Badge>
+                          Variant of{" "}
+                          {all.find((t) => t.id === variants[tool.id])?.name ?? variants[tool.id]}
+                        </Badge>
+                      )}
+                    </span>
                     {tool.description && (
                       <span className="truncate text-sm text-fg-muted">{tool.description}</span>
                     )}

@@ -360,6 +360,75 @@ pub fn create(
     read(project, manifest, id)
 }
 
+/// Checks a new agent's id and name, and returns its folder.
+fn new_agent_dir(
+    project: &Project,
+    manifest: &Manifest,
+    id: &str,
+    name: &str,
+) -> EditResult<PathBuf> {
+    if manifest.agents.as_deref() != Some(NEW_AGENT_PATTERN) {
+        return Err(EditError::Invalid(format!(
+            "New agents need `\"agents\": \"{NEW_AGENT_PATTERN}\"` in {}'s manifest.",
+            project.name
+        )));
+    }
+    if !is_slug(id) || id == super::tools::TOOLS_DIR {
+        return Err(EditError::Invalid(
+            "Use lowercase letters, digits and dashes for the id (and not `tools`).".into(),
+        ));
+    }
+    let name = name.trim();
+    if name.is_empty() || name.contains('\n') {
+        return Err(EditError::Invalid("Give the agent a name.".into()));
+    }
+    let dir = Path::new(&project.dir).join(id);
+    if fs::symlink_metadata(&dir).is_ok() {
+        return Err(EditError::Invalid(format!(
+            "There's already an agent `{id}`."
+        )));
+    }
+    Ok(dir)
+}
+
+/// Duplicate as variant: a copy of an agent's own files (not its `out/`) in
+/// a new folder, named `name` and marked as a variant of the original (the
+/// original's original, for a variant of a variant).
+pub fn duplicate(
+    project: &Project,
+    manifest: &Manifest,
+    source: &str,
+    id: &str,
+    name: &str,
+) -> EditResult<AgentFiles> {
+    let dir = new_agent_dir(project, manifest, id, name)?;
+    let from = agent_dir(project, manifest, source)?;
+    let text = fs::read_to_string(from.join("agent.json"))?;
+    let mut def: AgentDef = serde_json::from_str(&text)
+        .map_err(|e| EditError::Invalid(format!("{source}'s agent.json can't be read: {e}")))?;
+    def.variant_of = Some(def.variant_of.take().unwrap_or_else(|| source.to_string()));
+    def.name = name.trim().to_string();
+    fs::create_dir_all(&dir)?;
+    for sub in ["subagents", "skills"] {
+        for rel in listed(&from, sub) {
+            fs::create_dir_all(dir.join(sub))?;
+            write_atomic(
+                &dir.join(&rel),
+                &fs::read_to_string(from.join(&rel))?,
+                0o644,
+            )?;
+        }
+    }
+    write_atomic(
+        &dir.join("SKILL.md"),
+        &fs::read_to_string(from.join("SKILL.md")).unwrap_or_default(),
+        0o644,
+    )?;
+    let json = serde_json::to_string_pretty(&def).map_err(|e| EditError::Invalid(e.to_string()))?;
+    write_atomic(&dir.join("agent.json"), &format!("{json}\n"), 0o644)?;
+    read(project, manifest, id)
+}
+
 fn template_files(id: &str, name: &str, template: AgentTemplate) -> (String, String) {
     let mut def = serde_json::Map::new();
     def.insert("name".into(), name.into());
@@ -534,6 +603,7 @@ mod tests {
             manifest: Some(manifest.clone()),
             errors: Vec::new(),
             agent_problems: Vec::new(),
+            agent_variants: Default::default(),
             clients: Vec::new(),
         };
         (tmp, project, manifest)
@@ -760,5 +830,33 @@ mod tests {
         let mut other = manifest.clone();
         other.agents = Some("agents/*/agent.json".into());
         assert!(create(&project, &other, "y", "Y", AgentTemplate::Blank).is_err());
+    }
+
+    #[test]
+    fn duplicates_an_agent_as_a_variant_of_the_original() {
+        let (_tmp, project, manifest) = setup();
+        let dir = Path::new(&project.dir);
+        let v = duplicate(
+            &project,
+            &manifest,
+            "triage",
+            "triage-opus",
+            "Triage (Opus)",
+        )
+        .unwrap();
+        let def = v.def.unwrap();
+        assert_eq!(def.variant_of.as_deref(), Some("triage"));
+        assert_eq!(def.name, "Triage (Opus)");
+        assert_eq!(
+            fs::read_to_string(dir.join("triage-opus/SKILL.md")).unwrap(),
+            fs::read_to_string(dir.join("triage/SKILL.md")).unwrap()
+        );
+        assert!(dir.join("triage-opus/subagents/checker.md").is_file());
+        assert!(!dir.join("triage-opus/out").exists());
+        // A variant of a variant points at the original.
+        let w = duplicate(&project, &manifest, "triage-opus", "triage-b", "B").unwrap();
+        assert_eq!(w.def.unwrap().variant_of.as_deref(), Some("triage"));
+        assert!(duplicate(&project, &manifest, "triage", "triage-opus", "X").is_err());
+        assert!(duplicate(&project, &manifest, "triage", "tools", "X").is_err());
     }
 }

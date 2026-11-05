@@ -116,6 +116,7 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     workspaceId: 1,
     errors: [],
     agentProblems: [],
+    agentVariants: {},
     clients: ["FP_BAU", "CHILL_FE_CMS"],
     ...overrides,
     manifest,

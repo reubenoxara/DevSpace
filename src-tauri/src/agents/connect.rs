@@ -1518,6 +1518,11 @@ fn slack_text(text: &str, name: &mut dyn FnMut(&str) -> String) -> String {
 /// `1700000000.123456` as `2023-11-14T22:13:20Z`.
 fn slack_time(ts: &str) -> Option<String> {
     let secs: i64 = ts.split('.').next()?.parse().ok()?;
+    Some(iso_utc(secs))
+}
+
+/// Seconds since 1970 as `2023-11-14T22:13:20Z`.
+pub fn iso_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     // Civil date from days since 1970 (Howard Hinnant's algorithm).
@@ -1530,12 +1535,12 @@ fn slack_time(ts: &str) -> Option<String> {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    Some(format!(
+    format!(
         "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
         rem / 3_600,
         rem % 3_600 / 60,
         rem % 60
-    ))
+    )
 }
 
 /// A Confluence page's id from an id or a link

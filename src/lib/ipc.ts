@@ -22,6 +22,8 @@ import {
   type PluginUpdate,
   type PluginUse_Serialize,
   type RunRefusals_Serialize,
+  type AgentVersions,
+  type VersionFile,
   type LastRun_Serialize,
   type ToolLibrary_Serialize,
   type ToolInfo_Serialize,
@@ -142,6 +144,12 @@ export const ipc = {
   openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) =>
     unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
   runRefusals: (id: string) => unwrap(commands.runRefusals(id)),
+  duplicateAgent: (projectId: string, agentId: string, newId: string, name: string) =>
+    unwrap(commands.duplicateAgent(projectId, agentId, newId, name)),
+  agentVersions: (projectId: string, agentId: string) =>
+    unwrap(commands.agentVersions(projectId, agentId)),
+  agentVersionFiles: (agentId: string, hash: string) =>
+    unwrap(commands.agentVersionFiles(agentId, hash)),
   agentLastRun: (projectId: string, agentId: string) =>
     unwrap(commands.agentLastRun(projectId, agentId)),
   toolLibrary: (projectId: string) => unwrap(commands.toolLibrary(projectId)),
@@ -287,6 +295,7 @@ export type PluginCandidate = PluginCandidate_Serialize;
 export type FoundPlugins = FoundPlugins_Serialize;
 export type PluginUse = PluginUse_Serialize;
 export type RunRefusals = RunRefusals_Serialize;
+export type { AgentVersions, VersionFile };
 export type LastRun = LastRun_Serialize;
 export type ToolLibrary = ToolLibrary_Serialize;
 export type ToolInfo = ToolInfo_Serialize;

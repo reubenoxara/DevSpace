@@ -50,6 +50,8 @@ pub fn save_agent_files(
     if changes.iter().any(|c| c.path == "agent.json") {
         rescan(&app);
     }
+    // Every saved change is a version.
+    snapshot(&app, &project_id, &agent_id);
     Ok(files)
 }
 
@@ -260,4 +262,101 @@ pub async fn test_connector(
         .find_project(&app.state::<Db>(), &project_id)?;
     let (root, _) = agents_root(&app, &project_id)?;
     crate::agents::connectors::test(&manifest, &root, service, &client).map_err(AppError::Invalid)
+}
+
+/// Duplicate as variant: a copy of an agent to try something else beside it.
+#[tauri::command]
+#[specta::specta]
+pub fn duplicate_agent(
+    app: AppHandle,
+    project_id: String,
+    agent_id: String,
+    new_id: String,
+    name: String,
+) -> AppResult<AgentFiles> {
+    let (project, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), &project_id)?;
+    let files = edit::duplicate(&project, &manifest, &agent_id, &new_id, &name)?;
+    snapshot(&app, &project_id, &new_id);
+    rescan(&app);
+    Ok(files)
+}
+
+/// Keeps the agent as it is now as a version (nothing when it's unchanged).
+fn snapshot(app: &AppHandle, project_id: &str, agent_id: &str) {
+    if let Ok((root, found)) = agents_root(app, project_id)
+        && let Some(agent) = found.iter().find(|a| a.id == agent_id)
+    {
+        let store = app.state::<AppPaths>().data_dir.join("agent-versions");
+        let _ = crate::agents::versions::snapshot(&store, agent, &root);
+    }
+}
+
+/// One version with the runs that ran it, newest first.
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionRuns {
+    #[serde(flatten)]
+    pub version: crate::agents::versions::Version,
+    pub runs: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentVersions {
+    /// The version the agent's files are now.
+    pub current: String,
+    pub versions: Vec<VersionRuns>,
+}
+
+/// An agent's versions, with the runs of each.
+#[tauri::command]
+#[specta::specta]
+pub fn agent_versions(
+    app: AppHandle,
+    project_id: String,
+    agent_id: String,
+) -> AppResult<AgentVersions> {
+    let (root, found) = agents_root(&app, &project_id)?;
+    let agent = found
+        .iter()
+        .find(|a| a.id == agent_id)
+        .ok_or_else(|| AppError::NotFound(format!("agent {agent_id}")))?;
+    let current = crate::agents::versions::hash(&crate::agents::versions::contents(agent, &root));
+    let store = app.state::<AppPaths>().data_dir.join("agent-versions");
+    let _ = crate::agents::versions::snapshot(&store, agent, &root);
+    let runs_dir = app.state::<AppPaths>().runs_dir();
+    let mut by_version: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for (id, log) in runs::log_paths_for_tool(&*app.state::<Db>().lock()?, &project_id, &agent_id)?
+    {
+        let log = PathBuf::from(log);
+        if let Some(dir) = log.parent().filter(|d| d.starts_with(&runs_dir))
+            && let Some(v) = crate::agents::versions::of_run(dir)
+        {
+            by_version.entry(v).or_default().push(id);
+        }
+    }
+    Ok(AgentVersions {
+        current,
+        versions: crate::agents::versions::list(&store, &agent_id)
+            .into_iter()
+            .map(|version| VersionRuns {
+                runs: by_version.remove(&version.hash).unwrap_or_default(),
+                version,
+            })
+            .collect(),
+    })
+}
+
+/// One version's files, to compare or restore.
+#[tauri::command]
+#[specta::specta]
+pub fn agent_version_files(
+    app: AppHandle,
+    agent_id: String,
+    hash: String,
+) -> AppResult<Vec<crate::agents::versions::VersionFile>> {
+    let store = app.state::<AppPaths>().data_dir.join("agent-versions");
+    crate::agents::versions::files(&store, &agent_id, &hash).map_err(AppError::NotFound)
 }

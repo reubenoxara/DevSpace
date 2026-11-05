@@ -16,6 +16,7 @@ pub mod lastrun;
 pub mod plugins;
 pub mod run;
 pub mod tools;
+pub mod versions;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,10 @@ pub struct AgentDef {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// The agent this is a variant of, made with Duplicate as variant to try
+    /// another model, skill or plugins beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_of: Option<String>,
     /// Where it works: no repository, a read-only worktree of the client's
     /// default branch, or a worktree on its own branch for the ticket.
     #[serde(default)]
@@ -536,15 +541,19 @@ pub fn add_tools(
     root: &Path,
     manifest_path: &Path,
     exe: &Path,
-) -> Vec<AgentProblem> {
+) -> (Vec<AgentProblem>, BTreeMap<String, String>) {
     let Some(pattern) = m.agents.clone() else {
-        return Vec::new();
+        return (Vec::new(), BTreeMap::new());
     };
     let (found, problems) = find(root, &pattern);
+    let mut variants = BTreeMap::new();
     for agent in found {
+        if let Some(of) = &agent.def.variant_of {
+            variants.insert(agent.id.clone(), of.clone());
+        }
         m.tools.push(tool_for(&agent, manifest_path, exe));
     }
-    problems
+    (problems, variants)
 }
 
 fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
@@ -775,7 +784,7 @@ mod tests {
             "id": "agents", "name": "Agents", "agents": "*/agent.json", "clients": ["clients/*.env"]
         }))
         .unwrap();
-        let problems = add_tools(&mut m, tmp.path(), Path::new("/m.json"), Path::new("/exe"));
+        let (problems, _) = add_tools(&mut m, tmp.path(), Path::new("/m.json"), Path::new("/exe"));
         assert_eq!(
             m.tools.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             ["good"]

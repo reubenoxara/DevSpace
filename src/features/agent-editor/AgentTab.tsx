@@ -12,6 +12,7 @@ import {
   Plus,
   Puzzle,
   RotateCcw,
+  History,
   SquareTerminal,
   Trash2,
   Workflow,
@@ -49,11 +50,13 @@ import {
   type AgentDef,
   type AgentFiles,
   type AgentInput,
+  type VersionFile,
   type SpottedRole,
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
   checkDef,
+  defFromJson,
   formatAgentJson,
   isSlug,
   sameDef,
@@ -73,6 +76,7 @@ import { ConnectorPicker } from "./ConnectorPicker";
 import { DeleteAgent } from "./DeleteAgent";
 import { InputsEditor } from "./InputsEditor";
 import { PluginPicker } from "./PluginPicker";
+import { DuplicateAgent, VersionsPanel } from "./Versions";
 import { ToolPicker } from "./ToolPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
 import { useStartRun } from "@/features/runs/queries";
@@ -105,6 +109,7 @@ const PLUGINS = "plugins";
 const TOOLS = "tools";
 const INPUTS = "inputs";
 const CONNECTORS = "connectors";
+const VERSIONS = "versions";
 const CANVAS = "canvas";
 
 function panelTitle(target: string): string {
@@ -113,6 +118,7 @@ function panelTitle(target: string): string {
   if (target === TOOLS) return "Tools";
   if (target === INPUTS) return "Inputs";
   if (target === CONNECTORS) return "Connectors";
+  if (target === VERSIONS) return "Versions";
   if (target === GUARDRAILS) return "Guardrails";
   return target;
 }
@@ -139,6 +145,9 @@ function AgentEditor({
   const [andRun, setAndRun] = useState(false);
   const [conflict, setConflict] = useState(false);
   const tryIt = useTryIt(projectId, files.id);
+  const projectsList = useProjects();
+  const agentIds =
+    projectsList.data?.find((p) => p.id === projectId)?.manifest?.tools.map((t) => t.id) ?? [];
 
   const exists = (path: string) => original.get(path)?.version !== "missing";
   const textOf = (path: string) =>
@@ -172,7 +181,9 @@ function AgentEditor({
     setDrafts({});
     setEditorKey((k) => k + 1);
     if (
-      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS, INPUTS, CONNECTORS].includes(selected) &&
+      ![CANVAS, SETTINGS, GUARDRAILS, PLUGINS, TOOLS, INPUTS, CONNECTORS, VERSIONS].includes(
+        selected,
+      ) &&
       !original.has(selected)
     ) {
       setSelected(files.def ? CANVAS : "SKILL.md");
@@ -231,8 +242,18 @@ function AgentEditor({
         ) : (
           <EditedOutside projectId={projectId} files={files} />
         )}
+        {files.def && (
+          <DuplicateAgent
+            projectId={projectId}
+            agentId={files.id}
+            name={files.def.name}
+            taken={agentIds}
+          />
+        )}
         <DeleteAgent projectId={projectId} agentId={files.id} name={files.def?.name ?? files.id} />
       </div>
+    ) : sel === VERSIONS ? (
+      <VersionsPanel projectId={projectId} agentId={files.id} onRestore={restoreVersion} />
     ) : sel === INPUTS ? (
       def ? (
         <section aria-label="Inputs" className="flex max-w-[720px] flex-col gap-4">
@@ -310,6 +331,29 @@ function AgentEditor({
     toast(`Gave ${path.slice("subagents/".length, -3)} ${tool}`, {
       description: "Unsaved: review and save to keep it.",
     });
+  };
+
+  /** Puts a version's own files into the editor as unsaved changes. */
+  const restoreVersion = (versionFiles: VersionFile[]) => {
+    const next: Record<string, string | null> = {};
+    for (const f of versionFiles) {
+      if (f.path === "agent.json") {
+        try {
+          setDef(defFromJson(f.text));
+        } catch {
+          toast("That version's agent.json can't be read", { variant: "error" });
+        }
+      } else {
+        next[f.path] = f.text;
+      }
+    }
+    for (const f of files.files) {
+      const own = f.path.startsWith("subagents/") || f.path.startsWith("skills/");
+      if (own && !versionFiles.some((v) => v.path === f.path)) next[f.path] = null;
+    }
+    setDrafts(next);
+    setEditorKey((k) => k + 1);
+    setSelected(SETTINGS);
   };
 
   const submit = async () => {
@@ -451,6 +495,10 @@ function AgentEditor({
             </NavItem>
           </NavGroup>
           <NavGroup>
+            <NavItem current={selected === VERSIONS} onClick={() => setSelected(VERSIONS)}>
+              <History className="size-3.5" strokeWidth={1.5} />
+              Versions
+            </NavItem>
             <NavItem current={selected === GUARDRAILS} onClick={() => setSelected(GUARDRAILS)}>
               <Lock className="size-3.5" strokeWidth={1.5} />
               Guardrails

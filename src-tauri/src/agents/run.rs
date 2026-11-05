@@ -120,6 +120,8 @@ pub struct Setup {
     pub worktrees: PathBuf,
     /// Where downloaded plugins are kept, in DevSpace's data folder.
     pub plugins: PathBuf,
+    /// Where agents' versions are kept, in DevSpace's data folder.
+    pub versions: PathBuf,
     /// Prepare everything but don't start the agent.
     pub dry_run: bool,
     /// The run's folder in DevSpace's data folder, where a copy of the report
@@ -147,6 +149,8 @@ impl Setup {
             worktrees: crate::paths::home_dir()
                 .join("Library/Application Support/DevSpace/worktrees"),
             plugins: crate::paths::home_dir().join("Library/Application Support/DevSpace/plugins"),
+            versions: crate::paths::home_dir()
+                .join("Library/Application Support/DevSpace/agent-versions"),
             dry_run: std::env::var("DRY_RUN").is_ok_and(|v| !v.is_empty() && v != "0"),
             run_dir: std::env::var_os(RUN_DIR_ENV).map(PathBuf::from),
         }
@@ -232,6 +236,18 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         .ok_or_else(|| format!("No agent called `{}`.", args.agent))?;
     let def = &agent.def;
 
+    // The version this run is, kept with the run for Evaluate.
+    let version = super::versions::snapshot(&setup.versions, &agent, &root)?;
+    if let Some(dir) = &setup.run_dir
+        && dir.join("output.log").is_file()
+    {
+        let _ = crate::envfile::write_atomic(
+            &dir.join(super::versions::RUN_VERSION),
+            &format!("{version}\n"),
+            0o600,
+        );
+    }
+
     let client = Client::load(m, &root, &args.client)?;
     let key = match (&args.target, def.context.ticket) {
         (Some(t), true) => Some(ticket_key(t)?),
@@ -253,7 +269,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     say(
         out,
         format!(
-            "{} for {}{}",
+            "{} (version {version}) for {}{}",
             def.name,
             args.client,
             key.as_deref()
@@ -1858,6 +1874,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             claude: bin.join("claude"),
             devspace: bin.join("DevSpace"),
             plugins: dir.join("plugin-store"),
+            versions: dir.join("versions"),
             gh: bin.join("gh"),
             curl: bin.join("curl"),
             git: "git".into(),
