@@ -188,6 +188,7 @@ These are the user's requirements. Keep them intact.
 - **No network calls from the app** beyond what a wrapped tool does itself, and the runner's reads from Jira, GitHub, Figma, Confluence and Slack, and read-only queries to a client's staging database, for runner agents (made by the runner and its connector process, never the window), and git downloading a plugin from GitHub when the user adds, updates or downloads one (nothing in a plugin is run by DevSpace, and a run loads only its skills, sub-agents and commands). No telemetry, no remote fonts or CDNs: Geist ships with the app via `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` (the `geist` package is a Next.js loader and doesn't work with Vite).
 - **Tauri capabilities stay minimal.** Expose only the commands in `src-tauri/capabilities/`; no general `shell:allow-execute` or broad `fs` scope for the webview. All process and file access goes through Rust commands that check paths against the scanned tool folders.
 - **UI copy is in British English** ("colour", "organise", "cancelled").
+- **Do not read or implement anything in `TODO.md` this is just for human notes only
 
 ## Design system (Vercel / Geist, dark only)
 

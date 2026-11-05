@@ -412,6 +412,12 @@ Prove which version of an agent is best before using it for clients: what it cos
 
 **Done when:** Bug triage has been tuned over three rounds, each a comparison on its test set with blind verdicts, and the winning version is marked for clients, entirely from DevSpace.
 
+Choices settled with the user (2026-11-04, starting Phase 11):
+
+- Test sets are client data (ticket keys, expected causes), so they stay local, in the agent's git-ignored `out/`, like reports and logs; teammates build their own.
+- A variant is a copy beside the agent (Duplicate as variant makes `agents/<id>-<name>/`, marked in its `agent.json` as a variant of the original and grouped under it on the Agents page), edited freely; Use for clients picks which one runs for clients.
+- Build order: versions (snapshots of an agent's files, its ticked tools and plugin pins, recorded on every run), variants, test sets, comparison runs (with a cost estimate first and a few at a time), automatic scores and the blind verdict, results with Use for clients, then the optional judge.
+
 ### Phase 12: Choosing the harness
 
 pi logs in through `earendil-works/pi-claude-code`, a pi extension that sends pi's model requests through the Claude Code CLI (`claude -p`) on the user's Claude subscription. Claude Code keeps its own login (the extension never reads it, and it takes `PI_CLAUDE_CODE_CONFIG_DIR`, so the runner's Claude accounts still work); pi runs the tools and Claude Code only talks to the model. So no API key enters the agent's process, and the harness changes without the billing changing. It's experimental, and its README warns that how `claude -p` is billed may change (announced in May 2026, then put on hold). Its guard that fails a turn charged to usage credits stays on.
