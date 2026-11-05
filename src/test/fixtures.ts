@@ -333,15 +333,18 @@ export function makePlugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
     description: "Engineering skills.",
     contents: {
       skills: [
-        { id: "skills/tdd", name: "tdd", description: "Test first.", warnings: [] },
+        { id: "skills/tdd", name: "tdd", description: "Test first.", warnings: [], roles: [] },
         {
           id: "skills/babysit",
           name: "babysit",
           description: "Watch CI.",
           warnings: ["Uses the GitHub CLI, which has no login in a run"],
+          roles: [],
         },
       ],
-      agents: [{ id: "agents/reviewer", name: "reviewer", description: null, warnings: [] }],
+      agents: [
+        { id: "agents/reviewer", name: "reviewer", description: null, warnings: [], roles: [] },
+      ],
       commands: [],
       notLoaded: ["Hooks"],
     },

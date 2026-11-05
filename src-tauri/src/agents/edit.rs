@@ -15,7 +15,7 @@ use specta::Type;
 
 #[cfg(test)]
 use super::find;
-use super::run::{DENIED_TOOLS, EDIT_TOOLS, READ_ONLY_TOOLS, deny_paths};
+use super::run::{BUILTIN_AGENTS, DENIED_TOOLS, EDIT_TOOLS, READ_ONLY_TOOLS, deny_paths};
 use super::{AgentDef, Permissions, Workspace, is_slug};
 use crate::config::version;
 use crate::envfile::write_atomic;
@@ -445,6 +445,17 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
         g(
             "Plugins",
             "Only the skills, sub-agents and commands ticked in Plugins, from the pinned version. A plugin's hooks, MCP and LSP servers never load, and nothing in a plugin can lift these guardrails.".into(),
+        ),
+        g(
+            "Sub-agents",
+            if def.is_some_and(|d| d.only_named_subagents) {
+                format!(
+                    "Only its own named sub-agents and its plugins'. Claude Code's ({}) are refused, unless Allow lets one through.",
+                    BUILTIN_AGENTS.join(", ")
+                )
+            } else {
+                "Its own named sub-agents, its plugins', and Claude Code's (general-purpose, Explore…). Each runs inside these same guardrails.".into()
+            },
         ),
         g(
             "Never publishes",

@@ -246,6 +246,22 @@ pub fn offers(def: &AgentDef, refusals: &[Value], deny: &[String]) -> Vec<Refuse
             t if t.starts_with("mcp__") => {
                 item.locked = Some("Only DevSpace's connectors load: no other MCP servers.".into());
             }
+            // A built-in sub-agent refused because the agent hands work only
+            // to named ones.
+            "Agent" => match input["subagent_type"].as_str().filter(|t| !t.is_empty()) {
+                Some(t) => {
+                    item.detail = Some(shorten(t));
+                    let rule = format!("Agent({t})");
+                    item.offers.push(Offer {
+                        allowed: allowed(&rule),
+                        caution: Some(format!(
+                            "{t} is one of Claude Code's own sub-agents, so its work shows under its own name rather than a role of this agent's. A named sub-agent for the job is often better."
+                        )),
+                        rule,
+                    });
+                }
+                None => item.locked = Some("The log doesn't name the sub-agent.".into()),
+            },
             "" => item.locked = Some("The log doesn't name the tool.".into()),
             t => item.offers.push(Offer {
                 rule: t.to_string(),
@@ -285,6 +301,26 @@ mod tests {
         );
         assert_eq!(programs("python3 -I -c \"import json\""), ["python3"]);
         assert_eq!(programs("./run.sh && $(evil)"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn offers_a_refused_built_in_sub_agent_by_name() {
+        let d = def(r#"{"name":"Audit","onlyNamedSubagents":true,"extraTools":["Agent(Plan)"]}"#);
+        let refused = offers(
+            &d,
+            &[
+                json!({ "tool": "Agent", "input": { "subagent_type": "Explore" } }),
+                json!({ "tool": "Agent", "input": { "subagent_type": "Plan" } }),
+                json!({ "tool": "Agent", "input": {} }),
+            ],
+            &[],
+        );
+        assert_eq!(refused[0].detail.as_deref(), Some("Explore"));
+        assert_eq!(refused[0].offers[0].rule, "Agent(Explore)");
+        assert!(!refused[0].offers[0].allowed);
+        assert!(refused[0].offers[0].caution.is_some());
+        assert!(refused[1].offers[0].allowed, "allowed since the run");
+        assert!(refused[2].offers.is_empty() && refused[2].locked.is_some());
     }
 
     #[test]

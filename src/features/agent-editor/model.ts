@@ -7,6 +7,7 @@ import type {
   PluginInfo,
   PluginUse,
   Project,
+  SpottedRole,
 } from "@/lib/ipc";
 
 /** The only `agents` glob New agent adds folders to (as the runner checks). */
@@ -63,6 +64,7 @@ export function formatAgentJson(def: AgentDef): string {
       def.plugins.map((p) => (p.only ? { name: p.name, only: p.only } : { name: p.name })),
     ]);
   }
+  if (def.onlyNamedSubagents) fields.push(["onlyNamedSubagents", true]);
   if (def.model) fields.push(["model", def.model]);
   if (def.effort) fields.push(["effort", def.effort]);
   if (def.account) fields.push(["account", def.account]);
@@ -310,6 +312,60 @@ tools: Read, Grep, Glob
 
 You are a sub-agent of a larger agent. …
 `;
+}
+
+/**
+ * A named sub-agent for a role a plugin skill starts, e.g. the security-audit
+ * skill's `research` agent: named after the role, described as the skill
+ * describes it, with every tool the agent has until `tools:` narrows it.
+ */
+export function roleSubagentTemplate(role: SpottedRole, skill: string): string {
+  const description = (
+    role.description ?? `The ${role.name} agent the ${skill} skill hands work to.`
+  ).replace(/\s+/g, " ");
+  return `---
+name: ${roleFileName(role.name)}
+description: ${description}
+---
+
+You are the \`${role.name}\` agent the ${skill} skill hands work to. Do the task the agent gives you, within what it asks, and return what it asks for.
+`;
+}
+
+/** A sub-agent's file name for a role: lowercase, `-` between words. */
+export function roleFileName(role: string): string {
+  return role
+    .replace(/^.*:/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * The roles the ticked items of the agent's plugins start that nothing
+ * defines yet: neither Claude Code nor the plugin, nor one of the agent's own
+ * sub-agents (`subagents`, by file name). Each once, with the skill naming it.
+ */
+export function rolesToName(
+  plugins: PluginInfo[],
+  uses: PluginUse[],
+  subagents: string[],
+): { role: SpottedRole; item: string; defined: boolean }[] {
+  const out: { role: SpottedRole; item: string; defined: boolean }[] = [];
+  for (const use of uses) {
+    const c = plugins.find((p) => p.name === use.name)?.contents;
+    if (!c) continue;
+    for (const item of [...c.skills, ...c.agents, ...c.commands]) {
+      if (use.only && !use.only.includes(item.id)) continue;
+      for (const role of item.roles) {
+        if (role.kind !== "unnamed") continue;
+        const file = roleFileName(role.name);
+        if (!file || out.some((r) => roleFileName(r.role.name) === file)) continue;
+        out.push({ role, item: item.name, defined: subagents.includes(file) });
+      }
+    }
+  }
+  return out;
 }
 
 /** The languages a custom tool may be written in, by extension. */

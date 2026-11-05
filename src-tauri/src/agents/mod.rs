@@ -69,6 +69,11 @@ pub struct AgentDef {
     /// sub-agents and commands, never their hooks or MCP servers.
     #[serde(default)]
     pub plugins: Vec<plugins::PluginUse>,
+    /// Hand work only to named sub-agents (its own and its plugins'): Claude
+    /// Code's built-in ones (general-purpose, Explore, Plan…) are refused,
+    /// unless allowed one by one in its extra tools, e.g. `Agent(Explore)`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub only_named_subagents: bool,
     /// Claude Code's `--model` and `--effort`; Claude Code's defaults when empty.
     #[serde(default)]
     pub model: Option<String>,

@@ -122,6 +122,33 @@ pub struct PluginItem {
     pub description: Option<String>,
     /// What it seems to need that the guardrails refuse (a guess from its text).
     pub warnings: Vec<String>,
+    /// Sub-agents its text says it starts (a guess, like the warnings), so
+    /// they can be named before a run; for a skill, from its folder's
+    /// Markdown files too.
+    pub roles: Vec<SpottedRole>,
+}
+
+/// A sub-agent role a skill's text names, e.g. "Launch several `research`
+/// agents", or `subagent_type: reviewer`.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpottedRole {
+    pub name: String,
+    /// What the text says it's for, when it defines it ("`research` agent is
+    /// a delegated agent for…").
+    pub description: Option<String>,
+    pub kind: RoleKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RoleKind {
+    /// Not a sub-agent anything defines yet: one for the agent to name.
+    Unnamed,
+    /// One of Claude Code's own (general-purpose, Explore…).
+    BuiltIn,
+    /// One of this plugin's sub-agents.
+    Plugin,
 }
 
 /// A plugin found in a repository, before it's added.
@@ -308,12 +335,12 @@ impl Git {
                     "+refs/heads/*:refs/heads/*",
                 ],
             )
-            .map_err(|e| PluginError::Git(format!("Couldn't fetch {repo}: {e}")))?;
+            .map_err(|e| download_error(repo, "fetch", e))?;
         } else {
             fs::create_dir_all(cache.parent().unwrap_or(&self.store))?;
             let url = format!("https://github.com/{repo}.git");
             self.run(&["clone", "--bare", "--quiet", &url, &cache.to_string_lossy()])
-                .map_err(|e| PluginError::Git(format!("Couldn't download {repo}: {e}")))?;
+                .map_err(|e| download_error(repo, "download", e))?;
         }
         Ok(cache)
     }
@@ -454,9 +481,7 @@ impl Git {
         } else {
             let m = manifest(".");
             let Some(name) = text(&m["name"]) else {
-                return Err(PluginError::NotFound(format!(
-                    "{repo} has no Claude Code plugin (no .claude-plugin/plugin.json or marketplace.json)."
-                )));
+                return self.skills_candidate(repo, &cache, commit);
             };
             found.push(PluginCandidate {
                 problem: (!is_name(&name))
@@ -473,6 +498,181 @@ impl Git {
         }
         Ok(found)
     }
+
+    /// A repository of plain skills (folders holding a SKILL.md, as the
+    /// Skills CLI installs), offered as one plugin named after the repository.
+    fn skills_candidate(
+        &self,
+        repo: &str,
+        cache: &Path,
+        commit: String,
+    ) -> PluginResult<Vec<PluginCandidate>> {
+        let files = self.in_cache(cache, &["ls-tree", "-r", "-z", "--name-only", &commit])?;
+        let files = String::from_utf8_lossy(&files);
+        let skills = loose_skill_folders(files.split('\0'));
+        if skills.is_empty() {
+            return Err(PluginError::NotFound(format!(
+                "{repo} has no Claude Code plugin or skills (no .claude-plugin/plugin.json, marketplace.json or SKILL.md)."
+            )));
+        }
+        let description = match skills.as_slice() {
+            [one] => {
+                let file = if one == "." {
+                    "SKILL.md".to_string()
+                } else {
+                    format!("{one}/SKILL.md")
+                };
+                self.show(cache, &commit, &file)
+                    .and_then(|t| front_matter(&t, "description"))
+            }
+            many => Some(format!("{} skills", many.len())),
+        };
+        let name = repo.split_once('/').map_or(repo, |(_, n)| n).to_string();
+        Ok(vec![PluginCandidate {
+            problem: (!is_name(&name)).then(|| format!("`{name}` isn't a name DevSpace can use.")),
+            name,
+            path: ".".into(),
+            description,
+            version: None,
+            commit,
+        }])
+    }
+}
+
+/// What git's failure to clone or fetch `repo` means. GitHub answers a
+/// repository that doesn't exist as if it were private, asking for a login,
+/// which git can't give since prompts are off: that's "not found".
+fn download_error(repo: &str, doing: &str, err: PluginError) -> PluginError {
+    let PluginError::Git(text) = err else {
+        return err;
+    };
+    let missing = [
+        "could not read Username",
+        "terminal prompts disabled",
+        "Repository not found",
+    ];
+    if missing.iter().any(|m| text.contains(m)) {
+        PluginError::NotFound(format!(
+            "{repo} wasn't found on GitHub (or it's private). Check the name."
+        ))
+    } else {
+        PluginError::Git(format!("Couldn't {doing} {repo}: {text}"))
+    }
+}
+
+/// Whether a pinned plugin is a repository of plain skills, with no plugin of
+/// its own: its skills can sit anywhere `loose_skill_folders` looks.
+fn is_skills_repo(pin: &Pin, dir: &Path) -> bool {
+    pin.path == "." && !dir.join(".claude-plugin").exists()
+}
+
+/// Deepest a plain skill's folder can be, as in `skills/security/audit`.
+const LOOSE_DEPTH: usize = 3;
+
+/// The folder a `SKILL.md` marks as a skill in a repository of plain skills:
+/// at most three folders deep, outside `node_modules` and hidden folders
+/// (except `.claude` and `.agents`, where agents keep their skills).
+fn loose_skill_folder(file: &str) -> Option<&str> {
+    if file == "SKILL.md" {
+        return Some(".");
+    }
+    let folder = file.strip_suffix("/SKILL.md")?;
+    let parts: Vec<&str> = folder.split('/').collect();
+    let allowed = |p: &&str| {
+        !p.is_empty()
+            && *p != "node_modules"
+            && *p != ".."
+            && (!p.starts_with('.') || *p == ".claude" || *p == ".agents")
+    };
+    (parts.len() <= LOOSE_DEPTH && parts.iter().all(allowed)).then_some(folder)
+}
+
+/// The skills in a repository of plain skills, from its files' paths: a
+/// `SKILL.md` at the top makes the repository one skill; otherwise every
+/// folder `loose_skill_folder` allows, but not one inside another skill, and
+/// the first of each name (`skills/` first, then by path).
+fn loose_skill_folders<'a>(files: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut folders: Vec<&str> = files.filter_map(loose_skill_folder).collect();
+    if folders.contains(&".") {
+        return vec![".".into()];
+    }
+    // `skills/` first, then where agents keep theirs, then anywhere else.
+    let rank = |f: &str| {
+        if f.starts_with("skills/") {
+            0
+        } else if f.starts_with(".claude/") || f.starts_with(".agents/") {
+            1
+        } else {
+            2
+        }
+    };
+    folders.sort_unstable_by(|a, b| (rank(a), a).cmp(&(rank(b), b)));
+    folders.dedup();
+    let mut picked: Vec<String> = Vec::new();
+    for f in folders {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        let inside = picked.iter().any(|p| f.starts_with(&format!("{p}/")));
+        let taken = picked.iter().any(|p| p.rsplit('/').next() == Some(name));
+        if !inside && !taken && is_name(name) {
+            picked.push(f.to_string());
+        }
+    }
+    picked
+}
+
+/// The SKILL.md files a walk of `dir` finds where `loose_skill_folder` looks,
+/// never following symbolic links.
+fn loose_skill_files(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
+    if depth > LOOSE_DEPTH {
+        return;
+    }
+    let file = if rel.is_empty() {
+        "SKILL.md".to_string()
+    } else {
+        format!("{rel}/SKILL.md")
+    };
+    if is_real_file(&dir.join("SKILL.md")) {
+        out.push(file);
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        let Some(name) = e.file_name().to_str().map(String::from) else {
+            continue;
+        };
+        let sub = if rel.is_empty() {
+            name
+        } else {
+            format!("{rel}/{name}")
+        };
+        if is_real_dir(&path) && loose_skill_folder(&format!("{sub}/SKILL.md")).is_some() {
+            loose_skill_files(&path, &sub, depth + 1, out);
+        }
+    }
+}
+
+/// The skills of a downloaded repository of plain skills. One that is itself
+/// a skill takes the name its SKILL.md gives, else `skill`.
+fn loose_skill_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut files = Vec::new();
+    loose_skill_files(dir, "", 0, &mut files);
+    loose_skill_folders(files.iter().map(String::as_str))
+        .into_iter()
+        .map(|f| {
+            if f == "." {
+                let text = fs::read_to_string(dir.join("SKILL.md")).unwrap_or_default();
+                let name = front_matter(&text, "name")
+                    .filter(|n| is_name(n))
+                    .unwrap_or_else(|| "skill".into());
+                (name, dir.to_path_buf())
+            } else {
+                let name = f.rsplit('/').next().unwrap_or(&f).to_string();
+                (name, dir.join(&f))
+            }
+        })
+        .collect()
 }
 
 /// The library with what each downloaded plugin holds.
@@ -483,6 +683,7 @@ pub fn library(root: &Path, store: &Path) -> PluginResult<Vec<PluginInfo>> {
             let dir = store_dir(store, &pin);
             let downloaded = dir.is_dir();
             let manifest = downloaded.then(|| plugin_manifest(&dir));
+            let skills_repo = is_skills_repo(&pin, &dir);
             let field = |k: &str| {
                 manifest
                     .as_ref()
@@ -491,7 +692,7 @@ pub fn library(root: &Path, store: &Path) -> PluginResult<Vec<PluginInfo>> {
             PluginInfo {
                 version: field("version"),
                 description: field("description"),
-                contents: downloaded.then(|| contents(&dir)),
+                contents: downloaded.then(|| contents(&dir, skills_repo)),
                 downloaded,
                 pin,
             }
@@ -635,8 +836,12 @@ fn manifest_paths(dir: &Path, field: &Value) -> Vec<PathBuf> {
 }
 
 /// Skills: folders holding a SKILL.md, in `skills/` and the manifest's `skills`
-/// (folders of skills, or skill folders themselves).
-fn skill_dirs(dir: &Path, manifest: &Value) -> Vec<(String, PathBuf)> {
+/// (folders of skills, or skill folders themselves); in a repository of plain
+/// skills, wherever `loose_skill_folder` looks.
+fn skill_dirs(dir: &Path, manifest: &Value, skills_repo: bool) -> Vec<(String, PathBuf)> {
+    if skills_repo {
+        return loose_skill_dirs(dir);
+    }
     let mut places = vec![dir.join("skills")];
     places.extend(manifest_paths(dir, &manifest["skills"]));
     let mut found: Vec<(String, PathBuf)> = Vec::new();
@@ -702,12 +907,13 @@ fn md_files(dir: &Path, default: &str, manifest: &Value, field: &str) -> Vec<(St
     found
 }
 
-/// `description:` from a Markdown file's front matter.
-fn front_matter_description(text: &str) -> Option<String> {
+/// A field (`description`, `name`) from a Markdown file's front matter.
+fn front_matter(text: &str, key: &str) -> Option<String> {
     let rest = text.strip_prefix("---")?;
     let end = rest.find("\n---")?;
+    let prefix = format!("{key}:");
     rest[..end].lines().find_map(|l| {
-        l.strip_prefix("description:")
+        l.strip_prefix(prefix.as_str())
             .map(|d| d.trim().trim_matches('"').trim_matches('\'').to_string())
             .filter(|d| !d.is_empty())
     })
@@ -738,18 +944,180 @@ pub fn warnings(text: &str) -> Vec<String> {
     w
 }
 
+/// Words that come before "agent" without naming a role: "the `parent` agent".
+const NOT_ROLES: &[&str] = &[
+    "parent",
+    "main",
+    "root",
+    "child",
+    "coding",
+    "current",
+    "calling",
+    "the",
+    "this",
+    "that",
+    "your",
+    "our",
+    "an",
+    "a",
+    "any",
+    "other",
+    "each",
+    "every",
+    "task",
+    "background",
+    "sub",
+    "agent",
+    "agents",
+    "subagent",
+    "completed",
+    "running",
+    "finished",
+    "failed",
+    "done",
+    "new",
+    "spawned",
+    "launched",
+];
+
+/// Largest Markdown file read for roles, and most read from one skill.
+const MAX_ROLE_FILE: u64 = 512 * 1024;
+const MAX_ROLE_FILES: usize = 40;
+
+/// The sub-agent roles `texts` name, in the order they first appear: a
+/// backticked name before "agent(s)" or "sub-agent(s)", or a `subagent_type`.
+/// A guess from the text: it can miss roles, and name a few that aren't.
+pub fn spot_roles(texts: &[String]) -> Vec<SpottedRole> {
+    static NAMED: OnceLock<Regex> = OnceLock::new();
+    static TYPED: OnceLock<Regex> = OnceLock::new();
+    let named = re(
+        &NAMED,
+        r"`([A-Za-z][A-Za-z0-9_:-]{0,63})`\*{0,2}\s+(?i:sub-?agents?|agents?)\b",
+    );
+    let typed = re(
+        &TYPED,
+        r#"subagent_type["'`]?\s*[:=]\s*["'`]?([A-Za-z][A-Za-z0-9_:.-]{0,63})"#,
+    );
+    let mut found: Vec<SpottedRole> = Vec::new();
+    for text in texts {
+        for line in text.lines() {
+            let mut hits: Vec<(usize, String, Option<String>)> = Vec::new();
+            for c in named.captures_iter(line) {
+                let whole = c.get(0).map_or(0..0, |m| m.range());
+                hits.push((
+                    whole.start,
+                    c[1].to_string(),
+                    definition(&line[whole.end..]),
+                ));
+            }
+            for c in typed.captures_iter(line) {
+                let at = c.get(0).map_or(0, |m| m.start());
+                hits.push((at, c[1].to_string(), None));
+            }
+            hits.sort_by_key(|h| h.0);
+            for (_, name, description) in hits {
+                if NOT_ROLES.contains(&name.to_lowercase().as_str()) {
+                    continue;
+                }
+                match found
+                    .iter_mut()
+                    .find(|r| r.name.eq_ignore_ascii_case(&name))
+                {
+                    Some(r) => {
+                        if r.description.is_none() {
+                            r.description = description;
+                        }
+                    }
+                    None => found.push(SpottedRole {
+                        kind: if super::run::BUILTIN_AGENTS
+                            .iter()
+                            .any(|b| b.eq_ignore_ascii_case(&name))
+                        {
+                            RoleKind::BuiltIn
+                        } else {
+                            RoleKind::Unnamed
+                        },
+                        name,
+                        description,
+                    }),
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What follows a role's name when it defines it: "** is a delegated agent
+/// for focused source exploration." → "A delegated agent for focused source
+/// exploration".
+fn definition(after: &str) -> Option<String> {
+    let rest = after.trim_start_matches(['*', '_']).trim_start();
+    let rest = ["is ", "are ", ": ", "— ", "– ", "- "]
+        .iter()
+        .find_map(|p| rest.strip_prefix(p))?;
+    let end = rest.find(". ").map_or(rest.len(), |i| i + 1);
+    let text: String = rest[..end]
+        .trim()
+        .trim_end_matches('.')
+        .chars()
+        .filter(|c| !matches!(c, '`' | '*'))
+        .take(200)
+        .collect();
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().chain(chars).collect())
+}
+
+/// A skill's Markdown, SKILL.md first, then the rest of its folder (two
+/// folders deep), never through a symbolic link.
+fn skill_texts(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for p in paths {
+            if is_real_file(&p) && p.extension().is_some_and(|x| x == "md") {
+                out.push(p);
+            } else if depth < 2 && is_real_dir(&p) {
+                walk(&p, depth + 1, out);
+            }
+        }
+    }
+    let mut files = vec![dir.join("SKILL.md")];
+    walk(dir, 0, &mut files);
+    let mut seen = BTreeSet::new();
+    files
+        .into_iter()
+        .filter(|f| seen.insert(f.clone()))
+        .take(MAX_ROLE_FILES)
+        .filter(|f| fs::symlink_metadata(f).is_ok_and(|m| m.is_file() && m.len() <= MAX_ROLE_FILE))
+        .filter_map(|f| fs::read_to_string(f).ok())
+        .collect()
+}
+
 fn item(kind: &str, name: &str, file: &Path) -> PluginItem {
     let text = fs::read_to_string(file).unwrap_or_default();
+    let roles = if kind == "skills" {
+        file.parent()
+            .map(|d| spot_roles(&skill_texts(d)))
+            .unwrap_or_default()
+    } else {
+        spot_roles(std::slice::from_ref(&text))
+    };
     PluginItem {
         id: format!("{kind}/{name}"),
         name: name.into(),
-        description: front_matter_description(&text),
+        description: front_matter(&text, "description"),
         warnings: warnings(&text),
+        roles,
     }
 }
 
-/// What a downloaded plugin holds, and what of it never loads.
-pub fn contents(dir: &Path) -> PluginContents {
+/// What a downloaded plugin holds, and what of it never loads. `skills_repo`:
+/// a repository of plain skills (`is_skills_repo`).
+pub fn contents(dir: &Path, skills_repo: bool) -> PluginContents {
     let manifest = plugin_manifest(dir);
     let mut not_loaded = Vec::new();
     if dir.join("hooks/hooks.json").exists() || !manifest["hooks"].is_null() {
@@ -765,7 +1133,7 @@ pub fn contents(dir: &Path) -> PluginContents {
         not_loaded.push("Output styles".to_string());
     }
     PluginContents {
-        skills: skill_dirs(dir, &manifest)
+        skills: skill_dirs(dir, &manifest, skills_repo)
             .iter()
             .map(|(n, d)| item("skills", n, &d.join("SKILL.md")))
             .collect(),
@@ -778,6 +1146,31 @@ pub fn contents(dir: &Path) -> PluginContents {
             .map(|(n, f)| item("commands", n, f))
             .collect(),
         not_loaded,
+    }
+    .with_plugin_roles()
+}
+
+impl PluginContents {
+    /// Marks the roles that are this plugin's own sub-agents (`reviewer`, or
+    /// `kit:reviewer` namespaced), and drops a sub-agent's role naming itself.
+    fn with_plugin_roles(mut self) -> Self {
+        let own: Vec<String> = self.agents.iter().map(|a| a.name.clone()).collect();
+        let is_own = |name: &str| {
+            let bare = name.rsplit(':').next().unwrap_or(name);
+            own.iter().any(|a| a.eq_ignore_ascii_case(bare))
+        };
+        for list in [&mut self.skills, &mut self.agents, &mut self.commands] {
+            for item in list.iter_mut() {
+                let me = item.name.clone();
+                item.roles.retain(|r| !r.name.eq_ignore_ascii_case(&me));
+                for r in &mut item.roles {
+                    if r.kind == RoleKind::Unnamed && is_own(&r.name) {
+                        r.kind = RoleKind::Plugin;
+                    }
+                }
+            }
+        }
+        self
     }
 }
 
@@ -819,7 +1212,7 @@ pub fn build_for_run(
         ));
     }
     let manifest = plugin_manifest(&src);
-    let skills = skill_dirs(&src, &manifest);
+    let skills = skill_dirs(&src, &manifest, is_skills_repo(pin, &src));
     let agents = md_files(&src, "agents", &manifest, "agents");
     let commands = md_files(&src, "commands", &manifest, "commands");
     if let Some(only) = &usage.only {
@@ -920,7 +1313,7 @@ mod tests {
     fn lists_what_a_plugin_holds_and_what_never_loads() {
         let tmp = tempfile::tempdir().unwrap();
         plugin(tmp.path());
-        let c = contents(tmp.path());
+        let c = contents(tmp.path(), false);
         let ids = |items: &[PluginItem]| items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
         assert_eq!(
             ids(&c.skills),
@@ -1126,6 +1519,214 @@ mod tests {
         assert!(read_pins(&root).unwrap().is_empty());
     }
 
+    #[test]
+    fn a_missing_repository_is_not_found_rather_than_a_login_prompt() {
+        let prompt =
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
+        let err = download_error("acme/nope", "download", PluginError::Git(prompt.into()));
+        assert!(matches!(&err, PluginError::NotFound(_)));
+        assert_eq!(
+            err.to_string(),
+            "acme/nope wasn't found on GitHub (or it's private). Check the name."
+        );
+        let offline = "fatal: unable to access 'https://github.com/acme/kit.git/': Could not resolve host: github.com";
+        let err = download_error("acme/kit", "fetch", PluginError::Git(offline.into()));
+        assert!(matches!(&err, PluginError::Git(_)));
+        assert!(
+            err.to_string()
+                .starts_with("Couldn't fetch acme/kit: fatal: unable to access")
+        );
+    }
+
+    #[test]
+    fn spots_the_sub_agents_a_skill_starts() {
+        let skill = "## Platform terminology\n\n- **Parent** is the agent that coordinates the run.\n- **`research` agent** is a delegated agent for focused source exploration and factual verification.\n- **`general` agent** is a delegated agent for broad investigation. It may run tests.\n\nThe `parent` agent owns shared state.\n";
+        let hunting = "Launch several `research` agents in parallel. Assign units to `general` agents.\nThen call the Agent tool with subagent_type: \"code-reviewer\" and `Explore` sub-agents.\n";
+        let roles = spot_roles(&[skill.to_string(), hunting.to_string()]);
+        let names: Vec<&str> = roles.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["research", "general", "code-reviewer", "Explore"]);
+        assert_eq!(
+            roles[0].description.as_deref(),
+            Some("A delegated agent for focused source exploration and factual verification")
+        );
+        assert_eq!(
+            roles[1].description.as_deref(),
+            Some("A delegated agent for broad investigation")
+        );
+        assert!(roles[2].description.is_none());
+        assert!(spot_roles(&["Use Read and Grep.".to_string()]).is_empty());
+
+        // From a skill's folder: its SKILL.md and the files beside it.
+        let tmp = tempfile::tempdir().unwrap();
+        plugin(tmp.path());
+        write(
+            &tmp.path().join("skills/tdd/refs/roles.md"),
+            "Hand it to a `tester` agent.",
+        );
+        let c = contents(tmp.path(), false);
+        let tdd = c.skills.iter().find(|i| i.name == "tdd").unwrap();
+        assert_eq!(
+            tdd.roles,
+            [SpottedRole {
+                name: "tester".into(),
+                description: None,
+                kind: RoleKind::Unnamed
+            }]
+        );
+        // The plugin's own sub-agent, and Claude Code's, are told apart.
+        write(
+            &tmp.path().join("skills/tdd/refs/more.md"),
+            "Ask the `kit:reviewer` agent, or an `Explore` agent.",
+        );
+        let c = contents(tmp.path(), false);
+        let tdd = c.skills.iter().find(|i| i.name == "tdd").unwrap();
+        let kinds: Vec<(&str, RoleKind)> = tdd
+            .roles
+            .iter()
+            .map(|r| (r.name.as_str(), r.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("kit:reviewer", RoleKind::Plugin),
+                ("Explore", RoleKind::BuiltIn),
+                ("tester", RoleKind::Unnamed)
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_plain_skills_where_the_skills_cli_keeps_them() {
+        let pick = |files: &[&str]| loose_skill_folders(files.iter().copied());
+        assert_eq!(
+            pick(&[
+                "README.md",
+                "skills/audit/SKILL.md",
+                "skills/audit/refs/SKILL.md",
+                "skills/audit/HUNTING.md",
+                ".claude/skills/tdd/SKILL.md",
+                ".agents/skills/grill/SKILL.md",
+                "docs/xlsx/SKILL.md",
+                "other/audit/SKILL.md",
+                ".github/skills/ci/SKILL.md",
+                "node_modules/x/SKILL.md",
+                "a/b/c/d/SKILL.md",
+                "skills/bad name/SKILL.md",
+            ]),
+            [
+                "skills/audit",
+                ".agents/skills/grill",
+                ".claude/skills/tdd",
+                "docs/xlsx",
+            ]
+        );
+        assert_eq!(pick(&["SKILL.md", "skills/x/SKILL.md"]), ["."]);
+        assert!(pick(&["README.md", "src/main.rs"]).is_empty());
+
+        // On disk, the same rules, without following symbolic links.
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("skills/audit/SKILL.md"), "Audit.");
+        write(&tmp.path().join("docs/xlsx/SKILL.md"), "Sheets.");
+        write(&tmp.path().join(".github/skills/ci/SKILL.md"), "CI.");
+        let outside = tempfile::tempdir().unwrap();
+        write(&outside.path().join("linked/SKILL.md"), "Linked.");
+        symlink(outside.path(), tmp.path().join("skills/link")).unwrap();
+        let found = loose_skill_dirs(tmp.path());
+        let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["audit", "xlsx"]);
+        assert_eq!(found[1].1, tmp.path().join("docs/xlsx"));
+
+        let one = tempfile::tempdir().unwrap();
+        write(
+            &one.path().join("SKILL.md"),
+            "---\nname: review\ndescription: Review it.\n---\n",
+        );
+        assert_eq!(loose_skill_dirs(one.path())[0].0, "review");
+    }
+
+    /// A repository of plain skills, as the Skills CLI installs from, against
+    /// a local repository standing in for GitHub: offered as one plugin named
+    /// after the repository, listed and copied into a run like any other.
+    #[test]
+    fn adds_a_repository_of_plain_skills() {
+        let tmp = tempfile::tempdir().unwrap();
+        let origin = tmp.path().join("origin");
+        fs::create_dir_all(&origin).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        git(&origin, &["config", "user.email", "t@example.com"]);
+        git(&origin, &["config", "user.name", "T"]);
+        write(&origin.join("README.md"), "npx skills add …");
+        write(
+            &origin.join("skills/security-audit/SKILL.md"),
+            "---\nname: security-audit\ndescription: Audit a codebase.\n---\nRead HUNTING.md.\n",
+        );
+        write(&origin.join("skills/security-audit/HUNTING.md"), "Hunt.");
+        write(&origin.join("skills/security-audit/check.cjs"), "// check");
+        git(&origin, &["add", "."]);
+        git(&origin, &["commit", "-qm", "one"]);
+
+        let store = tmp.path().join("store");
+        let g = Git {
+            git: "git".into(),
+            store: store.clone(),
+            env: Vec::new(),
+        };
+        let cache = g.cache("acme/security-audit-skill");
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "--bare",
+                "-q",
+                &origin.to_string_lossy(),
+                &cache.to_string_lossy(),
+            ],
+        );
+        git(
+            &cache,
+            &["config", "remote.origin.url", &origin.to_string_lossy()],
+        );
+
+        let found = g.candidates("acme/security-audit-skill").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "security-audit-skill");
+        assert_eq!(found[0].path, ".");
+        assert_eq!(found[0].description.as_deref(), Some("Audit a codebase."));
+        assert!(found[0].problem.is_none());
+
+        let root = tmp.path().join("agents");
+        fs::create_dir_all(&root).unwrap();
+        let pin = add(
+            &root,
+            &g,
+            "acme/security-audit-skill",
+            "security-audit-skill",
+        )
+        .unwrap();
+        let lib = library(&root, &store).unwrap();
+        let c = lib[0].contents.as_ref().unwrap();
+        assert_eq!(c.skills.len(), 1);
+        assert_eq!(c.skills[0].id, "skills/security-audit");
+        assert!(c.not_loaded.is_empty());
+
+        let dest = tmp.path().join("run/security-audit-skill");
+        let some = PluginUse {
+            name: pin.name.clone(),
+            only: Some(vec!["skills/security-audit".into()]),
+        };
+        assert_eq!(build_for_run(&store, &[pin], &some, &dest).unwrap(), 1);
+        assert!(dest.join("skills/security-audit/HUNTING.md").is_file());
+        assert!(dest.join("skills/security-audit/check.cjs").is_file());
+        assert!(!dest.join("README.md").exists());
+
+        // A repository with neither a plugin nor skills says so.
+        git(&origin, &["rm", "-rq", "skills"]);
+        git(&origin, &["commit", "-qm", "two"]);
+        let err = g.candidates("acme/security-audit-skill").unwrap_err();
+        assert!(err.to_string().contains("no Claude Code plugin or skills"));
+    }
+
     /// The three plugins the plan names, from GitHub into a temporary store:
     /// what each offers and holds, as counts. Goes online, so ignored:
     /// `cargo test --manifest-path src-tauri/Cargo.toml real_plugins -- --ignored --nocapture`.
@@ -1144,13 +1745,22 @@ mod tests {
             "mattpocock/skills",
             "michael-denyer/pstack-claude",
             "addyosmani/agent-skills",
+            "cloudflare/security-audit-skill",
         ] {
             let found = g.candidates(repo).unwrap();
             let usable: Vec<_> = found.iter().filter(|c| c.problem.is_none()).collect();
             println!("{repo}: {} plugin(s), {} usable", found.len(), usable.len());
             let pin = add(&root, &g, repo, &usable[0].name).unwrap();
-            let c = contents(&store_dir(&g.store, &pin));
+            let dir = store_dir(&g.store, &pin);
+            let c = contents(&dir, is_skills_repo(&pin, &dir));
             let warned = c.skills.iter().filter(|i| !i.warnings.is_empty()).count();
+            let roles: BTreeSet<&str> = c
+                .skills
+                .iter()
+                .chain(&c.agents)
+                .flat_map(|i| i.roles.iter().map(|r| r.name.as_str()))
+                .collect();
+            println!("  roles spotted: {roles:?}");
             println!(
                 "  {}: {} skills ({warned} with warnings), {} sub-agents, {} commands, never loaded: {:?}",
                 pin.name,

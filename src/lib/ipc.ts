@@ -16,6 +16,8 @@ import {
   type PluginCandidate_Serialize,
   type PluginInfo_Serialize,
   type PluginItem_Serialize,
+  type RoleKind,
+  type SpottedRole_Serialize,
   type PluginLibrary_Serialize,
   type PluginUpdate,
   type PluginUse_Serialize,
@@ -277,6 +279,8 @@ export type AgentInput = AgentInput_Serialize;
 export type PluginLibrary = PluginLibrary_Serialize;
 export type PluginInfo = PluginInfo_Serialize;
 export type PluginItem = PluginItem_Serialize;
+export type SpottedRole = SpottedRole_Serialize;
+export type { RoleKind };
 export type PluginCandidate = PluginCandidate_Serialize;
 export type FoundPlugins = FoundPlugins_Serialize;
 export type PluginUse = PluginUse_Serialize;

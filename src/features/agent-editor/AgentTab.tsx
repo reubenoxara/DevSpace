@@ -43,7 +43,14 @@ import { toast } from "@/components/ui/toast-store";
 import { CodeEditor } from "@/features/config/CodeEditor";
 import { ConflictBanner } from "@/features/config/ConflictBanner";
 import { DiffView } from "@/features/outputs/DiffView";
-import { IpcError, ipc, type AgentDef, type AgentFiles, type AgentInput } from "@/lib/ipc";
+import {
+  IpcError,
+  ipc,
+  type AgentDef,
+  type AgentFiles,
+  type AgentInput,
+  type SpottedRole,
+} from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
   checkDef,
@@ -54,6 +61,8 @@ import {
   sameTools,
   sameInputs,
   sameConnectors,
+  roleFileName,
+  roleSubagentTemplate,
   skillTemplate,
   subagentTemplate,
   unifiedDiff,
@@ -181,6 +190,21 @@ function AgentEditor({
     setSelected(path);
   };
 
+  // A named sub-agent for each role a ticked plugin skill starts.
+  const nameRoles = (roles: { role: SpottedRole; item: string }[]) => {
+    const added = roles.map(({ role }) => roleFileName(role.name));
+    setDrafts((d) => {
+      const next = { ...d };
+      for (const { role, item } of roles) {
+        next[`subagents/${roleFileName(role.name)}.md`] = roleSubagentTemplate(role, item);
+      }
+      return next;
+    });
+    toast(`Added ${added.join(", ")} as sub-agents`, {
+      description: "Unsaved: review and save to keep them.",
+    });
+  };
+
   const remove = (path: string) => {
     setDrafts((d) => {
       const next = { ...d };
@@ -244,6 +268,10 @@ function AgentEditor({
           projectId={projectId}
           value={def.plugins}
           onChange={(plugins) => setDef({ ...def, plugins })}
+          subagents={subagents
+            .filter((p) => drafts[p] !== null)
+            .map((p) => p.slice("subagents/".length, -".md".length))}
+          onNameRoles={nameRoles}
         />
       ) : (
         <EditedOutside projectId={projectId} files={files} />
@@ -1015,6 +1043,12 @@ function SettingsForm({
           onChange={(images) => set({ context: { ...def.context, images } })}
         />
       </div>
+      <Toggle
+        label="Only named sub-agents"
+        hint="It hands work only to sub-agents you can see on the canvas (its own and its plugins'). Claude Code's own, such as general-purpose and Explore, are refused and listed under Refused, where Allow can let one through."
+        checked={!!def.onlyNamedSubagents}
+        onChange={(on) => set({ onlyNamedSubagents: on || undefined })}
+      />
       <Field
         label="Permissions"
         hint={

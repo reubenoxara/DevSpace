@@ -301,6 +301,12 @@ export type AgentDef_Deserialize = {
 	 *  sub-agents and commands, never their hooks or MCP servers.
 	 */
 	plugins?: PluginUse_Deserialize[],
+	/**
+	 *  Hand work only to named sub-agents (its own and its plugins'): Claude
+	 *  Code's built-in ones (general-purpose, Explore, Plan…) are refused,
+	 *  unless allowed one by one in its extra tools, e.g. `Agent(Explore)`.
+	 */
+	onlyNamedSubagents?: boolean,
 	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
 	model?: string | null,
 	effort?: string | null,
@@ -357,6 +363,12 @@ export type AgentDef_Serialize = {
 	 *  sub-agents and commands, never their hooks or MCP servers.
 	 */
 	plugins: PluginUse_Serialize[],
+	/**
+	 *  Hand work only to named sub-agents (its own and its plugins'): Claude
+	 *  Code's built-in ones (general-purpose, Explore, Plan…) are refused,
+	 *  unless allowed one by one in its extra tools, e.g. `Agent(Explore)`.
+	 */
+	onlyNamedSubagents?: boolean,
 	/**  Claude Code's `--model` and `--effort`; Claude Code's defaults when empty. */
 	model: string | null,
 	effort: string | null,
@@ -1368,6 +1380,12 @@ export type PluginItem_Deserialize = {
 	description?: string | null,
 	/**  What it seems to need that the guardrails refuse (a guess from its text). */
 	warnings: string[],
+	/**
+	 *  Sub-agents its text says it starts (a guess, like the warnings), so
+	 *  they can be named before a run; for a skill, from its folder's
+	 *  Markdown files too.
+	 */
+	roles: SpottedRole_Deserialize[],
 };
 
 export type PluginItem_Serialize = {
@@ -1377,6 +1395,12 @@ export type PluginItem_Serialize = {
 	description: string | null,
 	/**  What it seems to need that the guardrails refuse (a guess from its text). */
 	warnings: string[],
+	/**
+	 *  Sub-agents its text says it starts (a guess, like the warnings), so
+	 *  they can be named before a run; for a skill, from its folder's
+	 *  Markdown files too.
+	 */
+	roles: SpottedRole_Serialize[],
 };
 
 /**  A project's plugin library. */
@@ -1562,6 +1586,14 @@ export type Retention = {
 	/**  Only this many of each tool's newest runs are kept. */
 	keepPerTool: number,
 };
+
+export type RoleKind = 
+/**  Not a sub-agent anything defines yet: one for the agent to name. */
+"unnamed" | 
+/**  One of Claude Code's own (general-purpose, Explore…). */
+"builtIn" | 
+/**  One of this plugin's sub-agents. */
+"plugin";
 
 export type Run = Run_Serialize | Run_Deserialize;
 
@@ -1977,6 +2009,40 @@ export type ShowIn =
 "finder" | 
 /**  Open it in the app macOS uses for its type. */
 "defaultApp";
+
+/**
+ *  A sub-agent role a skill's text names, e.g. "Launch several `research`
+ *  agents", or `subagent_type: reviewer`.
+ */
+export type SpottedRole = SpottedRole_Serialize | SpottedRole_Deserialize;
+
+/**
+ *  A sub-agent role a skill's text names, e.g. "Launch several `research`
+ *  agents", or `subagent_type: reviewer`.
+ */
+export type SpottedRole_Deserialize = {
+	name: string,
+	/**
+	 *  What the text says it's for, when it defines it ("`research` agent is
+	 *  a delegated agent for…").
+	 */
+	description?: string | null,
+	kind: RoleKind,
+};
+
+/**
+ *  A sub-agent role a skill's text names, e.g. "Launch several `research`
+ *  agents", or `subagent_type: reviewer`.
+ */
+export type SpottedRole_Serialize = {
+	name: string,
+	/**
+	 *  What the text says it's for, when it defines it ("`research` agent is
+	 *  a delegated agent for…").
+	 */
+	description: string | null,
+	kind: RoleKind,
+};
 
 export type Tool = Tool_Serialize | Tool_Deserialize;
 

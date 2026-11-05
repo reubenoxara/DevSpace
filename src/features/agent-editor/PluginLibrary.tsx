@@ -1,6 +1,6 @@
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ChevronRight, CircleAlert, Download, Lock, Plus, Puzzle } from "lucide-react";
+import { Bot, ChevronRight, CircleAlert, Download, Lock, Plus, Puzzle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +18,7 @@ import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast-store";
 import { DiffView } from "@/features/outputs/DiffView";
-import { ipc, type PluginItem, type Project } from "@/lib/ipc";
+import { ipc, type PluginItem, type Project, type SpottedRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { pluginCounts, pluginPath, plural, shortCommit as short } from "./model";
 import {
@@ -159,8 +159,9 @@ function AddPluginDialog({ projectId, onClose }: { projectId: string; onClose: (
             <DialogTitle>Add a plugin</DialogTitle>
             <DialogDescription>
               DevSpace downloads the repository from GitHub with git and pins the plugin to its
-              latest commit. Nothing in it runs until an agent uses it, and then only its skills,
-              sub-agents and commands.
+              latest commit. A repository of plain skills (one the Skills CLI installs from) is
+              added as one plugin. Nothing in it runs until an agent uses it, and then only its
+              skills, sub-agents and commands.
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="flex flex-col gap-4">
@@ -478,6 +479,7 @@ function ItemList({ title, items }: { title: string; items: PluginItem[] }) {
               <span className="line-clamp-2 text-sm text-fg-muted">{item.description}</span>
             )}
             {item.warnings.length > 0 && <ItemWarnings warnings={item.warnings} />}
+            {item.roles.length > 0 && <ItemRoles roles={item.roles} />}
           </li>
         ))}
       </ul>
@@ -494,5 +496,23 @@ export function ItemWarnings({ warnings }: { warnings: string[] }) {
         </Badge>
       ))}
     </span>
+  );
+}
+
+/** The sub-agents an item's text says it starts. */
+export function ItemRoles({ roles }: { roles: SpottedRole[] }) {
+  return (
+    <p className="text-xs text-fg-muted">
+      <Bot className="mr-1.5 inline size-3 align-[-2px]" strokeWidth={1.5} />
+      Starts{" "}
+      {roles.map((r, i) => (
+        <Fragment key={r.name}>
+          {i > 0 && ", "}
+          <span className="font-mono text-fg">{r.name}</span>
+          {r.kind === "builtIn" && <span className="text-fg-subtle"> (Claude Code's)</span>}
+          {r.kind === "plugin" && <span className="text-fg-subtle"> (this plugin's)</span>}
+        </Fragment>
+      ))}
+    </p>
   );
 }

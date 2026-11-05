@@ -408,6 +408,9 @@ impl Parser {
             match block["type"].as_str() {
                 Some("text") => self.passed_in(i, block["text"].as_str().unwrap_or_default()),
                 Some("tool_result") => {
+                    if denied_agent_type(block).is_some() {
+                        self.refusal(&Value::from("Agent"), &block["tool_use_id"]);
+                    }
                     let n = result_chars(&block["content"]);
                     let id = block["tool_use_id"].as_str();
                     if let Some(&(a, t)) = id.and_then(|id| self.tool_by_id.get(id)) {
@@ -548,6 +551,22 @@ fn result_chars(content: &Value) -> usize {
         Value::Array(blocks) => blocks.iter().map(|b| chars(&b["text"])).sum(),
         _ => 0,
     }
+}
+
+/// The sub-agent a tool result says a permission rule refused, e.g. `Explore`
+/// from "Agent type 'Explore' has been denied by permission rule …". Claude
+/// Code reports these as an error result, not as a permission denial.
+pub fn denied_agent_type(block: &Value) -> Option<String> {
+    if !block["is_error"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    let text = result_text(&block["content"]);
+    let rest = text.trim_start().strip_prefix("Agent type '")?;
+    let (name, after) = rest.split_once('\'')?;
+    after
+        .trim_start()
+        .starts_with("has been denied by permission rule")
+        .then(|| name.to_string())
 }
 
 fn result_text(content: &Value) -> String {
@@ -724,6 +743,30 @@ mod tests {
                 resets_at: Some(1_762_200_000),
             }]
         );
+    }
+
+    /// Claude Code refuses a sub-agent its rules deny with an error result,
+    /// not a permission denial, so it's read from the result's text.
+    #[test]
+    fn a_refused_sub_agent_counts_as_a_refusal() {
+        let log = [
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"subagent_type":"Explore","prompt":"x"}}],"usage":{"input_tokens":10,"output_tokens":1}}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Agent type 'Explore' has been denied by permission rule 'Agent(Explore)' from cliArg."}]}}"#,
+        ]
+        .join("\n");
+        let s = parse(&log);
+        let tools: Vec<_> = s.refusals.iter().map(|r| r.tool_name.as_str()).collect();
+        assert_eq!(tools, ["Agent"]);
+        assert!(s.agents[0].tools[0].refused);
+
+        let block = |is_error: bool, text: &str| serde_json::json!({ "type": "tool_result", "is_error": is_error, "content": [{ "type": "text", "text": text }] });
+        let denied = "Agent type 'probe:helper' has been denied by permission rule 'Agent(probe:helper)' from settings.";
+        assert_eq!(
+            denied_agent_type(&block(true, denied)).as_deref(),
+            Some("probe:helper")
+        );
+        assert!(denied_agent_type(&block(false, denied)).is_none());
+        assert!(denied_agent_type(&block(true, "Agent type 'x' not found")).is_none());
     }
 
     #[test]

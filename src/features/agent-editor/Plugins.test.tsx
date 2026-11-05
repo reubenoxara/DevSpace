@@ -182,6 +182,82 @@ describe("Agent tab's plugins", () => {
     ]);
   });
 
+  it("names the sub-agents a ticked skill starts, and can allow only those", async () => {
+    const user = userEvent.setup();
+    const files = makeAgentFiles();
+    ipc.agentFiles.mockResolvedValue({
+      ...files,
+      def: { ...files.def!, plugins: [{ name: "security-audit-skill" }] },
+    });
+    ipc.pluginLibrary.mockResolvedValue(
+      library([
+        makePlugin({
+          name: "security-audit-skill",
+          contents: {
+            skills: [
+              {
+                id: "skills/security-audit",
+                name: "security-audit",
+                description: "Security audits.",
+                warnings: [],
+                roles: [
+                  {
+                    name: "research",
+                    description: "A delegated agent for focused source exploration",
+                    kind: "unnamed",
+                  },
+                  { name: "general", description: null, kind: "unnamed" },
+                  { name: "Explore", description: null, kind: "builtIn" },
+                ],
+              },
+            ],
+            agents: [],
+            commands: [],
+            notLoaded: [],
+          },
+        }),
+      ]),
+    );
+    renderApp("/agents/agents/bug-triage?tab=agent");
+
+    const nav = await screen.findByRole("navigation", { name: "Agent files" });
+    await user.click(within(nav).getByRole("button", { name: /Plugins/ }));
+    const toName = await screen.findByRole("region", { name: "Sub-agents to name" });
+    expect(within(toName).getByText("research")).toBeInTheDocument();
+    expect(within(toName).getByText("Started by security-audit")).toBeInTheDocument();
+    expect(within(toName).queryByText("Explore")).not.toBeInTheDocument();
+    // Ticked one by one, each skill says what it starts.
+    const plugin = screen.getByRole("group", { name: "security-audit-skill" });
+    await user.click(within(plugin).getByRole("switch"));
+    const skills = within(plugin).getByRole("group", { name: "Skills" });
+    await user.click(within(skills).getByRole("checkbox", { name: /security-audit/ }));
+    expect(plugin).toHaveTextContent("Starts research, general, Explore (Claude Code's)");
+
+    const again = screen.getByRole("region", { name: "Sub-agents to name" });
+    await user.click(within(again).getByRole("button", { name: "Add 2 sub-agents" }));
+    expect(within(again).getAllByText("Named")).toHaveLength(2);
+    expect(within(again).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(nav).getByRole("button", { name: /research/ })).toBeInTheDocument();
+
+    await user.click(within(nav).getByRole("button", { name: /^Settings/ }));
+    await user.click(screen.getByRole("switch", { name: "Only named sub-agents" }));
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    const changes: { path: string; text: string | null }[] = ipc.saveAgentFiles.mock.calls[0][2];
+    expect(JSON.parse(changes.find((c) => c.path === "agent.json")!.text!)).toMatchObject({
+      onlyNamedSubagents: true,
+    });
+    const research = changes.find((c) => c.path === "subagents/research.md")!.text!;
+    expect(research).toContain("name: research\n");
+    expect(research).toContain("description: A delegated agent for focused source exploration\n");
+    expect(changes.find((c) => c.path === "subagents/general.md")!.text).toContain(
+      "description: The general agent the security-audit skill hands work to.",
+    );
+  });
+
   it("says when an agent uses a plugin that isn't in the library", async () => {
     const user = userEvent.setup();
     const files = makeAgentFiles();

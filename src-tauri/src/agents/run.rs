@@ -95,6 +95,19 @@ pub(super) const DENIED_TOOLS: &[&str] = &[
     "RemoteTrigger",
 ];
 
+/// Claude Code's built-in sub-agents (2.1.311's, as its `init` event lists
+/// them), refused when an agent hands work only to named sub-agents. A newer
+/// Claude Code may add more: a run says which it offers that aren't here.
+pub(super) const BUILTIN_AGENTS: &[&str] = &[
+    "general-purpose",
+    "Explore",
+    "Plan",
+    "claude",
+    "claude-code-guide",
+    "statusline-setup",
+    "web-fetch",
+];
+
 /// The programs and folders a run uses; tests swap in stand-ins.
 pub struct Setup {
     pub claude: PathBuf,
@@ -420,6 +433,12 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         }
         say(out, format!("Plugins: {}", loaded.join(", ")));
     }
+    if def.only_named_subagents {
+        say(
+            out,
+            "Sub-agents: named ones only; Claude Code's built-in ones are refused".into(),
+        );
+    }
     let mcp = if def.during().is_empty() {
         None
     } else {
@@ -475,7 +494,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         mcp,
         &work,
         &allowed,
-        &disallowed_tools(&deny),
+        &disallowed_tools(def, &deny),
     );
 
     if setup.dry_run {
@@ -510,7 +529,15 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
                 .unwrap_or_default()
         ),
     );
-    let outcome = run_claude(setup, &cwd, &claude_args, config_dir.as_deref(), &log, out)?;
+    let outcome = run_claude(
+        setup,
+        &cwd,
+        &claude_args,
+        config_dir.as_deref(),
+        &log,
+        def.only_named_subagents,
+        out,
+    )?;
 
     // What it left.
     if report.is_file() {
@@ -1159,8 +1186,18 @@ pub fn allowed_tools(def: &AgentDef, client_extra: &[String]) -> String {
     tools.join(",")
 }
 
-pub fn disallowed_tools(deny: &[String]) -> String {
+pub fn disallowed_tools(def: &AgentDef, deny: &[String]) -> String {
     let mut tools: Vec<String> = DENIED_TOOLS.iter().map(|t| t.to_string()).collect();
+    if def.only_named_subagents {
+        // Only a deny rule holds: Claude Code never asks before starting a
+        // sub-agent, so an allow list can't narrow the Agent tool.
+        for a in BUILTIN_AGENTS {
+            let rule = format!("Agent({a})");
+            if !def.extra_tools.contains(&rule) {
+                tools.push(rule);
+            }
+        }
+    }
     for p in deny {
         let p = if p.ends_with("/accounts") {
             format!("{p}/**")
@@ -1415,6 +1452,7 @@ fn run_claude(
     args: &[String],
     config_dir: Option<&Path>,
     log: &Path,
+    only_named: bool,
     out: &mut dyn Write,
 ) -> Result<Outcome, String> {
     let mut cmd = Command::new(&setup.claude);
@@ -1454,6 +1492,8 @@ fn run_claude(
         turns: None,
         refusals: Vec::new(),
     };
+    // Refused sub-agents: error results, not permission denials.
+    let mut refused_agents: Vec<Value> = Vec::new();
     if let Some(stdout) = child.stdout.take() {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let _ = writeln!(file, "{line}");
@@ -1476,6 +1516,25 @@ fn run_claude(
                         }
                     }
                 }
+                Some("system") if only_named && v["subtype"] == "init" => {
+                    let unknown = unblocked_agents(&v["agents"]);
+                    if !unknown.is_empty() {
+                        let _ = writeln!(
+                            out,
+                            "Sub-agents not refused (neither named here nor built in): {}",
+                            unknown.join(", ")
+                        );
+                    }
+                }
+                Some("user") => {
+                    for b in v["message"]["content"].as_array().into_iter().flatten() {
+                        if let Some(t) = crate::agentlogs::denied_agent_type(b) {
+                            let _ = writeln!(out, "  Agent {t}: refused, not a named sub-agent");
+                            refused_agents
+                                .push(json!({ "tool": "Agent", "input": { "subagent_type": t } }));
+                        }
+                    }
+                }
                 Some("result") => {
                     outcome.is_error = v["is_error"].as_bool().unwrap_or(false);
                     outcome.cost = v["total_cost_usd"].as_f64();
@@ -1485,6 +1544,7 @@ fn run_claude(
                         .into_iter()
                         .flatten()
                         .map(|d| json!({ "tool": d["tool_name"], "input": d["tool_input"] }))
+                        .chain(refused_agents.drain(..))
                         .collect();
                 }
                 _ => {}
@@ -1499,6 +1559,20 @@ fn run_claude(
     }
     outcome.code = status.code().unwrap_or(1);
     Ok(outcome)
+}
+
+/// The sub-agents Claude Code offers (its `init` event's `agents`) that a
+/// run with only named sub-agents doesn't refuse and didn't name: neither a
+/// plugin's (`plugin:name`) nor built in, e.g. one from the login's own folder.
+fn unblocked_agents(agents: &Value) -> Vec<String> {
+    agents
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|a| !a.contains(':') && !BUILTIN_AGENTS.contains(a))
+        .map(String::from)
+        .collect()
 }
 
 /// `field: value` lines at the top of a report, before its first blank line
@@ -2150,6 +2224,66 @@ echo '{"type":"result","is_error":false,"num_turns":2,"permission_denials":[{"to
                 & 0o777,
             0o600
         );
+    }
+
+    /// With only named sub-agents, Claude Code's own are denied by name (an
+    /// allow list can't narrow the Agent tool), save one Allow let through;
+    /// a refused one is kept with the run, and one DevSpace doesn't know is
+    /// named in the output.
+    #[test]
+    fn hands_work_only_to_named_sub_agents_when_asked() {
+        let mut w =
+            world(r#"{"name":"Triage","onlyNamedSubagents":true,"extraTools":["Agent(Plan)"]}"#);
+        let args_file = w.dir.join("named-args");
+        script(
+            &w.dir.join("bin/claude"),
+            &format!(
+                r#"printf '%s\n' "$@" > "{}"
+report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
+printf 'size: S\n' > "$report"
+echo '{{"type":"system","subtype":"init","agents":["general-purpose","Explore","Plan","devspace-agent:code-reader","my-own"]}}'
+echo '{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Agent type '"'"'Explore'"'"' has been denied by permission rule '"'"'Agent(Explore)'"'"' from cliArg."}}]}}}}'
+echo '{{"type":"result","is_error":false,"num_turns":2,"permission_denials":[]}}'"#,
+                args_file.display()
+            ),
+        );
+        let run_dir = w.dir.join("runs/r1");
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("output.log"), "").unwrap();
+        w.setup.run_dir = Some(run_dir.clone());
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("Sub-agents: named ones only"), "{out}");
+        assert!(out.contains("Agent Explore: refused"), "{out}");
+        assert!(
+            out.contains("Sub-agents not refused (neither named here nor built in): my-own"),
+            "{out}"
+        );
+
+        let claude: Vec<String> = fs::read_to_string(&args_file)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        let after = |flag: &str| claude[claude.iter().position(|a| a == flag).unwrap() + 1].clone();
+        let denied = after("--disallowedTools");
+        for a in ["Agent(general-purpose)", "Agent(Explore)", "Agent(claude)"] {
+            assert!(denied.split(',').any(|d| d == a), "{a} not in {denied}");
+        }
+        assert!(!denied.contains("Agent(Plan)"), "Allow let Plan through");
+        assert!(!denied.contains("code-reader"));
+
+        let kept: Value =
+            serde_json::from_str(&fs::read_to_string(run_dir.join(RUN_REFUSALS)).unwrap()).unwrap();
+        assert_eq!(
+            kept,
+            json!([{ "tool": "Agent", "input": { "subagent_type": "Explore" } }])
+        );
+
+        // Off, as by default: no sub-agent is denied.
+        let def: AgentDef = serde_json::from_str(r#"{"name":"Triage"}"#).unwrap();
+        assert!(!disallowed_tools(&def, &[]).contains("Agent("));
     }
 
     #[test]

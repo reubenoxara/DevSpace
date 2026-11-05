@@ -5,16 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import type { PluginInfo, PluginItem, PluginUse } from "@/lib/ipc";
+import type { PluginInfo, PluginItem, PluginUse, SpottedRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
   pluginCounts,
   pluginPath,
+  rolesToName,
   setPluginEverything,
   togglePluginItem,
   withPlugin,
 } from "./model";
-import { ItemWarnings } from "./PluginLibrary";
+import { ItemRoles, ItemWarnings } from "./PluginLibrary";
 import { usePluginLibrary } from "./queries";
 
 /** The Agent tab's Plugins: which of the library's plugins the agent uses. */
@@ -22,14 +23,21 @@ export function PluginPicker({
   projectId,
   value,
   onChange,
+  subagents,
+  onNameRoles,
 }: {
   projectId: string;
   value: PluginUse[];
   onChange: (plugins: PluginUse[]) => void;
+  /** The agent's own sub-agents, by file name. */
+  subagents: string[];
+  /** Adds a named sub-agent for each role, as unsaved files. */
+  onNameRoles: (roles: { role: SpottedRole; item: string }[]) => void;
 }) {
   const library = usePluginLibrary(projectId);
   const plugins = library.data?.plugins ?? [];
   const unknown = value.filter((u) => !plugins.some((p) => p.name === u.name));
+  const roles = rolesToName(plugins, value, subagents);
 
   return (
     <section aria-label="Plugins" className="flex max-w-[720px] flex-col gap-4">
@@ -38,6 +46,7 @@ export function PluginPicker({
         skills, sub-agents and commands ticked here, from the pinned version; hooks and MCP servers
         never load.
       </p>
+      {roles.length > 0 && <RolesToName roles={roles} onName={onNameRoles} />}
       {library.isPending ? (
         <Skeleton className="h-24 w-full" />
       ) : library.error ? (
@@ -222,7 +231,54 @@ function ItemChoice({
           )}
         </label>
         {item.warnings.length > 0 && <ItemWarnings warnings={item.warnings} />}
+        {item.roles.length > 0 && <ItemRoles roles={item.roles} />}
       </div>
     </div>
+  );
+}
+
+/**
+ * The roles the ticked skills start that nothing defines yet, with a button
+ * that names them as the agent's own sub-agents.
+ */
+function RolesToName({
+  roles,
+  onName,
+}: {
+  roles: { role: SpottedRole; item: string; defined: boolean }[];
+  onName: (roles: { role: SpottedRole; item: string }[]) => void;
+}) {
+  const missing = roles.filter((r) => !r.defined);
+  return (
+    <section
+      aria-label="Sub-agents to name"
+      className="flex flex-col gap-3 rounded-md border border-border px-4 py-3"
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm font-medium text-fg">Sub-agents these skills start</span>
+          <span className="text-xs text-fg-muted">
+            Spotted in their text, so it can miss some. Named here, they're the agent's own
+            sub-agents: on the canvas before a run, and under their names in the Agent view.
+          </span>
+        </div>
+        {missing.length > 0 && (
+          <Button size="sm" className="shrink-0" onClick={() => onName(missing)}>
+            {missing.length === 1 ? "Add as a sub-agent" : `Add ${missing.length} sub-agents`}
+          </Button>
+        )}
+      </div>
+      <ul className="flex flex-col gap-1.5">
+        {roles.map(({ role, item, defined }) => (
+          <li key={role.name} className="flex items-baseline gap-2 text-xs">
+            <span className="font-mono text-[13px] text-fg">{role.name}</span>
+            <span className="truncate text-fg-muted">
+              {role.description ?? `Started by ${item}`}
+            </span>
+            {defined && <span className="ml-auto shrink-0 text-success">Named</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
