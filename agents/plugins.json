@@ -5,6 +5,12 @@
       "repo": "michael-denyer/pstack-claude",
       "path": "plugins/pstack",
       "commit": "e02c723637ab1184aac003ac5bbc2212a51269b3"
+    },
+    {
+      "name": "security-audit-skill",
+      "repo": "cloudflare/security-audit-skill",
+      "path": ".",
+      "commit": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
     }
   ]
 }
