@@ -30,6 +30,13 @@ import {
   type EvaluationView_Serialize,
   type PairView_Serialize,
   type PipelineView_Serialize,
+  type Orchestration_Serialize,
+  type Orchestrator_Serialize,
+  type Item_Serialize,
+  type ItemStatus,
+  type ItemKind,
+  type OrchestrationStatus,
+  type Orchestrates_Serialize,
   type Queue as QueueType,
   type QueuedRun as QueuedRunType,
   type RunLimits,
@@ -195,6 +202,19 @@ export const ipc = {
   continueLanes: (batchId: string) => unwrap(commands.continueLanes(batchId)),
   pipelineLanes: (batchId: string) => unwrap(commands.pipelineLanes(batchId)),
   runQueue: () => unwrap(commands.runQueue()),
+  listOrchestrators: () => unwrap(commands.listOrchestrators()),
+  startOrchestration: (projectId: string, agentId: string, inputs: RunInputs) =>
+    unwrap(commands.startOrchestration(projectId, agentId, inputs)),
+  listOrchestrations: () => unwrap(commands.listOrchestrations()),
+  getOrchestration: (id: string) => unwrap(commands.getOrchestration(id)),
+  decideOrchestrationItem: (
+    id: string,
+    position: number,
+    approve: boolean,
+    answer: string | null,
+  ) => unwrap(commands.decideOrchestrationItem(id, position, approve, answer)),
+  allowMoreOrchestration: (id: string) => unwrap(commands.allowMoreOrchestration(id)),
+  stopOrchestration: (id: string) => unwrap(commands.stopOrchestration(id)),
   setRunLimits: (limits: RunLimits) => unwrap(commands.setRunLimits(limits)),
   resumeAccount: (account: string) => unwrap(commands.resumeAccount(account)),
   listPipelineRuns: (pipelineId: string | null) => unwrap(commands.listPipelineRuns(pipelineId)),
@@ -366,6 +386,11 @@ export type EvaluationView = EvaluationView_Serialize;
 export type PairView = PairView_Serialize;
 export type PipelineView = PipelineView_Serialize;
 export type Queue = QueueType;
+export type Orchestration = Orchestration_Serialize;
+export type Orchestrator = Orchestrator_Serialize;
+export type OrchestrationItem = Item_Serialize;
+export type Orchestrates = Orchestrates_Serialize;
+export type { ItemStatus, ItemKind, OrchestrationStatus };
 export type QueuedRun = QueuedRunType;
 export type { RunLimits };
 export type PipelineDef = PipelineDef_Serialize;

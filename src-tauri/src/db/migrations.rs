@@ -163,4 +163,38 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE runs ADD COLUMN slot TEXT;
     ALTER TABLE pipeline_runs ADD COLUMN batch_id TEXT;
     "#,
+    // 9: orchestrations: an orchestrator agent, the tools it may ask for and
+    // its caps, and each of its runs and requests, round by round
+    r#"
+    CREATE TABLE orchestrations (
+        id          TEXT PRIMARY KEY,
+        project_id  TEXT NOT NULL,
+        agent_id    TEXT NOT NULL,
+        inputs_json TEXT NOT NULL,
+        tools_json  TEXT NOT NULL DEFAULT '[]',
+        status      TEXT NOT NULL CHECK (status IN ('running', 'waiting', 'finished', 'failed', 'stopped')),
+        reason      TEXT,
+        session_id  TEXT,
+        max_spawns  INTEGER NOT NULL,
+        max_cost    REAL NOT NULL,
+        created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        ended_at    TEXT
+    );
+    CREATE TABLE orchestration_items (
+        orchestration_id TEXT NOT NULL,
+        position    INTEGER NOT NULL,
+        round       INTEGER NOT NULL,
+        kind        TEXT NOT NULL,
+        tool        TEXT,
+        inputs_json TEXT,
+        why         TEXT,
+        question    TEXT,
+        status      TEXT NOT NULL,
+        reason      TEXT,
+        run_id      TEXT,
+        answer      TEXT,
+        approved    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (orchestration_id, position)
+    );
+    "#,
 ];

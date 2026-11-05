@@ -131,7 +131,22 @@ pub struct Setup {
     /// The run's folder in DevSpace's data folder, where a copy of the report
     /// is kept for the run page (`RUN_DIR_ENV`, set by the runner).
     pub run_dir: Option<PathBuf>,
+    /// Set when an orchestration's coordinator started this run.
+    pub orchestration: Option<OrchestrationRun>,
 }
+
+/// An orchestrator's run within an orchestration: the first, or one that
+/// resumes its session with the results of what it asked for.
+#[derive(Debug, Clone)]
+pub struct OrchestrationRun {
+    pub id: String,
+    pub resume: Option<(String, PathBuf)>,
+}
+
+/// Where agent mode keeps the run's session id and cost, in the run's folder.
+pub const RUN_SESSION: &str = "session.json";
+/// The requests an orchestrator wrote, moved into the run's folder.
+pub const RUN_REQUESTS: &str = "requests";
 
 /// The variable the runner sets to the run's folder for agent mode.
 pub const RUN_DIR_ENV: &str = "DEVSPACE_RUN_DIR";
@@ -159,6 +174,19 @@ impl Setup {
             pi_claude_code: super::pi::claude_code_extension(&crate::paths::home_dir()),
             dry_run: std::env::var("DRY_RUN").is_ok_and(|v| !v.is_empty() && v != "0"),
             run_dir: std::env::var_os(RUN_DIR_ENV).map(PathBuf::from),
+            orchestration: std::env::var(super::ORCHESTRATION_ENV)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|id| OrchestrationRun {
+                    id,
+                    resume: match (
+                        std::env::var(super::RESUME_SESSION_ENV),
+                        std::env::var_os(super::RESUME_MESSAGE_ENV),
+                    ) {
+                        (Ok(s), Some(m)) if !s.is_empty() => Some((s, PathBuf::from(m))),
+                        _ => None,
+                    },
+                }),
         }
     }
 }
@@ -495,6 +523,33 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         inputs_file.as_deref(),
         &report,
     );
+    // Started by an orchestration: it may ask for other tools through files.
+    let orchestration = setup.orchestration.as_ref();
+    let requests_dir = match (orchestration, &def.orchestrates) {
+        (None, _) => None,
+        (Some(_), None) => {
+            return Err(
+                "This agent doesn't orchestrate: give it `orchestrates` in agent.json.".into(),
+            );
+        }
+        (Some(_), Some(_)) if def.harness == super::Harness::Pi => {
+            return Err("Orchestrators run on Claude Code, not pi.".into());
+        }
+        (Some(o), Some(_)) => {
+            let dir = report
+                .parent()
+                .unwrap_or(&work)
+                .join(RUN_REQUESTS)
+                .join(&o.id);
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            Some(dir)
+        }
+    };
+    let prompt = match (&requests_dir, &def.orchestrates) {
+        (Some(dir), Some(o)) => format!("{prompt} {}", orchestration_note(o, dir)),
+        _ => prompt,
+    };
     let account = def.account.clone().or_else(|| client.account.clone());
     let config_dir = match &account {
         Some(a) => {
@@ -508,7 +563,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         }
         None => None,
     };
-    let claude_args = claude_args(
+    let mut claude_args = claude_args(
         def,
         &prompt,
         &plugin_dirs,
@@ -518,6 +573,16 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         &allowed,
         &disallowed_tools(def, &deny),
     );
+    // A later round resumes the orchestrator's session with the results.
+    if let Some((session, message)) = orchestration.and_then(|o| o.resume.as_ref()) {
+        let text = fs::read_to_string(message)
+            .map_err(|e| format!("couldn't read the results to resume with: {e}"))?;
+        claude_args.splice(
+            0..2,
+            ["--resume".to_string(), session.clone(), "-p".into(), text],
+        );
+        say(out, format!("Resuming session {session} with the results."));
+    }
 
     if setup.dry_run {
         say(
@@ -577,6 +642,32 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             out,
         )?
     };
+
+    // The session and its cost, for an orchestration's next round and caps;
+    // and the requests an orchestrator wrote.
+    if let Some(dir) = &setup.run_dir
+        && dir.join("output.log").is_file()
+    {
+        let _ = crate::envfile::write_atomic(
+            &dir.join(RUN_SESSION),
+            &serde_json::json!({ "sessionId": outcome.session_id, "costUsd": outcome.cost })
+                .to_string(),
+            0o600,
+        );
+        if let Some(req) = &requests_dir {
+            let n = keep_requests(req, &dir.join(RUN_REQUESTS));
+            if n > 0 {
+                say(
+                    out,
+                    format!(
+                        "\nIt asked for {n} thing{}: DevSpace checks and runs {}, then resumes it.",
+                        if n == 1 { "" } else { "s" },
+                        if n == 1 { "it" } else { "them" }
+                    ),
+                );
+            }
+        }
+    }
 
     // What it left.
     if report.is_file() {
@@ -794,6 +885,64 @@ pub fn prepare_inputs(
     )
     .map_err(io)?;
     Ok(Some(file))
+}
+
+/// What an orchestrator is told about asking for other tools.
+fn orchestration_note(o: &super::Orchestrates, dir: &Path) -> String {
+    format!(
+        "requests=\"{}\" -- This run is an orchestration. To have DevSpace run one of the tools \
+         you may use ({}) or to ask the user something, write one JSON file per request into \
+         the requests folder, such as {{\"kind\":\"run\",\"tool\":\"project/tool\",\
+         \"inputs\":{{\"client\":\"…\",\"target\":\"…\"}},\"why\":\"…\"}} or \
+         {{\"kind\":\"ask\",\"question\":\"…\"}}, then end your turn. DevSpace checks each \
+         request, runs it, and resumes this session with where the results are. At most {} runs \
+         and ${:.2} in all. When you need nothing more, write the report and end without \
+         requests.",
+        dir.display(),
+        if o.tools.is_empty() {
+            "none".to_string()
+        } else {
+            o.tools.join(", ")
+        },
+        o.max_spawns,
+        o.max_cost_usd
+    )
+}
+
+/// Moves the requests an orchestrator wrote (JSON files, 64 KB at most
+/// each, 20 at most) into the run's folder, and says how many.
+fn keep_requests(from: &Path, to: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(from) else {
+        return 0;
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "json")
+                && fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024)
+        })
+        .collect();
+    files.sort();
+    files.truncate(20);
+    if files.is_empty() {
+        let _ = fs::remove_dir_all(from);
+        return 0;
+    }
+    if fs::create_dir_all(to).is_err() {
+        return 0;
+    }
+    let mut n = 0;
+    for (i, f) in files.iter().enumerate() {
+        if let Ok(text) = fs::read_to_string(f)
+            && crate::envfile::write_atomic(&to.join(format!("{:02}.json", i + 1)), &text, 0o600)
+                .is_ok()
+        {
+            n += 1;
+        }
+    }
+    let _ = fs::remove_dir_all(from);
+    n
 }
 
 /// Writes the refused calls into the run's folder (one the runner made), for
@@ -1493,6 +1642,7 @@ struct Outcome {
     refusals: Vec<Value>,
     /// When the account's rate limit resets, if a request was rejected.
     rate_limited: Option<i64>,
+    session_id: Option<String>,
 }
 
 /// Runs Claude Code, logging its `stream-json` and printing each tool call
@@ -1569,6 +1719,7 @@ impl LogLines {
                 turns: None,
                 refusals: Vec::new(),
                 rate_limited: None,
+                session_id: None,
             },
             refused_agents: Vec::new(),
         })
@@ -1588,6 +1739,11 @@ impl LogLines {
             let _ = writeln!(out, "{line}");
             return;
         };
+        if self.outcome.session_id.is_none()
+            && let Some(s) = v["session_id"].as_str()
+        {
+            self.outcome.session_id = Some(s.to_string());
+        }
         match v["type"].as_str() {
             Some("assistant") => {
                 let indent = if v["parent_tool_use_id"].is_string() {
@@ -2082,6 +2238,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             worktrees: dir.join("worktrees"),
             dry_run: false,
             run_dir: None,
+            orchestration: None,
         };
         World {
             _tmp: tmp,
@@ -2516,6 +2673,83 @@ echo '{"type":"result","is_error":false,"num_turns":2,"permission_denials":[{"to
                 & 0o777,
             0o600
         );
+    }
+
+    /// Started by an orchestration: told where requests go, the requests it
+    /// wrote and its session kept with the run, and a later round resumes
+    /// that session with the results instead of starting afresh.
+    #[test]
+    fn an_orchestrator_asks_through_files_and_is_resumed() {
+        let mut w = world(r#"{"name":"Triage","orchestrates":{"tools":["agents/qa"]}}"#);
+        let args_file = w.dir.join("orch-args");
+        script(
+            &w.dir.join("bin/claude"),
+            &format!(
+                r#"printf '%s\n' "$@" > "{}"
+if [ "$1" = "-p" ]; then
+  dir=$(printf '%s' "$2" | sed -E 's/.*requests="([^"]*)".*/\1/')
+  printf '{{"kind":"ask","question":"Which release?"}}' > "$dir/a.json"
+fi
+echo '{{"type":"system","subtype":"init","session_id":"sess-9"}}'
+echo '{{"type":"result","is_error":false,"num_turns":1,"total_cost_usd":0.25,"session_id":"sess-9"}}'"#,
+                args_file.display()
+            ),
+        );
+        let run_dir = w.dir.join("runs/r1");
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("output.log"), "").unwrap();
+        w.setup.run_dir = Some(run_dir.clone());
+        w.setup.orchestration = Some(OrchestrationRun {
+            id: "o1".into(),
+            resume: None,
+        });
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("It asked for 1 thing"), "{out}");
+        let prompt = fs::read_to_string(&args_file).unwrap();
+        assert!(prompt.contains("This run is an orchestration"));
+        assert!(prompt.contains("(agents/qa)"));
+        assert_eq!(
+            fs::read_to_string(run_dir.join("requests/01.json")).unwrap(),
+            r#"{"kind":"ask","question":"Which release?"}"#
+        );
+        let session: Value =
+            serde_json::from_str(&fs::read_to_string(run_dir.join(RUN_SESSION)).unwrap()).unwrap();
+        assert_eq!(session, json!({ "sessionId": "sess-9", "costUsd": 0.25 }));
+
+        // The next round resumes the session.
+        let message = w.dir.join("round-1.md");
+        fs::write(&message, "The user answered: 2.4").unwrap();
+        let run_dir = w.dir.join("runs/r2");
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("output.log"), "").unwrap();
+        w.setup.run_dir = Some(run_dir.clone());
+        w.setup.orchestration = Some(OrchestrationRun {
+            id: "o1".into(),
+            resume: Some(("sess-9".into(), message)),
+        });
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let a = fs::read_to_string(&args_file).unwrap();
+        let lines: Vec<&str> = a.lines().collect();
+        assert_eq!(
+            &lines[..4],
+            ["--resume", "sess-9", "-p", "The user answered: 2.4"]
+        );
+        assert!(
+            !run_dir.join("requests").exists(),
+            "it asked for nothing more"
+        );
+
+        // An agent without `orchestrates` refuses to be one.
+        let mut plain = world(r#"{"name":"Triage"}"#);
+        plain.setup.orchestration = Some(OrchestrationRun {
+            id: "o2".into(),
+            resume: None,
+        });
+        let err = run(&args(&plain, Some("DE-1")), &plain.setup, &mut Vec::new()).unwrap_err();
+        assert!(err.contains("doesn't orchestrate"));
     }
 
     /// With only named sub-agents, Claude Code's own are denied by name (an

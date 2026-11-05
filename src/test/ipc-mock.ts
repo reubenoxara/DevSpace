@@ -22,6 +22,8 @@ import type {
   EvaluationView,
   PipelineView,
   Queue,
+  Orchestration,
+  Orchestrator,
   RunLimits,
   PipelineDef,
   PipelineRun,
@@ -160,6 +162,17 @@ export const ipc = {
   continueLanes: vi.fn<(batchId: string) => Promise<number>>(),
   pipelineLanes: vi.fn<(batchId: string) => Promise<PipelineRun[]>>(),
   runQueue: vi.fn<() => Promise<Queue>>(),
+  listOrchestrators: vi.fn<() => Promise<Orchestrator[]>>(),
+  startOrchestration:
+    vi.fn<(projectId: string, agentId: string, inputs: RunInputs) => Promise<Orchestration>>(),
+  listOrchestrations: vi.fn<() => Promise<Orchestration[]>>(),
+  getOrchestration: vi.fn<(id: string) => Promise<Orchestration>>(),
+  decideOrchestrationItem:
+    vi.fn<
+      (id: string, position: number, approve: boolean, answer: string | null) => Promise<null>
+    >(),
+  allowMoreOrchestration: vi.fn<(id: string) => Promise<null>>(),
+  stopOrchestration: vi.fn<(id: string) => Promise<null>>(),
   setRunLimits: vi.fn<(limits: RunLimits) => Promise<null>>(),
   resumeAccount: vi.fn<(account: string) => Promise<null>>(),
   listPipelineRuns: vi.fn<(pipelineId: string | null) => Promise<PipelineRun[]>>(),
@@ -319,6 +332,13 @@ export function resetIpc() {
     paused: {},
   });
   ipc.setRunLimits.mockReset().mockResolvedValue(null);
+  ipc.listOrchestrators.mockReset().mockResolvedValue([]);
+  ipc.startOrchestration.mockReset();
+  ipc.listOrchestrations.mockReset().mockResolvedValue([]);
+  ipc.getOrchestration.mockReset();
+  ipc.decideOrchestrationItem.mockReset().mockResolvedValue(null);
+  ipc.allowMoreOrchestration.mockReset().mockResolvedValue(null);
+  ipc.stopOrchestration.mockReset().mockResolvedValue(null);
   ipc.resumeAccount.mockReset().mockResolvedValue(null);
   ipc.listPipelineRuns.mockReset().mockResolvedValue([]);
   ipc.pipelineRunView.mockReset();

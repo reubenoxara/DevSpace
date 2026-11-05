@@ -13,6 +13,7 @@ import { ConnectorCrumb, ConnectorPage } from "@/features/agent-editor/Connector
 import { PipelinesPage } from "@/features/pipelines/PipelinesPage";
 import { PipelineCrumb, PipelinePage } from "@/features/pipelines/PipelinePage";
 import { PipelineRunCrumb, PipelineRunPage } from "@/features/pipelines/PipelineRunPage";
+import { OrchestrationCrumb, OrchestrationPage } from "@/features/pipelines/Orchestrations";
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
@@ -78,6 +79,11 @@ export const routes: RouteObject[] = [
         handle: { crumb: "Pipelines" },
         children: [
           { index: true, element: <PipelinesPage /> },
+          {
+            path: "orchestrations/:id",
+            element: <OrchestrationPage />,
+            handle: { crumb: OrchestrationCrumb },
+          },
           {
             path: "runs/:id",
             element: <PipelineRunPage />,

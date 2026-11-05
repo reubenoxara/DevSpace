@@ -86,6 +86,7 @@ src-tauri/
   src/outputs/            the Outputs tab: listing output globs safely, reading files, worktrees and their diffs (read-only git)
   src/agents/             runner agents: agent.json and finding agents (mod.rs), agent mode, `DevSpace __agent`, which runs one with every guardrail (run.rs), connector mode, `DevSpace __connector`, the read-only Jira, GitHub, Figma, Confluence, Slack and database reads Claude Code gets as its only MCP server, and the same reads fetched before a run from what the ticket links (connect.rs), the connector library: each service's reads, clients' logins (set or missing) and a test read (connectors.rs), the plugin library: pinning, downloading and building each run's copy without hooks or MCP servers (plugins.rs), the custom tool library beside the agents: reading, saving and installing the ticked tools into a run, each allowed by its exact path (tools.rs), what Allow offers for refused calls (allow.rs), the pi harness: its command line, the extension that holds pi's tools to the guardrails and the translation of its events into `stream-json` (pi.rs), DevSpace's own `sandbox-exec` profile for harnesses without a sandbox (sandbox.rs), versions of an agent (versions.rs), test sets and comparisons, run by `DevSpace __evaluate` (evaluate.rs), what an agent's latest session used, part by part, for its canvas (lastrun.rs), and the Agent tab's reading, saving and creating of their own files (edit.rs)
   src/agentlogs/          Claude Code's stream-json agent logs: parsing and the context estimate (mod.rs), listing, caching and matching sessions to runs (sessions.rs), one session for the Agent view with its text masked (view.rs)
+  src/orchestrations/     orchestrations: an orchestrator agent's requests checked against its list and caps, run, and the agent resumed with the results; `DevSpace __orchestrate` drives one (mod.rs)
   src/pipelines/          pipelines: definitions, validation, placeholders and storage (mod.rs), and `DevSpace __pipeline`, which drives one pipeline run: starting ready steps, gates, Continue, Retry, Skip and Stop (coordinator.rs)
   src/services/           manifest services: free port, process group, ready check, link from output, stop on quit
   src/shell_env.rs        resolving the user's login-shell PATH and env
@@ -161,6 +162,10 @@ Schedules are stored in SQLite and written as LaunchAgents at `~/Library/LaunchA
 ### Pipelines
 
 A pipeline chains tools: each step is a whole run of a tool. Definitions, pipeline runs and their steps are in SQLite (`pipelines`, `pipeline_runs`, `pipeline_steps`); each pipeline run is driven by `DevSpace __pipeline <id> --db <path>` (`pipelines::coordinator`), detached, which starts every step whose earlier steps are done and exits when nothing is running. A step's inputs are text with `{inputs.<name>}` and `{<step>.<field>}` placeholders; a finished step offers `status`, `exitCode` and its report's fields. A tool whose manifest says `"publishes": true` always waits for Continue, which is only on the pipeline run's page: never in a notification or the menu bar.
+
+### Orchestrations
+
+A runner agent with `orchestrates` (tools as `project/tool`, `maxSpawns`, `maxCostUsd`) can be started as an orchestration from the Pipelines page. It never calls out of its sandbox: it writes request files beside its report and ends its session; `DevSpace __orchestrate` (`orchestrations`) checks each against its list and the Run form's rules, runs it through the queue (a tool that publishes waits for Approve, a question for an answer, anything past the caps for Allow more), then resumes the agent with `claude --resume` and the results. Runs it starts can't orchestrate.
 
 ### Config and secrets
 

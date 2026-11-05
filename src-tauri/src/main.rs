@@ -32,6 +32,11 @@ fn main() {
     if args.get(1).map(String::as_str) == Some(devspace_lib::PIPELINE_ARG) {
         std::process::exit(devspace_lib::run_pipeline(&args[2..]));
     }
+    // `DevSpace __orchestrate <id> --db <path>`: an orchestration, running what
+    // its orchestrator asks for and resuming it with the results.
+    if args.get(1).map(String::as_str) == Some(devspace_lib::ORCHESTRATE_ARG) {
+        std::process::exit(devspace_lib::run_orchestrate(&args[2..]));
+    }
     // `DevSpace __schedule <id> --db <path>`: a schedule's LaunchAgent firing.
     if args.get(1).map(String::as_str) == Some(devspace_lib::SCHEDULE_ARG) {
         std::process::exit(devspace_lib::run_schedule(&args[2..]));

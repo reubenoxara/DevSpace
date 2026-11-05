@@ -9,6 +9,7 @@ mod events;
 mod login;
 mod manifest;
 mod notify;
+mod orchestrations;
 mod outputs;
 mod paths;
 mod pipelines;
@@ -72,6 +73,13 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::evaluate::rate_run,
             commands::evaluate::evaluation_view,
             commands::evaluate::compare_with_last_attempt,
+            commands::orchestrations::list_orchestrators,
+            commands::orchestrations::start_orchestration,
+            commands::orchestrations::list_orchestrations,
+            commands::orchestrations::get_orchestration,
+            commands::orchestrations::decide_orchestration_item,
+            commands::orchestrations::allow_more_orchestration,
+            commands::orchestrations::stop_orchestration,
             commands::runs::run_queue,
             commands::runs::set_run_limits,
             commands::runs::resume_account,
@@ -175,6 +183,7 @@ pub use agents::AGENT_ARG;
 pub use agents::connect::CONNECTOR_ARG;
 pub use agents::evaluate::EVALUATE_ARG;
 pub use notify::NOTIFY_ARG;
+pub use orchestrations::ORCHESTRATE_ARG;
 pub use pipelines::coordinator::PIPELINE_ARG;
 pub use runs::runner::RUNNER_ARG;
 pub use schedule::launchd::SCHEDULE_ARG;
@@ -193,6 +202,11 @@ pub fn run_agent(args: &[String]) -> i32 {
 /// `DevSpace __connector --manifest <path> --client <name> --reads <ids> [--repo <owner/name>]`.
 pub fn run_connector(args: &[String]) -> i32 {
     agents::connect::main(args)
+}
+
+/// Drives an orchestration: `DevSpace __orchestrate <id> --db <path>`.
+pub fn run_orchestrate(args: &[String]) -> i32 {
+    orchestrations::main(args)
 }
 
 /// Drives a pipeline run: `DevSpace __pipeline <id> --db <path>`.
@@ -251,9 +265,12 @@ pub fn run() {
             // A click on a run's notification opens the run, even if it launched the app.
             let handle = app.handle().clone();
             notify::un::listen_for_clicks(move |run_id| {
-                let path = match run_id.strip_prefix(notify::PIPELINE_PREFIX) {
-                    Some(id) => format!("/pipelines/runs/{id}"),
-                    None => format!("/runs/{run_id}"),
+                let path = if let Some(id) = run_id.strip_prefix(notify::PIPELINE_PREFIX) {
+                    format!("/pipelines/runs/{id}")
+                } else if let Some(id) = run_id.strip_prefix(notify::ORCHESTRATION_PREFIX) {
+                    format!("/pipelines/orchestrations/{id}")
+                } else {
+                    format!("/runs/{run_id}")
                 };
                 commands::app::navigate(&handle, path)
             });

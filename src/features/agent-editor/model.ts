@@ -75,6 +75,16 @@ export function formatAgentJson(def: AgentDef): string {
   if (def.account) fields.push(["account", def.account]);
   fields.push(["maxTurns", def.maxTurns ?? 40]);
   if (def.reportFields?.length) fields.push(["reportFields", def.reportFields]);
+  if (def.orchestrates?.tools.length) {
+    fields.push([
+      "orchestrates",
+      {
+        tools: def.orchestrates.tools,
+        maxSpawns: Math.max(1, def.orchestrates.maxSpawns),
+        maxCostUsd: def.orchestrates.maxCostUsd,
+      },
+    ]);
+  }
   const lines = fields.map(([k, v]) => `  ${JSON.stringify(k)}: ${inline(v)}`);
   return `{\n${lines.join(",\n")}\n}\n`;
 }
@@ -580,6 +590,15 @@ export function defFromJson(text: string): AgentDef {
     maxTurns: j.maxTurns ?? 40,
     account: j.account ?? null,
     reportFields: j.reportFields ?? [],
+    ...(j.orchestrates
+      ? {
+          orchestrates: {
+            tools: j.orchestrates.tools ?? [],
+            maxSpawns: j.orchestrates.maxSpawns ?? 5,
+            maxCostUsd: j.orchestrates.maxCostUsd ?? 5,
+          },
+        }
+      : {}),
   };
 }
 

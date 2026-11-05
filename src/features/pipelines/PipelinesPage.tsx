@@ -15,6 +15,7 @@ import { Input, Label } from "@/components/ui/input";
 import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatRelative } from "@/features/runs/format";
+import { OrchestrationsSection } from "./Orchestrations";
 import { PipelineRuns } from "./PipelinePage";
 import { usePipelines, useSavePipeline } from "./queries";
 
@@ -77,6 +78,7 @@ export function PipelinesPage() {
           </ul>
         )}
         <PipelineRuns pipelineId={null} />
+        <OrchestrationsSection />
       </div>
       <NewPipelineDialog open={creating} onOpenChange={setCreating} />
     </Page>

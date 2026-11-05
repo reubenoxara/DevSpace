@@ -110,6 +110,22 @@ export const commands = {
 	 *  without one, the same client).
 	 */
 	compareWithLastAttempt: (runId: string) => typedError<AttemptComparison_Serialize | null, AppError>(__TAURI_INVOKE("compare_with_last_attempt", { runId })),
+	listOrchestrators: () => typedError<Orchestrator_Serialize[], AppError>(__TAURI_INVOKE("list_orchestrators")),
+	/**
+	 *  Starts an orchestrator with the inputs a run of it takes (client, ticket,
+	 *  its own inputs), checked as the Run form checks them.
+	 */
+	startOrchestration: (projectId: string, agentId: string, inputs: RunInputs_Deserialize) => typedError<Orchestration_Serialize, AppError>(__TAURI_INVOKE("start_orchestration", { projectId, agentId, inputs })),
+	listOrchestrations: () => typedError<Orchestration_Serialize[], AppError>(__TAURI_INVOKE("list_orchestrations")),
+	getOrchestration: (id: string) => typedError<Orchestration_Serialize, AppError>(__TAURI_INVOKE("get_orchestration", { id })),
+	/**
+	 *  Approve or Decline a request that publishes, or answer or decline a
+	 *  question. Only from the orchestration's page.
+	 */
+	decideOrchestrationItem: (id: string, position: number, approve: boolean, answer: string | null) => typedError<null, AppError>(__TAURI_INVOKE("decide_orchestration_item", { id, position, approve, answer })),
+	/**  Raises the caps by as much again as they started at. */
+	allowMoreOrchestration: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("allow_more_orchestration", { id })),
+	stopOrchestration: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("stop_orchestration", { id })),
 	/**  Agent runs going and waiting, with why each waits. */
 	runQueue: () => typedError<Queue, AppError>(__TAURI_INVOKE("run_queue")),
 	setRunLimits: (limits: RunLimits) => typedError<null, AppError>(__TAURI_INVOKE("set_run_limits", { limits })),
@@ -395,6 +411,11 @@ export type AgentDef_Deserialize = {
 	 *  `field: value` lines at the top of the report.
 	 */
 	reportFields?: string[],
+	/**
+	 *  Other tools it may have DevSpace run, and its limits, when it's
+	 *  started as an orchestration.
+	 */
+	orchestrates?: Orchestrates_Deserialize | null,
 };
 
 /**  An agent's `agent.json`. */
@@ -464,6 +485,11 @@ export type AgentDef_Serialize = {
 	 *  `field: value` lines at the top of the report.
 	 */
 	reportFields: string[],
+	/**
+	 *  Other tools it may have DevSpace run, and its limits, when it's
+	 *  started as an orchestration.
+	 */
+	orchestrates?: Orchestrates_Serialize,
 };
 
 export type AgentEstimate = AgentEstimate_Serialize | AgentEstimate_Deserialize;
@@ -1243,6 +1269,55 @@ export type HistoryStats = {
 /**  One input value from the Run form. */
 export type InputValue = boolean | number | null | string | string[];
 
+/**  One thing in an orchestration: an orchestrator run, or a request. */
+export type Item = Item_Serialize | Item_Deserialize;
+
+export type ItemKind = 
+/**  One of the orchestrator's own runs: the first, then one per round. */
+"orchestrator" | "run" | "ask";
+
+export type ItemStatus = "pending" | 
+/**  A tool that publishes: waits for Approve. */
+"approval" | 
+/**  A question: waits for an answer. */
+"question" | 
+/**  Past the orchestration's caps: waits for Allow more. */
+"cap" | "running" | "done" | "failed" | 
+/**  Not on the orchestrator's list, or its inputs don't pass. */
+"refused" | "answered" | "declined";
+
+/**  One thing in an orchestration: an orchestrator run, or a request. */
+export type Item_Deserialize = {
+	position: number,
+	round: number,
+	kind: ItemKind,
+	/**  `project/tool`, for runs. */
+	tool?: string | null,
+	inputs?: RunInputs_Deserialize | null,
+	why?: string | null,
+	question?: string | null,
+	status: ItemStatus,
+	reason?: string | null,
+	runId?: string | null,
+	answer?: string | null,
+};
+
+/**  One thing in an orchestration: an orchestrator run, or a request. */
+export type Item_Serialize = {
+	position: number,
+	round: number,
+	kind: ItemKind,
+	/**  `project/tool`, for runs. */
+	tool: string | null,
+	inputs: RunInputs_Serialize | null,
+	why: string | null,
+	question: string | null,
+	status: ItemStatus,
+	reason: string | null,
+	runId: string | null,
+	answer: string | null,
+};
+
 export type JsonView = JsonView_Serialize | JsonView_Deserialize;
 
 export type JsonView_Deserialize = {
@@ -1445,6 +1520,94 @@ export type Offer_Serialize = {
 	allowed: boolean,
 	/**  Something to know before allowing it. */
 	caution: string | null,
+};
+
+/**  What an orchestrator may ask for. */
+export type Orchestrates = Orchestrates_Serialize | Orchestrates_Deserialize;
+
+/**  What an orchestrator may ask for. */
+export type Orchestrates_Deserialize = {
+	/**  The tools it may ask DevSpace to run, as `project/tool`. */
+	tools?: string[],
+	/**  Most runs it may start in one orchestration before waiting for you. */
+	maxSpawns?: number,
+	/**
+	 *  Most it may spend (its own sessions and the runner agents it starts)
+	 *  before waiting for you, in US dollars.
+	 */
+	maxCostUsd?: number | null,
+};
+
+/**  What an orchestrator may ask for. */
+export type Orchestrates_Serialize = {
+	/**  The tools it may ask DevSpace to run, as `project/tool`. */
+	tools: string[],
+	/**  Most runs it may start in one orchestration before waiting for you. */
+	maxSpawns: number,
+	/**
+	 *  Most it may spend (its own sessions and the runner agents it starts)
+	 *  before waiting for you, in US dollars.
+	 */
+	maxCostUsd: number | null,
+};
+
+export type Orchestration = Orchestration_Serialize | Orchestration_Deserialize;
+
+export type OrchestrationStatus = "running" | 
+/**  Something waits for the user: an approval, an answer, or the caps. */
+"waiting" | "finished" | "failed" | "stopped";
+
+export type Orchestration_Deserialize = {
+	id: string,
+	projectId: string,
+	agentId: string,
+	inputs: RunInputs_Deserialize,
+	/**  The tools it may ask for, as `project/tool`. */
+	tools: string[],
+	status: OrchestrationStatus,
+	reason?: string | null,
+	sessionId?: string | null,
+	maxSpawns: number,
+	maxCostUsd: number | null,
+	createdAt: string,
+	endedAt?: string | null,
+	items: Item_Deserialize[],
+};
+
+export type Orchestration_Serialize = {
+	id: string,
+	projectId: string,
+	agentId: string,
+	inputs: RunInputs_Serialize,
+	/**  The tools it may ask for, as `project/tool`. */
+	tools: string[],
+	status: OrchestrationStatus,
+	reason: string | null,
+	sessionId: string | null,
+	maxSpawns: number,
+	maxCostUsd: number | null,
+	createdAt: string,
+	endedAt: string | null,
+	items: Item_Serialize[],
+};
+
+/**  A runner agent that can be started as an orchestration. */
+export type Orchestrator = Orchestrator_Serialize | Orchestrator_Deserialize;
+
+/**  A runner agent that can be started as an orchestration. */
+export type Orchestrator_Deserialize = {
+	projectId: string,
+	agentId: string,
+	name: string,
+	orchestrates: Orchestrates_Deserialize,
+};
+
+/**  A runner agent that can be started as an orchestration. */
+export type Orchestrator_Serialize = {
+	projectId: string,
+	agentId: string,
+	name: string,
+	orchestrates: Orchestrates_Serialize,
 };
 
 export type Output = {

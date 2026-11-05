@@ -31,6 +31,8 @@ export function InputFields({
   errors: Record<string, string>;
   onChange: (section: "params" | "env", name: string, value: InputValue) => void;
 }) {
+  // Set by an orchestration's coordinator, never by hand.
+  const env = tool.env.filter((p) => !p.name.startsWith("DEVSPACE_"));
   return (
     <>
       {tool.params.length > 0 && (
@@ -49,9 +51,9 @@ export function InputFields({
         </Fieldset>
       )}
 
-      {tool.env.length > 0 && (
+      {env.length > 0 && (
         <Fieldset title="Environment">
-          {tool.env.map((p) => (
+          {env.map((p) => (
             <Field
               key={p.name}
               param={p}

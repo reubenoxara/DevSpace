@@ -100,11 +100,44 @@ pub struct AgentDef {
     /// `field: value` lines at the top of the report.
     #[serde(default)]
     pub report_fields: Vec<String>,
+    /// Other tools it may have DevSpace run, and its limits, when it's
+    /// started as an orchestration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orchestrates: Option<Orchestrates>,
 }
 
 fn default_max_turns() -> u32 {
     40
 }
+
+/// What an orchestrator may ask for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Orchestrates {
+    /// The tools it may ask DevSpace to run, as `project/tool`.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    /// Most runs it may start in one orchestration before waiting for you.
+    #[serde(default = "default_max_spawns")]
+    pub max_spawns: u32,
+    /// Most it may spend (its own sessions and the runner agents it starts)
+    /// before waiting for you, in US dollars.
+    #[serde(default = "default_max_cost")]
+    pub max_cost_usd: f64,
+}
+
+fn default_max_spawns() -> u32 {
+    5
+}
+
+fn default_max_cost() -> f64 {
+    5.0
+}
+
+/// Variables an orchestration's coordinator sets on its orchestrator's runs.
+pub const ORCHESTRATION_ENV: &str = "DEVSPACE_ORCHESTRATION";
+pub const RESUME_SESSION_ENV: &str = "DEVSPACE_RESUME_SESSION";
+pub const RESUME_MESSAGE_ENV: &str = "DEVSPACE_RESUME_MESSAGE";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -632,6 +665,13 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
     dry.description = Some(
         "Fetch the ticket and prepare the worktree and settings, but don't start the agent.".into(),
     );
+    let mut env = vec![dry];
+    if agent.def.orchestrates.is_some() {
+        // Set by an orchestration's coordinator; the Run form hides them.
+        for name in [ORCHESTRATION_ENV, RESUME_SESSION_ENV, RESUME_MESSAGE_ENV] {
+            env.push(param(name, ParamType::String, name, false));
+        }
+    }
     Tool {
         id: agent.id.clone(),
         name: agent.def.name.clone(),
@@ -640,7 +680,7 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         command,
         cwd: None,
         params,
-        env: vec![dry],
+        env,
         set_env: Default::default(),
         interactive: false,
         confirm: None,

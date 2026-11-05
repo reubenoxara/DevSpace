@@ -292,7 +292,7 @@ pub fn spawn(
 
 /// Holds the pipeline run's lock, waiting up to `wait` for another
 /// coordinator to let go of it.
-fn lock(path: &Path, wait: Duration) -> Option<fs::File> {
+pub(crate) fn lock(path: &Path, wait: Duration) -> Option<fs::File> {
     let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
