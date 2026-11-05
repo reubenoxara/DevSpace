@@ -5,6 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAppInfo } from "@/lib/queries";
 import { HistoryCard } from "./HistoryCard";
 import { NotificationsCard } from "./NotificationsCard";
+import { RunLimitsCard } from "./RunLimitsCard";
 import { ShellEnvCard } from "./ShellEnvCard";
 import { WorkspacesCard } from "./WorkspacesCard";
 
@@ -14,6 +15,7 @@ export function SettingsPage() {
       <div className="flex flex-col gap-6">
         <WorkspacesCard />
         <ShellEnvCard />
+        <RunLimitsCard />
         <NotificationsCard />
         <HistoryCard />
         <AboutCard />

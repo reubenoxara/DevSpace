@@ -156,4 +156,11 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX pipeline_steps_by_run ON pipeline_steps (run_id);
     "#,
+    // 8: agent runs wait for a slot (the Claude account they use, or NULL
+    // for runs that never wait), and pipeline runs started together as
+    // lanes share a batch
+    r#"
+    ALTER TABLE runs ADD COLUMN slot TEXT;
+    ALTER TABLE pipeline_runs ADD COLUMN batch_id TEXT;
+    "#,
 ];

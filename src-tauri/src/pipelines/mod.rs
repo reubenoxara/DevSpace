@@ -595,6 +595,8 @@ pub struct PipelineRun {
     pub status: PipelineStatus,
     pub created_at: String,
     pub ended_at: Option<String>,
+    /// Shared by the lanes started together, one per value of an input.
+    pub batch_id: Option<String>,
     pub steps: Vec<StepState>,
 }
 
@@ -604,16 +606,18 @@ pub fn create_run(
     pipeline_id: &str,
     def: &PipelineDef,
     inputs: &BTreeMap<String, String>,
+    batch_id: Option<&str>,
 ) -> rusqlite::Result<String> {
     let id = crate::runs::new_id();
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "INSERT INTO pipeline_runs (id, pipeline_id, definition, inputs, status) VALUES (?1, ?2, ?3, ?4, 'running')",
+        "INSERT INTO pipeline_runs (id, pipeline_id, definition, inputs, status, batch_id) VALUES (?1, ?2, ?3, ?4, 'running', ?5)",
         params![
             id,
             pipeline_id,
             serde_json::to_string(def).unwrap_or_default(),
-            serde_json::to_string(inputs).unwrap_or_default()
+            serde_json::to_string(inputs).unwrap_or_default(),
+            batch_id
         ],
     )?;
     for (i, s) in def.steps.iter().enumerate() {
@@ -647,7 +651,7 @@ fn steps_of(conn: &Connection, run_id: &str) -> rusqlite::Result<Vec<StepState>>
 pub fn get_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<PipelineRun>> {
     let row = conn
         .query_row(
-            "SELECT id, pipeline_id, definition, inputs, status, created_at, ended_at
+            "SELECT id, pipeline_id, definition, inputs, status, created_at, ended_at, batch_id
              FROM pipeline_runs WHERE id = ?1",
             [id],
             |r| {
@@ -659,11 +663,12 @@ pub fn get_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<PipelineR
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
                     r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((id, pipeline_id, def, inputs, status, created_at, ended_at)) = row else {
+    let Some((id, pipeline_id, def, inputs, status, created_at, ended_at, batch_id)) = row else {
         return Ok(None);
     };
     let steps = steps_of(conn, &id)?;
@@ -675,6 +680,7 @@ pub fn get_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<PipelineR
         status: PipelineStatus::parse(&status),
         created_at,
         ended_at,
+        batch_id,
         steps,
     }))
 }
@@ -700,6 +706,38 @@ pub fn list_runs(
         }
     }
     Ok(out)
+}
+
+/// The lanes started together, oldest first.
+pub fn batch(conn: &Connection, batch_id: &str) -> rusqlite::Result<Vec<PipelineRun>> {
+    let ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM pipeline_runs WHERE batch_id = ?1 ORDER BY created_at, id")?;
+        stmt.query_map([batch_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut out = Vec::new();
+    for id in ids {
+        if let Some(r) = get_run(conn, &id)? {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+/// One value per lane: an input's value split at commas and spaces.
+pub fn lane_values(value: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for v in value
+        .split([',', ' ', '\n'])
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        if !out.iter().any(|o| o == v) {
+            out.push(v.to_string());
+        }
+    }
+    out
 }
 
 pub fn set_status(conn: &Connection, id: &str, status: PipelineStatus) -> rusqlite::Result<()> {
@@ -917,6 +955,10 @@ mod tests {
             "{triage.cause}: triage gave no cause."
         );
         assert_eq!(placeholders("a {x.y} {z}"), vec![("x".into(), "y".into())]);
+        assert_eq!(
+            lane_values("DE-1, DE-2 DE-1\nDE-3"),
+            ["DE-1", "DE-2", "DE-3"]
+        );
     }
 
     #[test]

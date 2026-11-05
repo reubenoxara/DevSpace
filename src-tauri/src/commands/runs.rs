@@ -316,3 +316,32 @@ fn run_log_path(app: &AppHandle, id: &str) -> AppResult<PathBuf> {
     }
     Ok(path)
 }
+
+/// Agent runs going and waiting, with why each waits.
+#[tauri::command]
+#[specta::specta]
+pub fn run_queue(app: AppHandle) -> AppResult<runs::slots::Queue> {
+    let conn = app.state::<Db>();
+    let conn = conn.lock()?;
+    runs::reconcile(&conn)?;
+    Ok(runs::slots::queue(&conn)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_run_limits(app: AppHandle, limits: runs::slots::RunLimits) -> AppResult<()> {
+    if limits.agents > 50 || limits.per_account > 50 {
+        return Err(AppError::Invalid("Keep the limits to 50 or fewer.".into()));
+    }
+    Ok(runs::slots::set_limits(
+        &*app.state::<Db>().lock()?,
+        &limits,
+    )?)
+}
+
+/// Lets an account's queued runs start before its rate limit resets.
+#[tauri::command]
+#[specta::specta]
+pub fn resume_account(app: AppHandle, account: String) -> AppResult<()> {
+    Ok(runs::slots::resume(&*app.state::<Db>().lock()?, &account)?)
+}

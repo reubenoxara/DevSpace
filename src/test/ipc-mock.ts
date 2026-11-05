@@ -21,6 +21,8 @@ import type {
   Evaluation,
   EvaluationView,
   PipelineView,
+  Queue,
+  RunLimits,
   PipelineDef,
   PipelineRun,
   PipelineRunView,
@@ -151,7 +153,15 @@ export const ipc = {
   getPipeline: vi.fn<(id: string) => Promise<PipelineView>>(),
   savePipeline: vi.fn<(id: string | null, def: PipelineDef) => Promise<PipelineView>>(),
   deletePipeline: vi.fn<(id: string) => Promise<null>>(),
-  startPipeline: vi.fn<(id: string, inputs: Record<string, string>) => Promise<PipelineRun>>(),
+  startPipeline:
+    vi.fn<
+      (id: string, inputs: Record<string, string>, lanes: string | null) => Promise<PipelineRun>
+    >(),
+  continueLanes: vi.fn<(batchId: string) => Promise<number>>(),
+  pipelineLanes: vi.fn<(batchId: string) => Promise<PipelineRun[]>>(),
+  runQueue: vi.fn<() => Promise<Queue>>(),
+  setRunLimits: vi.fn<(limits: RunLimits) => Promise<null>>(),
+  resumeAccount: vi.fn<(account: string) => Promise<null>>(),
   listPipelineRuns: vi.fn<(pipelineId: string | null) => Promise<PipelineRun[]>>(),
   pipelineRunView: vi.fn<(id: string) => Promise<PipelineRunView>>(),
   continuePipelineStep: vi.fn<(runId: string, stepId: string) => Promise<null>>(),
@@ -300,6 +310,16 @@ export function resetIpc() {
   ipc.savePipeline.mockReset();
   ipc.deletePipeline.mockReset().mockResolvedValue(null);
   ipc.startPipeline.mockReset();
+  ipc.continueLanes.mockReset().mockResolvedValue(0);
+  ipc.pipelineLanes.mockReset().mockResolvedValue([]);
+  ipc.runQueue.mockReset().mockResolvedValue({
+    limits: { agents: 3, perAccount: 2 },
+    running: 0,
+    queued: [],
+    paused: {},
+  });
+  ipc.setRunLimits.mockReset().mockResolvedValue(null);
+  ipc.resumeAccount.mockReset().mockResolvedValue(null);
   ipc.listPipelineRuns.mockReset().mockResolvedValue([]);
   ipc.pipelineRunView.mockReset();
   ipc.continuePipelineStep.mockReset().mockResolvedValue(null);

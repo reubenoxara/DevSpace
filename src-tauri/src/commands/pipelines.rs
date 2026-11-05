@@ -111,13 +111,17 @@ pub fn delete_pipeline(app: AppHandle, id: String) -> AppResult<()> {
 
 #[tauri::command]
 #[specta::specta]
+/// Starts a pipeline. With `lanes` naming an input, one pipeline run starts
+/// per value of that input (split at commas and spaces), each with its own
+/// gates, sharing a batch; the first is returned.
 pub fn start_pipeline(
     app: AppHandle,
     id: String,
     inputs: BTreeMap<String, String>,
+    lanes: Option<String>,
 ) -> AppResult<PipelineRun> {
     let projects = projects(&app)?;
-    let run_id = {
+    let run_ids = {
         let conn = app.state::<Db>();
         let conn = conn.lock()?;
         let p = pipelines::get(&conn, &id)?
@@ -140,11 +144,79 @@ pub fn start_pipeline(
             .filter(|(k, _)| v.def.inputs.iter().any(|i| &i.name == k))
             .map(|(k, v)| (k, v.trim().to_string()))
             .collect();
-        pipelines::create_run(&conn, &id, &v.def, &inputs)?
+        let values = match &lanes {
+            Some(name) => {
+                if !v.def.inputs.iter().any(|i| &i.name == name) {
+                    return Err(AppError::Invalid(format!(
+                        "The pipeline has no input {name}."
+                    )));
+                }
+                pipelines::lane_values(inputs.get(name).map_or("", String::as_str))
+            }
+            None => vec![],
+        };
+        if values.len() > 20 {
+            return Err(AppError::Invalid("At most 20 lanes at once.".into()));
+        }
+        match (&lanes, values.len()) {
+            (Some(name), n) if n > 1 => {
+                let batch = crate::runs::new_id();
+                let mut ids = Vec::new();
+                for value in values {
+                    let mut lane = inputs.clone();
+                    lane.insert(name.clone(), value);
+                    ids.push(pipelines::create_run(
+                        &conn,
+                        &id,
+                        &v.def,
+                        &lane,
+                        Some(&batch),
+                    )?);
+                }
+                ids
+            }
+            _ => vec![pipelines::create_run(&conn, &id, &v.def, &inputs, None)?],
+        }
     };
-    spawn(&app, &run_id)?;
-    pipelines::get_run(&*app.state::<Db>().lock()?, &run_id)?
-        .ok_or_else(|| AppError::NotFound(format!("pipeline run {run_id}")))
+    for run_id in &run_ids {
+        spawn(&app, run_id)?;
+    }
+    let first = &run_ids[0];
+    pipelines::get_run(&*app.state::<Db>().lock()?, first)?
+        .ok_or_else(|| AppError::NotFound(format!("pipeline run {first}")))
+}
+
+/// Continue on every waiting step of the lanes started with this one: the
+/// lanes that passed their earlier steps. Returns how many continued.
+#[tauri::command]
+#[specta::specta]
+pub fn continue_lanes(app: AppHandle, batch_id: String) -> AppResult<u32> {
+    let lanes = pipelines::batch(&*app.state::<Db>().lock()?, &batch_id)?;
+    let mut n = 0;
+    for lane in lanes {
+        let mut any = false;
+        for s in lane
+            .steps
+            .iter()
+            .filter(|s| s.status == StepStatus::Waiting)
+        {
+            if pipelines::continue_step(&*app.state::<Db>().lock()?, &lane.id, &s.step_id)? {
+                n += 1;
+                any = true;
+            }
+        }
+        if any {
+            spawn(&app, &lane.id)?;
+        }
+    }
+    Ok(n)
+}
+
+/// The lanes started with a pipeline run, oldest first.
+#[tauri::command]
+#[specta::specta]
+pub fn pipeline_lanes(app: AppHandle, batch_id: String) -> AppResult<Vec<PipelineRun>> {
+    Ok(pipelines::batch(&*app.state::<Db>().lock()?, &batch_id)?)
 }
 
 #[tauri::command]

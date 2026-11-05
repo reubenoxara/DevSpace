@@ -130,6 +130,7 @@ describe("Pipeline editor", () => {
       status: "running",
       createdAt: "2026-11-05T10:00:00.000Z",
       endedAt: null,
+      batchId: null,
       steps: [],
     });
     ipc.pipelineRunView.mockResolvedValue(runView());
@@ -139,7 +140,11 @@ describe("Pipeline editor", () => {
     await user.type(within(dialog).getByLabelText("Client *"), "FP_BAU");
     await user.type(within(dialog).getByLabelText("Ticket *"), "DE-1");
     await user.click(within(dialog).getByRole("button", { name: "Start" }));
-    expect(ipc.startPipeline).toHaveBeenCalledWith("p1", { client: "FP_BAU", ticket: "DE-1" });
+    expect(ipc.startPipeline).toHaveBeenCalledWith(
+      "p1",
+      { client: "FP_BAU", ticket: "DE-1" },
+      null,
+    );
     expect(await screen.findByRole("complementary", { name: "Step pickup" })).toBeInTheDocument();
   });
 });
@@ -153,6 +158,7 @@ const runView = (): PipelineRunView => ({
     status: "waiting",
     createdAt: "2026-11-05T10:00:00.000Z",
     endedAt: null,
+    batchId: null,
     steps: [
       {
         stepId: "triage",
@@ -228,6 +234,38 @@ describe("Pipeline run", () => {
     await user.click(within(panel).getByRole("button", { name: "Skip" }));
     expect(ipc.skipPipelineStep).toHaveBeenCalledWith("r1", "pickup");
     expect(screen.queryByRole("button", { name: "Stop pipeline" })).toBeNull();
+  });
+});
+
+describe("Lanes", () => {
+  it("lists the lanes started together and continues every waiting one", async () => {
+    const user = userEvent.setup();
+    const v = runView();
+    v.run.batchId = "b1";
+    const lane = (id: string, ticket: string, waiting: boolean) => ({
+      ...v.run,
+      id,
+      inputs: { client: "FP_BAU", ticket },
+      status: waiting ? ("waiting" as const) : ("finished" as const),
+      steps: v.run.steps.map((s) =>
+        s.stepId === "pickup"
+          ? { ...s, status: waiting ? ("waiting" as const) : ("notRun" as const) }
+          : s,
+      ),
+    });
+    ipc.pipelineRunView.mockResolvedValue(v);
+    ipc.pipelineLanes.mockResolvedValue([
+      lane("r1", "DE-1", true),
+      lane("r2", "DE-2", true),
+      lane("r3", "DE-3", false),
+    ]);
+    ipc.continueLanes.mockResolvedValue(2);
+    renderApp("/pipelines/runs/r1");
+    const lanes = await screen.findByRole("region", { name: "Lanes" });
+    expect(within(lanes).getAllByRole("listitem")).toHaveLength(3);
+    expect(lanes).toHaveTextContent("Waiting before pickup");
+    await user.click(within(lanes).getByRole("button", { name: "Continue all 2 waiting" }));
+    expect(ipc.continueLanes).toHaveBeenCalledWith("b1");
   });
 });
 

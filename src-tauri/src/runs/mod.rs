@@ -7,6 +7,7 @@ pub mod launch;
 pub mod pipe;
 pub mod redact;
 pub mod runner;
+pub mod slots;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

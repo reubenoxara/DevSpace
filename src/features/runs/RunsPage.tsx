@@ -1,4 +1,5 @@
 import { useSearchParams } from "react-router";
+import { QueueStrip } from "./QueueStrip";
 import { Page } from "@/components/ui/page";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentSessions } from "@/features/agents/AgentSessions";
@@ -34,6 +35,7 @@ export function RunsPage() {
           <TabsTrigger value="spend">Spend</TabsTrigger>
         </TabsList>
         <TabsContent value="runs">
+          <QueueStrip />
           <RunHistory
             emptyTitle="No runs yet"
             emptyDescription="Runs started from the app, the menu bar or a schedule will show up here with their logs."

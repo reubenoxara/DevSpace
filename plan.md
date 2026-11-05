@@ -480,12 +480,20 @@ Built (2026-11-05, on the `phase-13-pipelines` branch, while the user was away; 
 
 ### Phase 14: Parallel work
 
-- [ ] Lanes: a pipeline given several tickets runs one lane per ticket, each with its own gates; **Continue all that passed** only on the pipeline run page, beside each lane's report summary
-- [ ] Settings: most agent runs at once (default 3) and per Claude account (default 2)
-- [ ] When a run's log shows a rate-limit rejection, no new runs start on that account until the reset time the event gives ("Paused until 14:20")
-- [ ] The queue on the Runs page and in the menu bar ("2 running · 3 queued"), with reorder and cancel
+- [x] Lanes: a pipeline given several tickets runs one lane per ticket, each with its own gates; **Continue all that passed** only on the pipeline run page, beside each lane's report summary
+- [x] Settings: most agent runs at once (default 3) and per Claude account (default 2)
+- [x] When a run's log shows a rate-limit rejection, no new runs start on that account until the reset time the event gives ("Paused until 14:20")
+- [x] The queue on the Runs page and in the menu bar ("2 running · 3 queued"), with reorder and cancel
 
 **Done when:** five tickets through "Bug to draft PR" with a cap of three queue and finish in order, and a rate-limit rejection pauses only that account.
+
+Built (2026-11-05, on the `phase-14-parallel` branch, while the user was away; not yet run on the real tools):
+
+- **Slots** (`runs::slots`, migration 8 adds `runs.slot`): a run of an agent tool (`kind: agent`: hand-written agents and runner agents) gets the Claude account it uses as its slot: its `CLAUDE_ACCOUNT` input, else the client's settings, else `default`. Scripts get none and never wait. The runner, before starting the tool, waits as `queued` (checking every 2 s, writing why to the run's output once per change) until its run is among the first that fit **most agent runs at once** (default 3) and **per account** (default 2), in the order runs were started, and its account isn't paused. Every waiting runner works the order out the same way from the database, so two deciding at once agree. A stop while queued cancels it. A runner test checks a queued run waits for a busy slot and starts when it frees.
+- **Rate limits**: agent mode watches Claude Code's `rate_limit_event` lines; a `rejected` one is printed and its `resetsAt` written to the run's folder (`rate-limit.json`); the runner then pauses that account (setting `rateLimitPauses`) and its queued runs wait until the reset ("Paused: the work account hit its rate limit; it resets at …"), with **Resume now** on the Runs page. Only runner agents are watched: hand-written agents' logs live in their own folders and aren't read for this yet.
+- **Queue**: the Runs page shows "2 running · 3 queued" while anything waits or is paused, each queued run's reason, and Cancel; the menu bar's header says the same, and queued runs read "· queued". Settings has **Agent runs at once** (0 for no limit). Reordering the queue wasn't built.
+- **Lanes** (migration 8 adds `pipeline_runs.batch_id`): the pipeline Run dialog's **Lanes** picks an input; its values (split at commas and spaces, up to 20) each start their own pipeline run, sharing a batch. A lane's run page lists the batch's lanes with where each is, and **Continue all N waiting** (only there) continues every waiting gate in the batch. Each lane's report summary isn't shown beside it; open the lane for that.
+- Evaluate's comparisons and pipelines go through the same queue, since their runs start through `runs::launch::start`.
 
 ### Phase 15: Orchestrators that spawn runs
 

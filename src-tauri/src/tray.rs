@@ -221,16 +221,26 @@ fn menu(app: &AppHandle, state: &State) -> tauri::Result<Menu<Wry>> {
     let separator = || PredefinedMenuItem::separator(app);
 
     if !state.running.is_empty() {
+        let queued = state
+            .running
+            .iter()
+            .filter(|r| r.status == RunStatus::Queued)
+            .count();
+        let header = match queued {
+            0 => "Running".to_string(),
+            q => format!("{} running · {q} queued", state.running.len() - q),
+        };
         menu.append(&MenuItem::with_id(
             app,
             "h-running",
-            "Running",
+            header,
             false,
             None::<&str>,
         )?)?;
         for run in &state.running {
             let label = match run.started_at.as_deref().and_then(elapsed) {
                 Some(e) => format!("{} · {e}", run.tool_name),
+                None if run.status == RunStatus::Queued => format!("{} · queued", run.tool_name),
                 None => format!("{} · starting", run.tool_name),
             };
             let open =

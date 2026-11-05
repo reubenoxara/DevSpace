@@ -30,6 +30,9 @@ import {
   type EvaluationView_Serialize,
   type PairView_Serialize,
   type PipelineView_Serialize,
+  type Queue as QueueType,
+  type QueuedRun as QueuedRunType,
+  type RunLimits,
   type PipelineDef_Serialize,
   type PipelineRun_Serialize,
   type PipelineRunView_Serialize,
@@ -187,8 +190,13 @@ export const ipc = {
   getPipeline: (id: string) => unwrap(commands.getPipeline(id)),
   savePipeline: (id: string | null, def: PipelineDef) => unwrap(commands.savePipeline(id, def)),
   deletePipeline: (id: string) => unwrap(commands.deletePipeline(id)),
-  startPipeline: (id: string, inputs: Record<string, string>) =>
-    unwrap(commands.startPipeline(id, inputs)),
+  startPipeline: (id: string, inputs: Record<string, string>, lanes: string | null) =>
+    unwrap(commands.startPipeline(id, inputs, lanes)),
+  continueLanes: (batchId: string) => unwrap(commands.continueLanes(batchId)),
+  pipelineLanes: (batchId: string) => unwrap(commands.pipelineLanes(batchId)),
+  runQueue: () => unwrap(commands.runQueue()),
+  setRunLimits: (limits: RunLimits) => unwrap(commands.setRunLimits(limits)),
+  resumeAccount: (account: string) => unwrap(commands.resumeAccount(account)),
   listPipelineRuns: (pipelineId: string | null) => unwrap(commands.listPipelineRuns(pipelineId)),
   pipelineRunView: (id: string) => unwrap(commands.pipelineRunView(id)),
   continuePipelineStep: (runId: string, stepId: string) =>
@@ -357,6 +365,9 @@ export type Evaluation = Evaluation_Serialize;
 export type EvaluationView = EvaluationView_Serialize;
 export type PairView = PairView_Serialize;
 export type PipelineView = PipelineView_Serialize;
+export type Queue = QueueType;
+export type QueuedRun = QueuedRunType;
+export type { RunLimits };
 export type PipelineDef = PipelineDef_Serialize;
 export type PipelineRun = PipelineRun_Serialize;
 export type PipelineRunView = PipelineRunView_Serialize;

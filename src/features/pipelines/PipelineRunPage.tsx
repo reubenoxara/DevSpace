@@ -9,7 +9,7 @@ import { formatRelative } from "@/features/runs/format";
 import { ipc, type PipelineRunView, type PipelineStepView, type StepState } from "@/lib/ipc";
 import { PipelineCanvas } from "./PipelineCanvas";
 import { pipelineStatus, stepStatus } from "./model";
-import { usePipelineRun } from "./queries";
+import { usePipelineLanes, usePipelineRun } from "./queries";
 
 export function PipelineRunCrumb() {
   const { id = "" } = useParams();
@@ -84,6 +84,7 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
     >
       <div className="flex flex-col gap-6">
         {error && <p className="text-sm text-error">{error}</p>}
+        {run.batchId && <Lanes batchId={run.batchId} current={run.id} act={act} />}
         <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-4">
           <PipelineCanvas
             steps={run.def.steps}
@@ -107,6 +108,57 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
         </div>
       </div>
     </Page>
+  );
+}
+
+/** The lanes started with this run: one per ticket, each with its own gates. */
+function Lanes({
+  batchId,
+  current,
+  act,
+}: {
+  batchId: string;
+  current: string;
+  act: (p: Promise<unknown>) => void;
+}) {
+  const lanes = usePipelineLanes(batchId);
+  if (!lanes.data?.length) return null;
+  const waiting = lanes.data.filter((l) => l.steps.some((s) => s.status === "waiting"));
+  return (
+    <section aria-label="Lanes" className="flex flex-col gap-2">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-medium">Lanes</h2>
+        {waiting.length > 0 && (
+          <Button
+            size="sm"
+            variant="primary"
+            className="ml-auto"
+            onClick={() => act(ipc.continueLanes(batchId).then(() => lanes.refetch()))}
+          >
+            Continue all {waiting.length} waiting
+          </Button>
+        )}
+      </div>
+      <ul className="divide-y divide-border rounded-md border border-border text-[13px]">
+        {lanes.data.map((lane) => {
+          const s = pipelineStatus(lane.status);
+          const gate = lane.steps.find((x) => x.status === "waiting");
+          const last = [...lane.steps].reverse().find((x) => x.status === "succeeded");
+          return (
+            <li key={lane.id} className="flex items-center gap-4 px-3 py-2">
+              <Link to={`/pipelines/runs/${lane.id}`} className="font-mono">
+                {Object.values(lane.inputs).join(" · ") || lane.id}
+              </Link>
+              {lane.id === current && <span className="text-xs text-fg-muted">this lane</span>}
+              <span className="text-xs text-fg-muted">
+                {gate ? `Waiting before ${gate.stepId}` : last ? `Last done: ${last.stepId}` : ""}
+              </span>
+              <StatusDot className="ml-auto" status={s.status} label={s.label} />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

@@ -558,7 +558,7 @@ mod tests {
             value: "L".into(),
         });
         let inputs = BTreeMap::from([("ticket".to_string(), "DE-1".to_string())]);
-        let id = create_run(&conn, "pl", &d, &inputs).unwrap();
+        let id = create_run(&conn, "pl", &d, &inputs, None).unwrap();
 
         assert!(!tick(&conn, &id, &mut fake).unwrap());
         assert_eq!(fake.started.len(), 1);
@@ -638,7 +638,7 @@ mod tests {
             op: ConditionOp::Is,
             value: "S".into(),
         });
-        let id = create_run(&conn, "pl", &d, &BTreeMap::new()).unwrap();
+        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
         tick(&conn, &id, &mut fake).unwrap();
         finish(
             &mut fake,
@@ -670,6 +670,7 @@ mod tests {
             "pl",
             &def(vec![step("a", &[], &[]), step("b", &["a"], &[])]),
             &BTreeMap::new(),
+            None,
         )
         .unwrap();
         tick(&conn, &id, &mut fake).unwrap();

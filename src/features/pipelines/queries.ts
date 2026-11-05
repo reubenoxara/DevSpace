@@ -39,6 +39,15 @@ export function usePipelineRuns(pipelineId: string | null) {
   });
 }
 
+export function usePipelineLanes(batchId: string | null) {
+  return useQuery({
+    queryKey: ["pipelineLanes", batchId ?? ""],
+    queryFn: () => ipc.pipelineLanes(batchId!),
+    enabled: !!batchId,
+    refetchInterval: (q) => (q.state.data?.some((r) => r.status === "running") ? 3000 : false),
+  });
+}
+
 export function usePipelineRun(id: string) {
   return useQuery({
     queryKey: pipelineKeys.run(id),

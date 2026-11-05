@@ -99,6 +99,12 @@ pub fn start(
         },
     )?;
 
+    if let Some(slot) =
+        super::slots::account_for(project, manifest, tool, &inputs, client.as_deref())
+    {
+        super::slots::set_slot(conn, &id, &slot)?;
+    }
+
     match spawn_runner(setup, &id, &run_dir) {
         Ok(pid) => super::set_runner_pid(conn, &id, pid)?,
         Err(e) => {

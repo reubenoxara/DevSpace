@@ -610,13 +610,14 @@ function RunPipelineDialog({
   onStarted: (runId: string) => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
+  const [lanes, setLanes] = useState<string>("none");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const start = async () => {
     setBusy(true);
     setError(null);
     try {
-      const run = await ipc.startPipeline(pipeline.id, values);
+      const run = await ipc.startPipeline(pipeline.id, values, lanes === "none" ? null : lanes);
       onStarted(run.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -644,6 +645,30 @@ function RunPipelineDialog({
               />
             </div>
           ))}
+          {pipeline.def.inputs.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="run-lanes">Lanes</Label>
+              <Select value={lanes} onValueChange={setLanes}>
+                <SelectTrigger id="run-lanes" aria-label="Lanes">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">One run</SelectItem>
+                  {pipeline.def.inputs.map((i) => (
+                    <SelectItem key={i.name} value={i.name}>
+                      One lane per {(i.label || i.name).toLowerCase()}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {lanes !== "none" && (
+                <p className="text-xs text-fg-muted">
+                  Separate the values with commas or spaces. Each lane runs on its own, with its own
+                  gates.
+                </p>
+              )}
+            </div>
+          )}
           <p className="text-xs text-fg-muted">
             Each step is a normal run in history. Steps that publish wait for you on the pipeline
             run&apos;s page.

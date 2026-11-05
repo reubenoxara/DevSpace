@@ -31,6 +31,8 @@ pub const RUNNER_ARG: &str = "__run";
 /// How long to wait for the last output after the process exits. Longer only
 /// if a background process it started keeps the terminal open.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
+/// How often a queued agent run checks whether it may start.
+const QUEUE_POLL: Duration = Duration::from_secs(2);
 
 /// Entry point for `DevSpace __run <id> --db <path>`. Returns the exit code.
 pub fn main(args: &[String]) -> i32 {
@@ -94,6 +96,28 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
     if stop.load(Ordering::SeqCst) {
         let _ = super::request_stop(&conn, id);
         return super::mark_ended(&conn, id, None, None).map_err(|e| e.to_string());
+    }
+
+    // An agent run waits, queued, until it fits the limits on agent runs
+    // at once and per account, and its account isn't paused.
+    let mut said = String::new();
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            let _ = super::request_stop(&conn, id);
+            return super::mark_ended(&conn, id, None, None).map_err(|e| e.to_string());
+        }
+        let decision = super::slots::now(&conn)
+            .and_then(|now| super::slots::decide(&conn, id, &now))
+            .unwrap_or(super::slots::Decision::Go);
+        if decision == super::slots::Decision::Go {
+            break;
+        }
+        let message = decision.describe();
+        if message != said {
+            let _ = write!(log, "\x1b[2m{message}\x1b[0m\r\n");
+            said = message;
+        }
+        std::thread::sleep(QUEUE_POLL);
     }
 
     let mut secrets = redact::secrets_from_env(std::env::vars());
@@ -230,6 +254,7 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
         Some(signal) => (None, Some(format!("Ended by {signal}"))),
         None => (Some(status.exit_code() as i32), None),
     };
+    super::slots::after_run(&conn, id, &run_dir);
     super::mark_ended(&conn, id, code, error.as_deref()).map_err(|e| e.to_string())
 }
 
@@ -315,6 +340,42 @@ mod tests {
         )
         .unwrap();
         log
+    }
+
+    #[test]
+    fn an_agent_run_waits_for_a_slot_then_runs() {
+        let f = fixture();
+        script(&f, "go.sh", "echo started");
+        let conn = db::open(&f.db_path).unwrap();
+        runs::slots::set_limits(
+            &conn,
+            &runs::slots::RunLimits {
+                agents: 1,
+                per_account: 1,
+            },
+        )
+        .unwrap();
+        create(&f, "busy", &["true"], &[], &[]);
+        runs::slots::set_slot(&conn, "busy", "work").unwrap();
+        conn.execute("UPDATE runs SET status = 'running' WHERE id = 'busy'", [])
+            .unwrap();
+        let go = f.root.join("go.sh").to_string_lossy().into_owned();
+        let log = create(&f, "next", &[&go], &[], &[]);
+        runs::slots::set_slot(&conn, "next", "home").unwrap();
+
+        let db_path = f.db_path.clone();
+        let waiter = std::thread::spawn(move || execute(&db_path, "next"));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(run(&f, "next").status, RunStatus::Queued);
+        assert!(
+            fs::read_to_string(&log)
+                .unwrap()
+                .contains("1 agent run is going")
+        );
+        conn.execute("UPDATE runs SET status = 'succeeded' WHERE id = 'busy'", [])
+            .unwrap();
+        assert_eq!(waiter.join().unwrap().unwrap(), RunStatus::Succeeded);
+        assert!(fs::read_to_string(&log).unwrap().contains("started"));
     }
 
     fn run(f: &Fixture, id: &str) -> runs::Run {

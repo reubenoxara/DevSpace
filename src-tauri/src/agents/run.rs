@@ -617,6 +617,16 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             let _ = keep_refusals(&outcome.refusals, dir);
         }
     }
+    // The runner pauses the account's queued runs until it resets.
+    if let (Some(resets), Some(dir)) = (outcome.rate_limited, &setup.run_dir)
+        && dir.join("output.log").is_file()
+    {
+        let _ = crate::envfile::write_atomic(
+            &dir.join(crate::runs::slots::RATE_LIMIT_FILE),
+            &serde_json::json!({ "resetsAt": resets }).to_string(),
+            0o600,
+        );
+    }
     if let (Some(r), Workspace::Ticket) = (&repo, def.workspace) {
         let messages = r.commits_since_base(setup, &cwd);
         if mentions_ai(&messages) {
@@ -1481,6 +1491,8 @@ struct Outcome {
     turns: Option<u64>,
     /// `{tool, input}` for each refused call, from the result.
     refusals: Vec<Value>,
+    /// When the account's rate limit resets, if a request was rejected.
+    rate_limited: Option<i64>,
 }
 
 /// Runs Claude Code, logging its `stream-json` and printing each tool call
@@ -1556,6 +1568,7 @@ impl LogLines {
                 cost: None,
                 turns: None,
                 refusals: Vec::new(),
+                rate_limited: None,
             },
             refused_agents: Vec::new(),
         })
@@ -1563,6 +1576,14 @@ impl LogLines {
 
     fn handle(&mut self, line: &str, out: &mut dyn Write) {
         let _ = writeln!(self.file, "{line}");
+        if let Some(resets) = crate::runs::slots::rejected_until(line) {
+            self.outcome.rate_limited = Some(resets);
+            let _ = writeln!(
+                out,
+                "  The account hit its rate limit; it resets at {}.",
+                super::connect::iso_utc(resets)
+            );
+        }
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             let _ = writeln!(out, "{line}");
             return;

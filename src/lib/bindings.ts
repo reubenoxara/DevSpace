@@ -110,6 +110,18 @@ export const commands = {
 	 *  without one, the same client).
 	 */
 	compareWithLastAttempt: (runId: string) => typedError<AttemptComparison_Serialize | null, AppError>(__TAURI_INVOKE("compare_with_last_attempt", { runId })),
+	/**  Agent runs going and waiting, with why each waits. */
+	runQueue: () => typedError<Queue, AppError>(__TAURI_INVOKE("run_queue")),
+	setRunLimits: (limits: RunLimits) => typedError<null, AppError>(__TAURI_INVOKE("set_run_limits", { limits })),
+	/**  Lets an account's queued runs start before its rate limit resets. */
+	resumeAccount: (account: string) => typedError<null, AppError>(__TAURI_INVOKE("resume_account", { account })),
+	/**
+	 *  Continue on every waiting step of the lanes started with this one: the
+	 *  lanes that passed their earlier steps. Returns how many continued.
+	 */
+	continueLanes: (batchId: string) => typedError<number, AppError>(__TAURI_INVOKE("continue_lanes", { batchId })),
+	/**  The lanes started with a pipeline run, oldest first. */
+	pipelineLanes: (batchId: string) => typedError<PipelineRun_Serialize[], AppError>(__TAURI_INVOKE("pipeline_lanes", { batchId })),
 	listPipelines: () => typedError<PipelineView_Serialize[], AppError>(__TAURI_INVOKE("list_pipelines")),
 	getPipeline: (id: string) => typedError<PipelineView_Serialize, AppError>(__TAURI_INVOKE("get_pipeline", { id })),
 	/**
@@ -118,7 +130,12 @@ export const commands = {
 	 */
 	savePipeline: (id: string | null, def: PipelineDef_Deserialize) => typedError<PipelineView_Serialize, AppError>(__TAURI_INVOKE("save_pipeline", { id, def })),
 	deletePipeline: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_pipeline", { id })),
-	startPipeline: (id: string, inputs: { [key in string]: string }) => typedError<PipelineRun_Serialize, AppError>(__TAURI_INVOKE("start_pipeline", { id, inputs })),
+	/**
+	 *  Starts a pipeline. With `lanes` naming an input, one pipeline run starts
+	 *  per value of that input (split at commas and spaces), each with its own
+	 *  gates, sharing a batch; the first is returned.
+	 */
+	startPipeline: (id: string, inputs: { [key in string]: string }, lanes: string | null) => typedError<PipelineRun_Serialize, AppError>(__TAURI_INVOKE("start_pipeline", { id, inputs, lanes })),
 	listPipelineRuns: (pipelineId: string | null) => typedError<PipelineRun_Serialize[], AppError>(__TAURI_INVOKE("list_pipeline_runs", { pipelineId })),
 	pipelineRunView: (id: string) => typedError<PipelineRunView_Serialize, AppError>(__TAURI_INVOKE("pipeline_run_view", { id })),
 	/**
@@ -1669,6 +1686,8 @@ export type PipelineRun_Deserialize = {
 	status: PipelineStatus,
 	createdAt: string,
 	endedAt?: string | null,
+	/**  Shared by the lanes started together, one per value of an input. */
+	batchId?: string | null,
 	steps: StepState_Deserialize[],
 };
 
@@ -1681,6 +1700,8 @@ export type PipelineRun_Serialize = {
 	status: PipelineStatus,
 	createdAt: string,
 	endedAt: string | null,
+	/**  Shared by the lanes started together, one per value of an input. */
+	batchId: string | null,
 	steps: StepState_Serialize[],
 };
 
@@ -1926,6 +1947,24 @@ export type Project_Serialize = {
 /**  The scanned projects changed: refetch them. */
 export type ProjectsChanged = null;
 
+export type Queue = {
+	limits: RunLimits,
+	/**  Agent runs going now. */
+	running: number,
+	queued: QueuedRun[],
+	/**  Accounts paused after a rate-limit rejection, with when they reset. */
+	paused: { [key in string]: string },
+};
+
+/**  What a queued run waits for, on the Runs page. */
+export type QueuedRun = {
+	runId: string,
+	toolName: string,
+	account: string,
+	createdAt: string,
+	reason: string,
+};
+
 /**  One read, as the library shows it. */
 export type ReadInfo = ReadInfo_Serialize | ReadInfo_Deserialize;
 
@@ -2089,6 +2128,13 @@ export type RunInputs_Deserialize = {
 export type RunInputs_Serialize = {
 	params: { [key in string]: InputValue },
 	env: { [key in string]: InputValue },
+};
+
+export type RunLimits = {
+	/**  Most agent runs at once; 0 for no limit. */
+	agents: number,
+	/**  Most agent runs at once on one Claude account; 0 for no limit. */
+	perAccount: number,
 };
 
 /**  A run's refused calls, for its page. */

@@ -78,7 +78,7 @@ src-tauri/
   src/manifest/           devspace.json types, validation, folder scanning, the in-memory registry and the file watcher
   src/workspaces.rs       workspace folders (SQLite)
   src/events.rs           typed events sent to the frontend
-  src/runs/               run records and filtered listing (mod.rs), the runner (runner.rs), starting/stopping/streaming from the app (launch.rs), the input pipe (pipe.rs), secret masking (redact.rs) and deleting/retention (history.rs)
+  src/runs/               run records and filtered listing (mod.rs), the runner (runner.rs), starting/stopping/streaming from the app (launch.rs), the input pipe (pipe.rs), secret masking (redact.rs) and deleting/retention (history.rs) and how many agent runs go at once: slots per Claude account, the queue and rate-limit pauses (slots.rs)
   src/settings.rs         app settings as JSON values in the `settings` table
   src/schedule/           schedules (mod.rs), LaunchAgent plists and launchctl (launchd.rs), and `__schedule` firing a run (fire.rs)
   src/envfile/            reading and writing dotenv files without losing comments or order
@@ -125,6 +125,7 @@ Every run, whether started from the UI, the tray or a schedule, is executed by a
 
 1. `start_run` checks the inputs with `manifest::command::build` (the same function the Run form's live preview uses), records the run in SQLite and starts the runner detached in its own session (`setsid`), so quitting DevSpace never kills a job. The user's login-shell environment is handed to the runner as its process environment, never written to disk.
 2. The runner starts the command in a PTY (`portable-pty`; the tool leads its own session, so its pid is its process group), adds the env inputs and `setEnv`, and writes output to `runs/<run-id>/output.log` with secret values masked as `••••`: values of secret-looking keys (`*TOKEN*`, `*KEY*`, `*SECRET*`, `*PASSWORD*`) from its environment and from the tool's dotenv `configFiles`. The masking holds back only the tail of a chunk that could be the start of a secret, so prompts appear at once.
+   An agent run (`kind: agent`) has a slot, the Claude account it uses; its runner waits as `queued` until it fits Settings' limits on agent runs at once and per account, in start order, and its account isn't paused after a rate-limit rejection (`runs::slots`). Scripts never wait.
 3. Keystrokes and terminal resizes reach the runner through `runs/<run-id>/input.fifo` as small frames (`runs::pipe`). A named pipe, not a socket, because socket paths are capped at 104 bytes.
 4. The runner records the pid, start, exit code and end in SQLite. A run the user stopped is `cancelled` whatever its exit code; a run whose runner disappeared is marked `lost` (`runs::reconcile`, on start-up and whenever runs are listed).
 5. The run view streams `output.log` and status changes over a Tauri channel (`stream_run`, base64 chunks) into xterm.js, and cancels the stream when it closes. Reopening the app reattaches to any run that is still going.
