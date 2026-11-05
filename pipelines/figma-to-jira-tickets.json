@@ -35,14 +35,14 @@
     },
     {
       "id": "review",
-      "projectId": "chill-cms",
-      "toolId": "review",
+      "projectId": "agents",
+      "toolId": "figma-review",
       "after": [
         "pull"
       ],
       "inputs": {
         "client": "{inputs.client}",
-        "in_batch": "pipelines/out/review.json",
+        "in_batch": "../../Workflows/chill-cms/pipelines/out/review.json",
         "in_notes": "{inputs.notes}"
       },
       "gate": {

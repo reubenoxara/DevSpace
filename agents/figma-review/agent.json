@@ -1,0 +1,24 @@
+{
+  "name": "Review Figma tickets",
+  "description": "Reviews the tickets the pull step planned: writes what to build and acceptance criteria, checks each design change is real work and each status is right, and decides what the push step may write. Changes nothing in Jira.",
+  "workspace": "none",
+  "context": { "ticket": false, "images": false },
+  "inputs": [
+    {
+      "name": "batch",
+      "label": "Tickets to review",
+      "kind": "file",
+      "description": "review.json from Chill CMS's pull step: Workflows/chill-cms/pipelines/out/review.json.",
+      "required": true
+    },
+    {
+      "name": "notes",
+      "label": "Notes for the review",
+      "kind": "longText",
+      "description": "Anything the review should know this time, e.g. \"the token changes are the new colour library, nothing visible changed\"."
+    }
+  ],
+  "permissions": "readOnly",
+  "maxTurns": 120,
+  "reportFields": ["batch", "reviewed", "apply", "skip"]
+}

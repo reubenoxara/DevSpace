@@ -88,7 +88,13 @@
       "name": "Pipeline 1: pull from Figma",
       "kind": "script",
       "description": "Works out what syncing Figma to Jira would do and writes the tickets for review to pipelines/out/. Writes nothing to Jira.",
-      "command": ["node", "pipelines/pull.js", ["--only", "{only}"], ["--max", "{max}"], "{overwrite}"],
+      "command": [
+        "node",
+        "pipelines/pull.js",
+        ["--only", "{only}"],
+        ["--max", "{max}"],
+        "{overwrite}"
+      ],
       "params": [
         {
           "name": "only",
@@ -136,24 +142,12 @@
       ]
     }
   ],
-  "agents": "pipelines/*/agent.json",
-  "clients": ["../../Agents/jira-pickup/clients/CHILL_*.env"],
   "configFiles": [
     {
       "path": "../.env",
       "label": "Tokens (shared by every workflow)",
       "format": "dotenv"
-    },
-    {
-      "path": "../../Agents/jira-pickup/clients/CHILL_*.env",
-      "label": "Client settings (jira-pickup), for the review's Claude account",
-      "format": "dotenv"
     }
   ],
-  "outputs": [
-    { "label": "Tickets for review", "glob": "pipelines/out/review.json" },
-    { "label": "Review reports", "glob": "pipelines/review/out/reports/*.md" },
-    { "label": "Review decisions", "glob": "pipelines/review/out/reports/*.decisions.json" }
-  ],
-  "agentLogs": "pipelines/*/out/logs/*.jsonl"
+  "outputs": [{ "label": "Tickets for review", "glob": "pipelines/out/review.json" }]
 }

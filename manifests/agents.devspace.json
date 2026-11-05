@@ -29,6 +29,9 @@
       "format": "dotenv"
     }
   ],
-  "outputs": [{ "label": "Reports", "glob": "*/out/reports/*.md" }],
+  "outputs": [
+    { "label": "Reports", "glob": "*/out/reports/*.md" },
+    { "label": "Figma review decisions", "glob": "figma-review/out/reports/*.decisions.json" }
+  ],
   "agentLogs": "*/out/logs/*.jsonl"
 }
