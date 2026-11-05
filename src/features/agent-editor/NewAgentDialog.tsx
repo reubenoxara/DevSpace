@@ -25,6 +25,12 @@ const TEMPLATES: { value: AgentTemplate; title: string; description: string }[] 
       "Reads a ticket and the code, changes nothing, and writes a report. Like Bug triage.",
   },
   {
+    value: "repository",
+    title: "Reviews the repository",
+    description:
+      "Reads the whole repository, with no ticket, changes nothing, and writes a report. For audits and reviews.",
+  },
+  {
     value: "ticket",
     title: "Works on a ticket",
     description: "Changes the code on a branch of its own and commits locally. Nothing is pushed.",

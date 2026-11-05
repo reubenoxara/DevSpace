@@ -70,6 +70,7 @@ import {
 import { AgentCanvas } from "./AgentCanvas";
 import { subagentTools, withSubagentTool } from "./canvas";
 import { ConnectorPicker } from "./ConnectorPicker";
+import { DeleteAgent } from "./DeleteAgent";
 import { InputsEditor } from "./InputsEditor";
 import { PluginPicker } from "./PluginPicker";
 import { ToolPicker } from "./ToolPicker";
@@ -224,11 +225,14 @@ function AgentEditor({
 
   const panel = (sel: string) =>
     sel === SETTINGS ? (
-      def ? (
-        <SettingsForm def={def} errors={errors} onChange={setDef} />
-      ) : (
-        <EditedOutside projectId={projectId} files={files} />
-      )
+      <div className="flex flex-col gap-8">
+        {def ? (
+          <SettingsForm def={def} errors={errors} onChange={setDef} />
+        ) : (
+          <EditedOutside projectId={projectId} files={files} />
+        )}
+        <DeleteAgent projectId={projectId} agentId={files.id} name={files.def?.name ?? files.id} />
+      </div>
     ) : sel === INPUTS ? (
       def ? (
         <section aria-label="Inputs" className="flex max-w-[720px] flex-col gap-4">

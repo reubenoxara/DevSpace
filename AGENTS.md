@@ -17,7 +17,7 @@ The tools it manages live in their own repos next to this one, for example:
 
 DevSpace is a launcher and viewer for those tools. **Never change how a wrapped tool behaves from inside this repo.** If a tool needs a change, it happens in that tool's own repo, following that repo's own `CLAUDE.md`/`AGENTS.md`.
 
-Since Phase 10 DevSpace also runs agents of its own, **runner agents**: an agent is a folder in `agents/` here (`agent.json`, `SKILL.md`, sub-agents), run by DevSpace's runner (`src-tauri/src/agents/`), which carries the guardrails the hand-written agents carry in Bash. Runner agents are DevSpace's own, so DevSpace creates and edits them; jira-pickup and code-review stay hand-written in their repo. What the user gives a runner agent before a run (its `inputs`: notes, a choice, a file) reaches it as `inputs.json` in its `out/inputs/`, with files that look like logins or keys refused. A runner agent's run keeps a copy of its report in its run folder (`runs/<id>/report.md`, from `DEVSPACE_RUN_DIR`), shown in the run page's Report tab, and the calls it was refused (`runs/<id>/refusals.json`), shown in its Refused tab with Allow (`agents/allow.rs`), which adds a rule to the agent's extra tools but never lifts the padlocked guardrails. With `onlyNamedSubagents`, a runner agent hands work only to its own named sub-agents and its plugins': Claude Code's built-in ones are denied by name (`run::BUILTIN_AGENTS`), since an allow list can't narrow the Agent tool.
+Since Phase 10 DevSpace also runs agents of its own, **runner agents**: an agent is a folder in `agents/` here (`agent.json`, `SKILL.md`, sub-agents), run by DevSpace's runner (`src-tauri/src/agents/`), which carries the guardrails the hand-written agents carry in Bash. Runner agents are DevSpace's own, so DevSpace creates, edits and deletes them (deleting moves the folder to the Trash and removes its schedules); jira-pickup and code-review stay hand-written in their repo. What the user gives a runner agent before a run (its `inputs`: notes, a choice, a file) reaches it as `inputs.json` in its `out/inputs/`, with files that look like logins or keys refused. A runner agent's run keeps a copy of its report in its run folder (`runs/<id>/report.md`, from `DEVSPACE_RUN_DIR`), shown in the run page's Report tab, and the calls it was refused (`runs/<id>/refusals.json`), shown in its Refused tab with Allow (`agents/allow.rs`), which adds a rule to the agent's extra tools but never lifts the padlocked guardrails. With `onlyNamedSubagents`, a runner agent hands work only to its own named sub-agents and its plugins': Claude Code's built-in ones are denied by name (`run::BUILTIN_AGENTS`), since an allow list can't narrow the Agent tool.
 
 ## Stack
 
@@ -70,6 +70,7 @@ src/                      React app
 src-tauri/
   src/lib.rs              app setup, plugin registration, the main window (close hides it to the menu bar)
   src/tray.rs             the menu-bar icon and menu: running jobs, favourites, Open/Quit
+  src/trash.rs            moving a folder to the Trash (deleting a runner agent)
   src/notify/             notifications when runs end (mod.rs), macOS UserNotifications and click handling (un.rs)
   src/login.rs            Open at login, as a macOS login item (SMAppService)
   src/commands/           #[tauri::command] handlers, thin: they call into the modules below

@@ -108,6 +108,9 @@ pub enum AgentTemplate {
     Blank,
     /// A read-only report per ticket, like bug triage.
     Report,
+    /// A read-only report on the whole repository, with no ticket: an audit
+    /// or a review of the default branch.
+    Repository,
     /// Works on a ticket in its own branch of a worktree, committing locally.
     Ticket,
 }
@@ -133,6 +136,20 @@ fn agent_dir(project: &Project, manifest: &Manifest, id: &str) -> EditResult<Pat
     if fs::symlink_metadata(&dir)?.file_type().is_symlink() {
         return Err(EditError::Invalid(format!(
             "agents/{id} is a symbolic link; DevSpace only edits real folders."
+        )));
+    }
+    Ok(dir)
+}
+
+/// Agent `id`'s folder, for deleting it: one its project's `agents` glob
+/// matches, a real folder (not a link), inside the project's folder.
+pub fn folder(project: &Project, manifest: &Manifest, id: &str) -> EditResult<PathBuf> {
+    let dir = agent_dir(project, manifest, id)?;
+    let root = Path::new(&project.dir).canonicalize()?;
+    if !dir.canonicalize()?.starts_with(&root) || dir.canonicalize()? == root {
+        return Err(EditError::Invalid(format!(
+            "agents/{id} isn't inside {}'s folder.",
+            project.name
         )));
     }
     Ok(dir)
@@ -376,6 +393,22 @@ fn template_files(id: &str, name: &str, template: AgentTemplate) -> (String, Str
                 "- Don't edit, create or delete any file except the report. Don't commit, push or contact anyone.\n- Use only the tools you are given. If a tool call is refused, carry on without it.",
             )
         }
+        AgentTemplate::Repository => {
+            def.insert("workspace".into(), "readOnly".into());
+            def.insert(
+                "context".into(),
+                serde_json::json!({ "ticket": false, "images": false }),
+            );
+            def.insert("reportFields".into(), serde_json::json!([]));
+            (
+                format!("{name}: reads the repository and writes a report. Changes nothing."),
+                "You are given a read-only worktree of the repository at its default branch (your working directory), and no ticket. You change nothing.",
+                "`report` (where to write your report) and `fields` (the fields your report must start with, if any)",
+                "1. Map the repository: its layout, languages, entry points and how it's built, with Glob, Grep and Read.\n2. Look at the parts that matter for this job, and read them closely.\n3. …",
+                "Write it to the `report` path with the Write tool. If `fields` names any, start with one `field: value` line for each, then a blank line. Then:\n\n- `## Summary`: …\n- `## Findings`: each with the file and line, what's wrong and why it matters.",
+                "- Don't edit, create or delete any file except the report. Don't commit, push or contact anyone.\n- Use only the tools you are given. If a tool call is refused, carry on without it.",
+            )
+        }
         AgentTemplate::Ticket => {
             def.insert("workspace".into(), "ticket".into());
             def.insert("permissions".into(), "edit".into());
@@ -504,6 +537,24 @@ mod tests {
             clients: Vec::new(),
         };
         (tmp, project, manifest)
+    }
+
+    #[test]
+    fn finds_only_a_real_agent_folder_to_delete() {
+        let (tmp, project, manifest) = setup();
+        let root = Path::new(&project.dir);
+        assert_eq!(
+            folder(&project, &manifest, "triage").unwrap(),
+            root.join("triage")
+        );
+        assert!(folder(&project, &manifest, "nope").is_err());
+        assert!(folder(&project, &manifest, "../agents").is_err());
+        // A linked agent folder is never followed out of the project.
+        let outside = tmp.path().join("outside/linked");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("agent.json"), r#"{"name":"L"}"#).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        assert!(folder(&project, &manifest, "linked").is_err());
     }
 
     fn change(files: &AgentFiles, path: &str, text: Option<&str>) -> AgentChange {
@@ -667,6 +718,7 @@ mod tests {
         for (id, template) in [
             ("notes", AgentTemplate::Blank),
             ("audit", AgentTemplate::Report),
+            ("review", AgentTemplate::Repository),
             ("fixer", AgentTemplate::Ticket),
         ] {
             let files = create(&project, &manifest, id, "Some agent", template).unwrap();
@@ -686,6 +738,12 @@ mod tests {
                     assert_eq!(def.workspace, Workspace::ReadOnly);
                     assert_eq!(def.permissions, Permissions::ReadOnly);
                 }
+                AgentTemplate::Repository => {
+                    assert_eq!(def.workspace, Workspace::ReadOnly);
+                    assert_eq!(def.permissions, Permissions::ReadOnly);
+                    assert!(!def.context.ticket && !def.context.images);
+                    assert!(!files.files[1].text.contains("ticket`"));
+                }
                 AgentTemplate::Ticket => {
                     assert_eq!(def.workspace, Workspace::Ticket);
                     assert_eq!(def.permissions, Permissions::Edit);
@@ -694,7 +752,7 @@ mod tests {
         }
         let (found, errors) = find(Path::new(&project.dir), NEW_AGENT_PATTERN);
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(found.len(), 4);
+        assert_eq!(found.len(), 5);
 
         assert!(create(&project, &manifest, "triage", "Again", AgentTemplate::Blank).is_err());
         assert!(create(&project, &manifest, "Bad Id", "X", AgentTemplate::Blank).is_err());

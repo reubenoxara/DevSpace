@@ -40,7 +40,7 @@ base64 = "0.23.1"
 objc2-user-notifications = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSBundle", "NSObject", "NSError"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSDictionary", "NSBundle", "NSObject", "NSError", "NSFileManager", "NSURL"] }
 objc2-service-management = "0.3"
 
 

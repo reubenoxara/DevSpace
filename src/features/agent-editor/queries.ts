@@ -47,6 +47,20 @@ export function useCreateAgent(projectId: string) {
   });
 }
 
+export function useDeleteAgent(projectId: string, agentId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => ipc.deleteAgent(projectId, agentId),
+    onSuccess: async () => {
+      client.removeQueries({ queryKey: agentFileKeys.files(projectId, agentId) });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.projects }),
+        client.invalidateQueries({ queryKey: ["schedules"] }),
+      ]);
+    },
+  });
+}
+
 export const pluginKeys = {
   library: (projectId: string) => ["plugins", projectId] as const,
 };

@@ -137,6 +137,8 @@ export const ipc = {
     unwrap(commands.saveAgentFiles(projectId, agentId, changes)),
   createAgent: (projectId: string, agentId: string, name: string, template: AgentTemplate) =>
     unwrap(commands.createAgent(projectId, agentId, name, template)),
+  deleteAgent: (projectId: string, agentId: string) =>
+    unwrap(commands.deleteAgent(projectId, agentId)),
   openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) =>
     unwrap(commands.openAgentFile(projectId, agentId, path, reveal)),
   runRefusals: (id: string) => unwrap(commands.runRefusals(id)),
@@ -303,6 +305,7 @@ export type CommandPreview = CommandPreview_Serialize;
 export type ShellEnvStatus = ShellEnvStatus_Serialize;
 export type {
   AppError,
+  DeletedAgent,
   AgentState,
   AppInfo,
   BreakdownView,

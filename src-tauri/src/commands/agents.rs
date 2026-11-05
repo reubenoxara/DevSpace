@@ -15,6 +15,7 @@ use crate::events::ProjectsChanged;
 use crate::manifest::Registry;
 use crate::paths::AppPaths;
 use crate::runs;
+use crate::schedule::{self, launchd::Agents};
 
 /// Rescans so the tool list shows the change at once, as the watcher would.
 fn rescan(app: &AppHandle) {
@@ -68,6 +69,62 @@ pub fn create_agent(
     let files = edit::create(&project, &manifest, &agent_id, &name, template)?;
     rescan(&app);
     Ok(files)
+}
+
+/// What deleting an agent did.
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedAgent {
+    /// Where its folder went in the Trash, `~`-shortened.
+    pub trashed_to: String,
+    /// How many of its schedules were removed.
+    pub schedules: u32,
+}
+
+/// Moves an agent's folder (with its `out/`: reports, logs, inputs) to the
+/// Trash and removes its schedules, so nothing fires for it again. Refused
+/// while a run of it is queued or going. Its runs stay in history.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_agent(
+    app: AppHandle,
+    project_id: String,
+    agent_id: String,
+) -> AppResult<DeletedAgent> {
+    let (project, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), &project_id)?;
+    let dir = edit::folder(&project, &manifest, &agent_id)?;
+    let db = app.state::<Db>();
+    let schedules = {
+        let conn = db.lock()?;
+        let going = runs::list(
+            &conn,
+            &runs::RunFilter {
+                project_id: Some(project_id.clone()),
+                tool_id: Some(agent_id.clone()),
+                statuses: vec![runs::RunStatus::Queued, runs::RunStatus::Running],
+                ..Default::default()
+            },
+            1,
+        )?;
+        if !going.is_empty() {
+            return Err(AppError::Invalid(
+                "A run of this agent is going: stop it or let it finish first.".into(),
+            ));
+        }
+        schedule::list(&conn, Some((&project_id, &agent_id)))?
+    };
+    for s in &schedules {
+        app.state::<Agents>().remove(&s.id).map_err(AppError::Io)?;
+        schedule::delete(&*db.lock()?, &s.id)?;
+    }
+    let trashed = crate::trash::move_to_trash(&dir).map_err(AppError::Invalid)?;
+    rescan(&app);
+    Ok(DeletedAgent {
+        trashed_to: crate::paths::tilde(&trashed),
+        schedules: schedules.len() as u32,
+    })
 }
 
 /// Opens one of an agent's files in its default app, or shows it in Finder.

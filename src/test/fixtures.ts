@@ -1,4 +1,5 @@
 import type {
+  ScheduleView,
   AgentFiles,
   PluginInfo,
   ToolInfo,
@@ -362,6 +363,31 @@ export function makeCustomTool(overrides: Partial<ToolInfo> = {}): ToolInfo {
     version: "5-60",
     usedBy: [],
     problem: null,
+    ...overrides,
+  };
+}
+
+/** A schedule as the Schedules page lists it. */
+export function makeScheduleView(overrides: Partial<ScheduleView> = {}): ScheduleView {
+  return {
+    schedule: {
+      id: "s1",
+      projectId: "agents",
+      toolId: "bug-triage",
+      name: "Morning triage",
+      shape: { kind: "weekdays", hour: 8, minute: 30 },
+      inputs: { params: { client: "FP_BAU" }, env: {} },
+      enabled: true,
+      skipIfRunning: true,
+      confirmed: false,
+      createdAt: "2026-11-01T09:00:00.000Z",
+      updatedAt: "2026-11-01T09:00:00.000Z",
+      lastSkippedAt: null,
+    },
+    toolName: "Bug triage",
+    projectName: "Agents",
+    lastRun: null,
+    agent: "loaded",
     ...overrides,
   };
 }

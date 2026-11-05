@@ -6,6 +6,7 @@ import {
   makeManifest,
   makeProject,
   makeRun,
+  makeScheduleView,
   makeTool,
   makeWorkspace,
 } from "@/test/fixtures";
@@ -408,6 +409,42 @@ describe("Agent tab", () => {
     expect(ipc.openAgentFile).toHaveBeenCalledWith("agents", "bug-triage", "agent.json", true);
   });
 
+  it("deletes the agent to the Trash, saying its schedules go too", async () => {
+    const user = userEvent.setup();
+    ipc.listSchedules.mockResolvedValue([makeScheduleView()]);
+    ipc.deleteAgent.mockResolvedValue({
+      trashedTo: "~/.Trash/bug-triage",
+      schedules: 1,
+    });
+    renderApp(PAGE);
+    await openSettings(user);
+    const section = screen.getByRole("region", { name: "Delete agent" });
+    expect(section).toHaveTextContent("Moves bug-triage/ to the Trash");
+    await waitFor(() => expect(section).toHaveTextContent("Its 1 schedule is removed"));
+    await user.click(within(section).getByRole("button", { name: "Delete…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Bug triage?" });
+    expect(dialog).toHaveTextContent("Put Back in Finder restores it");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(ipc.deleteAgent).toHaveBeenCalledWith("agents", "bug-triage"));
+    expect(await screen.findByText("Moved Bug triage to the Trash")).toBeInTheDocument();
+  });
+
+  it("says why an agent can't be deleted", async () => {
+    const user = userEvent.setup();
+    ipc.deleteAgent.mockRejectedValue(
+      new IpcError({
+        kind: "invalid",
+        message: "A run of this agent is going: stop it or let it finish first.",
+      }),
+    );
+    renderApp(PAGE);
+    await openSettings(user);
+    await user.click(screen.getByRole("button", { name: "Delete…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Bug triage?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("A run of this agent");
+  });
+
   it("shows the guardrails, padlocked", async () => {
     const user = userEvent.setup();
     renderApp(PAGE);
@@ -449,6 +486,9 @@ describe("New agent", () => {
     const dialog = await screen.findByRole("dialog", { name: "New agent" });
     await user.type(within(dialog).getByLabelText("Name"), "Release notes");
     expect(within(dialog).getByLabelText("Id")).toHaveValue("release-notes");
+    expect(
+      within(dialog).getByRole("radio", { name: /Reviews the repository/ }),
+    ).toHaveAccessibleName(/with no ticket/);
     await user.click(within(dialog).getByRole("radio", { name: /Works on a ticket/ }));
     await user.click(within(dialog).getByRole("button", { name: "Create agent" }));
 

@@ -16,6 +16,7 @@ mod schedule;
 mod services;
 mod settings;
 mod shell_env;
+mod trash;
 mod tray;
 mod workspaces;
 
@@ -51,6 +52,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::agents::agent_files,
             commands::agents::save_agent_files,
             commands::agents::create_agent,
+            commands::agents::delete_agent,
             commands::agents::open_agent_file,
             commands::agents::run_refusals,
             commands::agents::tool_library,

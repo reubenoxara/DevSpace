@@ -58,6 +58,12 @@ export const commands = {
 	saveAgentFiles: (projectId: string, agentId: string, changes: AgentChange_Deserialize[]) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("save_agent_files", { projectId, agentId, changes })),
 	/**  Makes a new agent folder from a template. */
 	createAgent: (projectId: string, agentId: string, name: string, template: AgentTemplate) => typedError<AgentFiles_Serialize, AppError>(__TAURI_INVOKE("create_agent", { projectId, agentId, name, template })),
+	/**
+	 *  Moves an agent's folder (with its `out/`: reports, logs, inputs) to the
+	 *  Trash and removes its schedules, so nothing fires for it again. Refused
+	 *  while a run of it is queued or going. Its runs stay in history.
+	 */
+	deleteAgent: (projectId: string, agentId: string) => typedError<DeletedAgent, AppError>(__TAURI_INVOKE("delete_agent", { projectId, agentId })),
 	/**  Opens one of an agent's files in its default app, or shows it in Finder. */
 	openAgentFile: (projectId: string, agentId: string, path: string, reveal: boolean) => typedError<null, AppError>(__TAURI_INVOKE("open_agent_file", { projectId, agentId, path, reveal })),
 	/**
@@ -572,6 +578,11 @@ export type AgentTemplate =
 "blank" | 
 /**  A read-only report per ticket, like bug triage. */
 "report" | 
+/**
+ *  A read-only report on the whole repository, with no ticket: an audit
+ *  or a review of the default branch.
+ */
+"repository" | 
 /**  Works on a ticket in its own branch of a worktree, committing locally. */
 "ticket";
 
@@ -873,6 +884,14 @@ export type ConnectorWhen =
 "during";
 
 export type DefaultValue = Scalar | Scalar[];
+
+/**  What deleting an agent did. */
+export type DeletedAgent = {
+	/**  Where its folder went in the Trash, `~`-shortened. */
+	trashedTo: string,
+	/**  How many of its schedules were removed. */
+	schedules: number,
+};
 
 export type DiffStat = DiffStat_Serialize | DiffStat_Deserialize;
 

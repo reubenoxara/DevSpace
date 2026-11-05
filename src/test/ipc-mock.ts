@@ -5,6 +5,7 @@
 // output or status with `emitRunEvent(…)`.
 import { vi } from "vitest";
 import type {
+  DeletedAgent,
   AgentChange,
   AgentFiles,
   AgentSession,
@@ -94,6 +95,7 @@ export const ipc = {
   agentFiles: vi.fn<(projectId: string, agentId: string) => Promise<AgentFiles>>(),
   saveAgentFiles:
     vi.fn<(projectId: string, agentId: string, changes: AgentChange[]) => Promise<AgentFiles>>(),
+  deleteAgent: vi.fn<(projectId: string, agentId: string) => Promise<DeletedAgent>>(),
   createAgent:
     vi.fn<
       (
@@ -220,6 +222,7 @@ export function resetIpc() {
   ipc.agentFiles.mockReset();
   ipc.saveAgentFiles.mockReset();
   ipc.createAgent.mockReset();
+  ipc.deleteAgent.mockReset();
   ipc.openAgentFile.mockReset().mockResolvedValue(null);
   ipc.runRefusals.mockReset().mockResolvedValue(null);
   ipc.agentLastRun.mockReset().mockResolvedValue(null);
