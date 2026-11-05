@@ -106,11 +106,15 @@ pub fn fire(
 
     let workspaces = workspaces::list(&conn).map_err(|e| e.to_string())?;
     let projects = scan::scan_all(&workspaces);
-    let Some(project) = projects.into_iter().find(|p| p.id == schedule.project_id) else {
+    let Some(project) = projects
+        .iter()
+        .find(|p| p.id == schedule.project_id)
+        .cloned()
+    else {
         return fail(
             &conn,
             &schedule.tool_id,
-            format!("No manifest has the project {}.", schedule.project_id),
+            missing_project_reason(&projects, &schedule.project_id),
         );
     };
     if !project.errors.is_empty() {
@@ -178,6 +182,34 @@ pub fn fire(
         }
         Err(e) => fail(&conn, &tool.name, e.to_string()),
     }
+}
+
+/// Why no project has the schedule's id. A manifest that couldn't be parsed has
+/// no id, but is named after its file (`fp-wf.devspace.json`) or folder, so one
+/// named like the project is the likely culprit and its error says why. An
+/// unknown field usually means the manifest is newer than the DevSpace that ran
+/// the schedule, which is always the installed app.
+fn missing_project_reason(projects: &[scan::Project], project_id: &str) -> String {
+    let unreadable = projects
+        .iter()
+        .find(|p| p.manifest.is_none() && p.name == project_id);
+    let Some(p) = unreadable else {
+        return format!("No manifest has the project {project_id}.");
+    };
+    let errors = p.errors.join("; ");
+    let mut reason = format!(
+        "The manifest for {project_id} ({}) couldn't be read: {errors}",
+        p.display_manifest_path
+    );
+    if errors.contains("unknown field") {
+        let exe = std::env::current_exe()
+            .map(|e| e.display().to_string())
+            .unwrap_or_else(|_| "DevSpace".into());
+        reason.push_str(&format!(
+            ". Schedules run {exe}, which may be older than the manifest: rebuild and reinstall DevSpace."
+        ));
+    }
+    reason
 }
 
 /// A failed run in history for a schedule that couldn't start its tool, with
@@ -395,6 +427,26 @@ mod tests {
         assert_eq!(
             fire(&f.db_path, "nope", &exe(), None).unwrap(),
             Outcome::NotActive
+        );
+    }
+
+    #[test]
+    fn says_why_a_manifest_it_cant_read_has_no_project() {
+        let f = setup(r#","fromTheFuture":true"#);
+        let id = add_schedule(&f, "x");
+        let Outcome::Failed { reason, .. } =
+            fire(&f.db_path, &id, &exe(), Some(BTreeMap::new())).unwrap()
+        else {
+            panic!();
+        };
+        assert!(
+            reason.contains("manifest for echoer")
+                && reason.contains("unknown field `fromTheFuture`"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("rebuild and reinstall DevSpace"),
+            "{reason}"
         );
     }
 
