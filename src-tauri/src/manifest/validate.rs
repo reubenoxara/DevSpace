@@ -120,6 +120,13 @@ fn validate_tool(m: &Manifest, tool: &Tool, at: &str, issues: &mut Vec<String>) 
     {
         issues.push(format!("{at}.cwd: must be a relative path"));
     }
+    if let Some(preview) = &tool.preview
+        && !crate::outputs::preview::is_preview_path(preview)
+    {
+        issues.push(format!(
+            "{at}.preview: must be a `.json` file inside the tool's folder, e.g. `out/preview.json`"
+        ));
+    }
 
     let mut names = HashSet::new();
     for (i, param) in tool.params.iter().enumerate() {

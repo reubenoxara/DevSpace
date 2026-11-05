@@ -44,6 +44,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::config::save_json_config,
             commands::outputs::list_outputs,
             commands::outputs::read_output,
+            commands::outputs::read_tool_preview,
+            commands::outputs::read_tool_preview_image,
             commands::outputs::list_worktrees,
             commands::outputs::worktree_diff,
             commands::outputs::show_output,

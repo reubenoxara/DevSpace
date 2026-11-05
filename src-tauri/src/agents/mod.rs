@@ -685,6 +685,7 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         interactive: false,
         confirm: None,
         publishes: false,
+        preview: None,
     }
 }
 

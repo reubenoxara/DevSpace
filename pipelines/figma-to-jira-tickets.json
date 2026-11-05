@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/pipeline.schema.json",
   "name": "Figma to Jira Tickets",
-  "description": "Pulls the Chill CMS designs from Figma and plans the Jira tickets, has them reviewed (acceptance criteria, real design changes, statuses), then pushes what the review approved. Push waits for Continue, and is a dry run until you change dryRun to false.",
+  "description": "Pulls the Chill CMS designs from Figma and plans the Jira tickets, has them reviewed (acceptance criteria, real design changes, statuses), previews every ticket as it would go to Jira, then pushes what the review approved. Push waits for Continue, with the review's report and the tickets shown beside it, and is a dry run until you change dryRun to false.",
   "inputs": [
     {
       "name": "client",
@@ -51,11 +51,26 @@
       }
     },
     {
+      "id": "preview",
+      "projectId": "chill-cms",
+      "toolId": "preview",
+      "after": [
+        "review"
+      ],
+      "inputs": {
+        "batch": "{review.batch}"
+      },
+      "gate": {
+        "manual": false,
+        "condition": null
+      }
+    },
+    {
       "id": "push",
       "projectId": "chill-cms",
       "toolId": "push",
       "after": [
-        "review"
+        "preview"
       ],
       "inputs": {
         "dryRun": "true",

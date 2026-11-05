@@ -47,6 +47,7 @@ import type {
   NotificationSettings,
   OutputContent,
   Outputs,
+  ToolPreview,
   OutputTarget,
   ServiceInfo,
   ShowIn,
@@ -101,6 +102,9 @@ export const ipc = {
     >(),
   listOutputs: vi.fn<(projectId: string) => Promise<Outputs>>(),
   readOutput: vi.fn<(projectId: string, id: string) => Promise<OutputContent>>(),
+  readToolPreview: vi.fn<(projectId: string, toolId: string) => Promise<ToolPreview | null>>(),
+  readToolPreviewImage:
+    vi.fn<(projectId: string, toolId: string, image: string) => Promise<OutputContent>>(),
   listWorktrees: vi.fn<(projectId: string) => Promise<Worktree[]>>(),
   worktreeDiff: vi.fn<(projectId: string, id: string) => Promise<WorktreeDiff>>(),
   showOutput:
@@ -293,6 +297,8 @@ export function resetIpc() {
   ipc.saveJsonConfig.mockReset();
   ipc.listOutputs.mockReset().mockResolvedValue({ entries: [], files: [] });
   ipc.readOutput.mockReset();
+  ipc.readToolPreview.mockReset().mockResolvedValue(null);
+  ipc.readToolPreviewImage.mockReset();
   ipc.listWorktrees.mockReset().mockResolvedValue([]);
   ipc.worktreeDiff.mockReset();
   ipc.showOutput.mockReset().mockResolvedValue(null);

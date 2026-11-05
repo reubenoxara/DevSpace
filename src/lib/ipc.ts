@@ -44,6 +44,8 @@ import {
   type PipelineRun_Serialize,
   type PipelineRunView_Serialize,
   type StepView_Serialize,
+  type Preview_Serialize,
+  type PreviewItem_Serialize,
   type StepState_Serialize,
   type Step_Serialize,
   type PipelineInput_Serialize,
@@ -149,6 +151,11 @@ export const ipc = {
 
   listOutputs: (projectId: string) => unwrap(commands.listOutputs(projectId)),
   readOutput: (projectId: string, id: string) => unwrap(commands.readOutput(projectId, id)),
+  /** What a publishing tool would publish, from the file its dry run wrote; null until written. */
+  readToolPreview: (projectId: string, toolId: string) =>
+    unwrap(commands.readToolPreview(projectId, toolId)),
+  readToolPreviewImage: (projectId: string, toolId: string, image: string) =>
+    unwrap(commands.readToolPreviewImage(projectId, toolId, image)),
   listWorktrees: (projectId: string) => unwrap(commands.listWorktrees(projectId)),
   worktreeDiff: (projectId: string, id: string) => unwrap(commands.worktreeDiff(projectId, id)),
   /** Shows an output file or worktree in Finder, or opens it in its default app. */
@@ -398,6 +405,8 @@ export type PipelineDef = PipelineDef_Serialize;
 export type PipelineRun = PipelineRun_Serialize;
 export type PipelineRunView = PipelineRunView_Serialize;
 export type PipelineStepView = StepView_Serialize;
+export type ToolPreview = Preview_Serialize;
+export type ToolPreviewItem = PreviewItem_Serialize;
 export type StepState = StepState_Serialize;
 export type PipelineStep = Step_Serialize;
 export type PipelineInput = PipelineInput_Serialize;

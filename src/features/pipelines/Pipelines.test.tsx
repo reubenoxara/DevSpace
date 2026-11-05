@@ -207,6 +207,7 @@ const runView = (): PipelineRunView => ({
       stepId: "triage",
       toolName: "Bug triage",
       publishes: false,
+      preview: false,
       fields: { status: "succeeded", size: "S" },
       command: null,
       commandError: null,
@@ -215,6 +216,7 @@ const runView = (): PipelineRunView => ({
       stepId: "pickup",
       toolName: "Pick up tickets",
       publishes: true,
+      preview: false,
       fields: {},
       command: ["./agent-pickup.sh", "FP_BAU", "DE-1"],
       commandError: null,
@@ -258,6 +260,101 @@ describe("Pipeline run", () => {
     await user.click(within(panel).getByRole("button", { name: "Skip" }));
     expect(ipc.skipPipelineStep).toHaveBeenCalledWith("r1", "pickup");
     expect(screen.queryByRole("button", { name: "Stop pipeline" })).toBeNull();
+  });
+
+  it("shows the report and what it would publish before Continue", async () => {
+    const user = userEvent.setup();
+    const v = runView();
+    v.steps[1].preview = true;
+    ipc.pipelineRunView.mockResolvedValue(v);
+    ipc.runReport.mockImplementation(async (id) =>
+      id === "run-1" ? { text: "batch: b1\n\n## Summary\n\nTwo tickets.", truncated: false } : null,
+    );
+    ipc.readToolPreview.mockResolvedValue({
+      label: "Tickets",
+      title: "What push would write to Jira",
+      summary: "1 created, 1 updated",
+      also: ["Link CDC-1 as blocking CDC-2"],
+      modified: Date.parse("2026-11-05T10:01:00.000Z") / 1000,
+      items: [
+        {
+          id: "a",
+          key: "CDC-1",
+          title: "Atom - Button",
+          action: "Update",
+          tags: ["Done → To Do"],
+          reason: "Rebuilt the layout.",
+          body: "### Acceptance criteria\n- The button shows its label.",
+          comment: "The design changed.",
+          image: "images/a.png",
+          skipped: false,
+        },
+        {
+          id: "b",
+          key: null,
+          title: "Block - Hero",
+          action: "Create",
+          tags: [],
+          reason: null,
+          body: "New hero.",
+          comment: null,
+          image: null,
+          skipped: false,
+        },
+        {
+          id: "c",
+          key: "CDC-3",
+          title: "Page - Products",
+          action: "Left alone",
+          tags: [],
+          reason: "Skipped by the review: placeholder copy.",
+          body: null,
+          comment: null,
+          image: null,
+          skipped: true,
+        },
+      ],
+    });
+    ipc.readToolPreviewImage.mockResolvedValue({ type: "image", dataUrl: "data:image/png;base64,AA==" });
+    renderApp("/pipelines/runs/r1");
+
+    const section = await screen.findByRole("region", { name: "Before you continue" });
+    expect(await within(section).findByRole("heading", { name: "Summary" })).toBeInTheDocument();
+    await user.click(within(section).getByRole("tab", { name: "Tickets 2" }));
+    expect(ipc.readToolPreview).toHaveBeenCalledWith("jira-pickup", "pickup");
+    expect(within(section).getByText("Link CDC-1 as blocking CDC-2")).toBeInTheDocument();
+
+    const first = within(section).getByRole("article", { name: "Atom - Button" });
+    expect(first).toHaveTextContent("Done → To Do");
+    expect(first).toHaveTextContent("Rebuilt the layout.");
+    expect(within(first).getByRole("heading", { name: "Acceptance criteria" })).toBeInTheDocument();
+    expect(first).toHaveTextContent("The design changed.");
+    expect(await within(first).findByRole("img")).toHaveAttribute("src", "data:image/png;base64,AA==");
+    expect(ipc.readToolPreviewImage).toHaveBeenCalledWith("jira-pickup", "pickup", "images/a.png");
+
+    await user.click(within(section).getByRole("radio", { name: "Left alone 1" }));
+    const left = within(section).getByRole("article", { name: "Page - Products" });
+    expect(left).toHaveTextContent("Skipped by the review: placeholder copy.");
+  });
+
+  it("warns when the preview is older than the run", async () => {
+    const user = userEvent.setup();
+    const v = runView();
+    v.steps[1].preview = true;
+    ipc.pipelineRunView.mockResolvedValue(v);
+    ipc.readToolPreview.mockResolvedValue({
+      label: null,
+      title: null,
+      summary: null,
+      also: [],
+      modified: Date.parse("2026-11-04T10:00:00.000Z") / 1000,
+      items: [],
+    });
+    renderApp("/pipelines/runs/r1");
+    const section = await screen.findByRole("region", { name: "Before you continue" });
+    await user.click(within(section).getByRole("tab", { name: /Preview/ }));
+    expect(section).toHaveTextContent("Written before this pipeline run started");
+    expect(section).toHaveTextContent("Nothing to publish.");
   });
 });
 

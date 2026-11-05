@@ -6,6 +6,7 @@
 //! following symlinks and never entering a `private` folder, so `accounts/` is
 //! never listed even by `**/*`.
 
+pub mod preview;
 pub mod worktrees;
 
 use std::fs;
@@ -29,7 +30,7 @@ const MAX_DEPTH: usize = 8;
 /// Text beyond this is cut off in the viewer.
 const MAX_TEXT: u64 = 2 * 1024 * 1024;
 /// Images beyond this are only opened in another app.
-const MAX_IMAGE: u64 = 15 * 1024 * 1024;
+pub(crate) const MAX_IMAGE: u64 = 15 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {
@@ -316,23 +317,22 @@ pub fn read(
                 truncated: size > MAX_TEXT,
             }
         }
-        OutputKind::Image if size <= MAX_IMAGE => {
-            let mime = match file
-                .name
-                .rsplit_once('.')
-                .map(|(_, e)| e.to_ascii_lowercase())
-            {
-                Some(e) if e == "jpg" || e == "jpeg" => "image/jpeg",
-                Some(e) if e == "gif" => "image/gif",
-                Some(e) if e == "webp" => "image/webp",
-                _ => "image/png",
-            };
-            let data = base64::engine::general_purpose::STANDARD.encode(fs::read(&path)?);
-            OutputContent::Image {
-                data_url: format!("data:{mime};base64,{data}"),
-            }
-        }
+        OutputKind::Image if size <= MAX_IMAGE => image(&path, &file.name)?,
         _ => OutputContent::External,
+    })
+}
+
+/// An image file as a `data:` URL, its type from `name`'s extension.
+pub(crate) fn image(path: &Path, name: &str) -> std::io::Result<OutputContent> {
+    let mime = match name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()) {
+        Some(e) if e == "jpg" || e == "jpeg" => "image/jpeg",
+        Some(e) if e == "gif" => "image/gif",
+        Some(e) if e == "webp" => "image/webp",
+        _ => "image/png",
+    };
+    let data = base64::engine::general_purpose::STANDARD.encode(fs::read(path)?);
+    Ok(OutputContent::Image {
+        data_url: format!("data:{mime};base64,{data}"),
     })
 }
 

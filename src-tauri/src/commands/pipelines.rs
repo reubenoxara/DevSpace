@@ -250,6 +250,9 @@ pub struct StepView {
     /// The tool's name, or its id if it's gone.
     pub tool_name: String,
     pub publishes: bool,
+    /// The tool names a preview of what it would publish
+    /// (`read_tool_preview`).
+    pub preview: bool,
     /// What a finished step offers later steps.
     pub fields: Fields,
     /// For a waiting step: the command it will run.
@@ -321,6 +324,7 @@ pub fn pipeline_run_view(app: AppHandle, id: String) -> AppResult<PipelineRunVie
                     .as_ref()
                     .map_or(step.tool_id.clone(), |t| t.name.clone()),
                 publishes: tool.as_ref().is_some_and(|t| t.publishes),
+                preview: tool.as_ref().is_some_and(|t| t.preview.is_some()),
                 fields: fields.get(&step.id).cloned().unwrap_or_default(),
                 command,
                 command_error,

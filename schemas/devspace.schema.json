@@ -488,6 +488,14 @@
             "$ref": "#/$defs/Param"
           }
         },
+        "preview": {
+          "description": "A JSON file, relative to `root`, listing what this tool would publish,\nwritten by its own dry run (e.g. an earlier pipeline step). While the\ntool waits for Continue, the pipeline run's page shows it beside the\nearlier steps' reports. See `outputs::preview` for its layout.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "publishes": {
           "description": "The tool pushes, opens PRs or writes to Jira or GitHub. In a pipeline\nit always waits for Continue on the pipeline run's page.",
           "type": "boolean",

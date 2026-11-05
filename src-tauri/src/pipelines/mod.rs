@@ -793,6 +793,7 @@ pub(crate) mod tests {
             interactive: false,
             confirm: None,
             publishes: false,
+            preview: None,
         }
     }
 

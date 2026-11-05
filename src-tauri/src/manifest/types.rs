@@ -113,6 +113,12 @@ pub struct Tool {
     /// it always waits for Continue on the pipeline run's page.
     #[serde(default)]
     pub publishes: bool,
+    /// A JSON file, relative to `root`, listing what this tool would publish,
+    /// written by its own dry run (e.g. an earlier pipeline step). While the
+    /// tool waits for Continue, the pipeline run's page shows it beside the
+    /// earlier steps' reports. See `outputs::preview` for its layout.
+    #[serde(default)]
+    pub preview: Option<String>,
 }
 
 /// One argument, or a group of arguments that stay or go together.

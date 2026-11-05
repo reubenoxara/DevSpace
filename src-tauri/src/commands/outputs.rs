@@ -38,6 +38,34 @@ pub async fn read_output(
     Ok(outputs::read(&project, &manifest, &id)?)
 }
 
+/// What a publishing tool would publish, from the file its dry run wrote;
+/// `None` until one has been written.
+#[tauri::command]
+#[specta::specta]
+pub async fn read_tool_preview(
+    app: AppHandle,
+    project_id: String,
+    tool_id: String,
+) -> AppResult<Option<outputs::preview::Preview>> {
+    let (project, manifest) = project(&app, &project_id)?;
+    Ok(outputs::preview::read(&project, &manifest, &tool_id)?)
+}
+
+/// An image one of the preview's items names.
+#[tauri::command]
+#[specta::specta]
+pub async fn read_tool_preview_image(
+    app: AppHandle,
+    project_id: String,
+    tool_id: String,
+    image: String,
+) -> AppResult<OutputContent> {
+    let (project, manifest) = project(&app, &project_id)?;
+    Ok(outputs::preview::image(
+        &project, &manifest, &tool_id, &image,
+    )?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn list_worktrees(

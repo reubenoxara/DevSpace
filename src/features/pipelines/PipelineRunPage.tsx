@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { formatRelative } from "@/features/runs/format";
 import { ipc, type PipelineRunView, type PipelineStepView, type StepState } from "@/lib/ipc";
+import { BeforeContinue } from "./BeforeContinue";
 import { PipelineCanvas } from "./PipelineCanvas";
 import { pipelineStatus, stepStatus } from "./model";
 import { usePipelineLanes, usePipelineRun } from "./queries";
@@ -58,6 +59,10 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
     .map(([k, v]) => `${k} ${v}`)
     .join(" · ");
   const step = run.def.steps.find((s) => s.id === selected);
+  // The first gate that publishes: what to read before its Continue.
+  const gate = run.def.steps.find(
+    (s) => states[s.id]?.status === "waiting" && info[s.id]?.publishes,
+  );
 
   return (
     <Page
@@ -106,6 +111,7 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
             <p className="text-sm text-fg-muted">Pick a step to see it.</p>
           )}
         </div>
+        {gate && <BeforeContinue key={gate.id} run={run} step={gate} info={info[gate.id]} />}
       </div>
     </Page>
   );
@@ -212,8 +218,8 @@ function StepPanel({
           {info?.publishes && (
             <p className="flex items-start gap-2 text-xs text-warning">
               <Lock className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.5} />
-              {info.toolName} publishes. Read what came before, then continue only if it should go
-              out.
+              {info.toolName} publishes. Read what came before it, below, then continue only if it
+              should go out.
             </p>
           )}
           {info?.command ? (

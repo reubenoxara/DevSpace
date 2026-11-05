@@ -23,6 +23,7 @@ fn tool(id: &str, publishes: bool) -> Tool {
         interactive: false,
         confirm: None,
         publishes,
+        preview: None,
     }
 }
 

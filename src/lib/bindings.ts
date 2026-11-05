@@ -30,6 +30,13 @@ export const commands = {
 	saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) => typedError<JsonView_Serialize, AppError>(__TAURI_INVOKE("save_json_config", { projectId, fileId, version, text })),
 	listOutputs: (projectId: string) => typedError<Outputs_Serialize, AppError>(__TAURI_INVOKE("list_outputs", { projectId })),
 	readOutput: (projectId: string, id: string) => typedError<OutputContent, AppError>(__TAURI_INVOKE("read_output", { projectId, id })),
+	/**
+	 *  What a publishing tool would publish, from the file its dry run wrote;
+	 *  `None` until one has been written.
+	 */
+	readToolPreview: (projectId: string, toolId: string) => typedError<Preview_Serialize | null, AppError>(__TAURI_INVOKE("read_tool_preview", { projectId, toolId })),
+	/**  An image one of the preview's items names. */
+	readToolPreviewImage: (projectId: string, toolId: string, image: string) => typedError<OutputContent, AppError>(__TAURI_INVOKE("read_tool_preview_image", { projectId, toolId, image })),
 	listWorktrees: (projectId: string) => typedError<Worktree_Serialize[], AppError>(__TAURI_INVOKE("list_worktrees", { projectId })),
 	worktreeDiff: (projectId: string, id: string) => typedError<WorktreeDiff_Serialize, AppError>(__TAURI_INVOKE("worktree_diff", { projectId, id })),
 	/**  Shows an output file or a worktree folder in Finder or its default app. */
@@ -2071,6 +2078,80 @@ export type PluginUse_Serialize = {
 	only?: string[],
 };
 
+export type Preview = Preview_Serialize | Preview_Deserialize;
+
+/**  One thing it would publish, e.g. a ticket. */
+export type PreviewItem = PreviewItem_Serialize | PreviewItem_Deserialize;
+
+/**  One thing it would publish, e.g. a ticket. */
+export type PreviewItem_Deserialize = {
+	id?: string,
+	/**  Shown in mono, e.g. a ticket key; none for something new. */
+	key?: string | null,
+	title: string,
+	/**  What happens to it, e.g. "Create", "Update", "Left alone". */
+	action?: string | null,
+	tags?: string[],
+	/**  Why, e.g. the reviewer's reason. */
+	reason?: string | null,
+	/**  What it would write, in Markdown. */
+	body?: string | null,
+	/**  A comment it would add, in Markdown. */
+	comment?: string | null,
+	/**  An image, relative to the preview file's folder. */
+	image?: string | null,
+	/**  Left alone: listed so it's clear why. */
+	skipped?: boolean,
+};
+
+/**  One thing it would publish, e.g. a ticket. */
+export type PreviewItem_Serialize = {
+	id: string,
+	/**  Shown in mono, e.g. a ticket key; none for something new. */
+	key: string | null,
+	title: string,
+	/**  What happens to it, e.g. "Create", "Update", "Left alone". */
+	action: string | null,
+	tags: string[],
+	/**  Why, e.g. the reviewer's reason. */
+	reason: string | null,
+	/**  What it would write, in Markdown. */
+	body: string | null,
+	/**  A comment it would add, in Markdown. */
+	comment: string | null,
+	/**  An image, relative to the preview file's folder. */
+	image: string | null,
+	/**  Left alone: listed so it's clear why. */
+	skipped: boolean,
+};
+
+export type Preview_Deserialize = {
+	/**  The tab's name, e.g. "Tickets". Defaults to "Preview". */
+	label?: string | null,
+	title?: string | null,
+	/**  One line on everything it would do. */
+	summary?: string | null,
+	/**  What else it would do that needs no review, one line each. */
+	also?: string[],
+	items?: PreviewItem_Deserialize[],
+};
+
+export type Preview_Serialize = {
+	/**  The tab's name, e.g. "Tickets". Defaults to "Preview". */
+	label: string | null,
+	title: string | null,
+	/**  One line on everything it would do. */
+	summary: string | null,
+	/**  What else it would do that needs no review, one line each. */
+	also: string[],
+	items: PreviewItem_Serialize[],
+	/**
+	 *  When the file was last written, in seconds since 1970, from the file
+	 *  itself.
+	 */
+	modified: number,
+};
+
 /**
  *  One manifest file as the UI sees it. `errors` is empty when every tool in it
  *  can be run; otherwise the project is listed with the errors and no tools.
@@ -2741,6 +2822,11 @@ export type StepView_Deserialize = {
 	/**  The tool's name, or its id if it's gone. */
 	toolName: string,
 	publishes: boolean,
+	/**
+	 *  The tool names a preview of what it would publish
+	 *  (`read_tool_preview`).
+	 */
+	preview: boolean,
 	/**  What a finished step offers later steps. */
 	fields: { [key in string]: string },
 	/**  For a waiting step: the command it will run. */
@@ -2755,6 +2841,11 @@ export type StepView_Serialize = {
 	/**  The tool's name, or its id if it's gone. */
 	toolName: string,
 	publishes: boolean,
+	/**
+	 *  The tool names a preview of what it would publish
+	 *  (`read_tool_preview`).
+	 */
+	preview: boolean,
 	/**  What a finished step offers later steps. */
 	fields: { [key in string]: string },
 	/**  For a waiting step: the command it will run. */
@@ -2958,6 +3049,13 @@ export type Tool_Deserialize = {
 	 *  it always waits for Continue on the pipeline run's page.
 	 */
 	publishes?: boolean,
+	/**
+	 *  A JSON file, relative to `root`, listing what this tool would publish,
+	 *  written by its own dry run (e.g. an earlier pipeline step). While the
+	 *  tool waits for Continue, the pipeline run's page shows it beside the
+	 *  earlier steps' reports. See `outputs::preview` for its layout.
+	 */
+	preview?: string | null,
 };
 
 export type Tool_Serialize = {
@@ -2993,6 +3091,13 @@ export type Tool_Serialize = {
 	 *  it always waits for Continue on the pipeline run's page.
 	 */
 	publishes: boolean,
+	/**
+	 *  A JSON file, relative to `root`, listing what this tool would publish,
+	 *  written by its own dry run (e.g. an earlier pipeline step). While the
+	 *  tool waits for Continue, the pipeline run's page shows it beside the
+	 *  earlier steps' reports. See `outputs::preview` for its layout.
+	 */
+	preview: string | null,
 };
 
 export type Trigger = "manual" | "schedule" | "tray";

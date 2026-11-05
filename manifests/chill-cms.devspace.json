@@ -119,11 +119,27 @@
       ]
     },
     {
+      "id": "preview",
+      "name": "Pipeline 3: preview the push",
+      "kind": "script",
+      "description": "A dry run of push that writes every ticket as it would go to Jira, and the ones it would leave alone, to pipelines/out/preview.json. Shown on the pipeline run's page before push's Continue. Writes nothing to Jira.",
+      "command": ["node", "pipelines/push.js", "--preview", ["--batch", "{batch}"]],
+      "params": [
+        {
+          "name": "batch",
+          "type": "string",
+          "label": "Batch",
+          "description": "Refuse to run unless the last pull is this batch (the review's batch field)."
+        }
+      ]
+    },
+    {
       "id": "push",
       "publishes": true,
-      "name": "Pipeline 3: push to Jira",
+      "name": "Pipeline 4: push to Jira",
       "kind": "script",
       "description": "Creates, updates, moves and links the tickets the review approved, from the last pull. Leaves alone any ticket changed in Jira since the pull.",
+      "preview": "pipelines/out/preview.json",
       "command": ["node", "pipelines/push.js", "{dryRun}", ["--batch", "{batch}"]],
       "params": [
         {
@@ -149,5 +165,8 @@
       "format": "dotenv"
     }
   ],
-  "outputs": [{ "label": "Tickets for review", "glob": "pipelines/out/review.json" }]
+  "outputs": [
+    { "label": "Tickets for review", "glob": "pipelines/out/review.json" },
+    { "label": "Push preview", "glob": "pipelines/out/preview.json" }
+  ]
 }
