@@ -5,8 +5,10 @@
 //!
 //! pi has no sandbox or permissions of its own, so each run gets a DevSpace
 //! extension that, before every tool call, runs `bash` commands inside
-//! DevSpace's sandbox profile (`sandbox.rs`), refuses reading the deny list,
-//! and refuses writing outside the agent's own folders. pi itself and its
+//! DevSpace's sandbox profile (`sandbox.rs`) without any secret-looking
+//! variable in their environment (the Claude account's token among them),
+//! refuses reading the deny list, and refuses writing outside the agent's own
+//! folders. pi itself and its
 //! Claude Code child stay outside the sandbox, since the child reads the
 //! login.
 //!
@@ -25,6 +27,14 @@ pub fn claude_code_extension(home: &Path) -> PathBuf {
     home.join(".pi/agent/git/github.com/earendil-works/pi-claude-code/src/index.ts")
 }
 
+/// Variables taken out of every command's environment even when their names
+/// don't look secret.
+pub const ALWAYS_UNSET: &[&str] = &[
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+];
+
 /// The reason a refused call carries, which the translator turns into a
 /// refusal Allow can offer.
 pub const REFUSED: &str = "DevSpace refused this:";
@@ -41,6 +51,8 @@ pub fn extension(profile_file: &Path, deny: &[String], writable: &[PathBuf], cwd
         "cwd": cwd,
         "sandboxExec": super::sandbox::SANDBOX_EXEC,
         "refused": REFUSED,
+        "secretWords": crate::runs::redact::SECRET_WORDS,
+        "alwaysUnset": ALWAYS_UNSET,
     });
     format!(
         r#"// Written by DevSpace for one run. Holds pi's tools to the guardrails.
@@ -49,6 +61,14 @@ import {{ resolve }} from "node:path";
 const CONFIG = {config};
 
 const quote = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+// Every secret-looking variable pi has (its Claude account's token among
+// them), as DevSpace masks them, is taken out of each command's environment.
+const SECRET = new RegExp(CONFIG.secretWords.join("|"), "i");
+const unset = () =>
+  [...new Set([...CONFIG.alwaysUnset, ...Object.keys(process.env).filter((k) => SECRET.test(k))])]
+    .filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+    .map((k) => `-u ${{k}}`)
+    .join(" ");
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith("/") ? dir : dir + "/");
 const full = (p: unknown) => resolve(CONFIG.cwd, typeof p === "string" ? p : ".");
 
@@ -57,7 +77,7 @@ export default function (pi: any) {{
     const input = event.input ?? {{}};
     const name = String(event.toolName);
     if (name === "bash") {{
-      input.command = `${{CONFIG.sandboxExec}} -f ${{quote(CONFIG.profile)}} /bin/bash -c ${{quote(String(input.command ?? ""))}}`;
+      input.command = `/usr/bin/env ${{unset()}} ${{CONFIG.sandboxExec}} -f ${{quote(CONFIG.profile)}} /bin/bash -c ${{quote(String(input.command ?? ""))}}`;
       return;
     }}
     const path = full(input.path ?? input.file_path);
@@ -84,9 +104,14 @@ export default function (pi: any) {{
     )
 }
 
-/// pi's command line for a run.
+/// The model pi asks Claude Code for when nothing names one.
+pub const DEFAULT_MODEL: &str = "opus";
+
+/// pi's command line for a run, with the model and effort it chose.
 pub fn args(
     def: &AgentDef,
+    model: &str,
+    effort: Option<&str>,
     extensions: &[PathBuf],
     skills: &[PathBuf],
     prompt: &str,
@@ -106,10 +131,10 @@ pub fn args(
         "--provider".into(),
         "claude-code".into(),
         "--model".into(),
-        def.model.clone().unwrap_or_else(|| "opus".into()),
+        model.to_string(),
     ];
-    if let Some(e) = &def.effort {
-        a.extend(["--thinking".into(), e.clone()]);
+    if let Some(e) = effort {
+        a.extend(["--thinking".into(), e.to_string()]);
     }
     let tools = if def.permissions == super::Permissions::Edit {
         "read,bash,edit,write,grep,find,ls"
@@ -330,6 +355,8 @@ mod tests {
         let def: AgentDef = serde_json::from_str(r#"{"name":"T","effort":"high"}"#).unwrap();
         let a = args(
             &def,
+            DEFAULT_MODEL,
+            def.effort.as_deref(),
             &[PathBuf::from("/e/devspace.ts")],
             &[PathBuf::from("/p/skills")],
             "/skill:t go",
@@ -352,6 +379,119 @@ mod tests {
         assert_eq!(a.last().unwrap(), "/skill:t go");
     }
 
+    /// What a command sees of pi's environment through DevSpace's wrapping,
+    /// inside a real sandbox profile: the token and every secret-looking
+    /// variable are gone, the rest stay.
+    fn assert_scrubbed(command: &str, label: &str) {
+        let out = std::process::Command::new("/bin/bash")
+            .arg("-c")
+            .arg(command)
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-probe-token")
+            .env("DEVSPACE_PROBE_TOKEN", "probe-token-value")
+            .env("DEVSPACE_PROBE_PLAIN", "probe-plain-value")
+            .env("DATABASE_URL", "postgres://u:probe-pw@db/x")
+            .env("my_api_key", "probe-lowercase-key")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{label}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for secret in [
+            "probe-token",
+            "probe-token-value",
+            "probe-pw",
+            "probe-lowercase-key",
+        ] {
+            assert!(!text.contains(secret), "{label}: {secret} in {text}");
+        }
+        assert!(
+            text.contains("DEVSPACE_PROBE_PLAIN=probe-plain-value"),
+            "{label}: {text}"
+        );
+    }
+
+    fn sandbox_profile(dir: &Path) -> PathBuf {
+        let file = dir.join("profile.sb");
+        std::fs::write(
+            &file,
+            super::super::sandbox::profile(&[], &[dir.to_path_buf()], &dir.join("home")),
+        )
+        .unwrap();
+        file
+    }
+
+    #[test]
+    fn commands_never_see_the_token_or_other_secrets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = sandbox_profile(tmp.path());
+        let names = [
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "DEVSPACE_PROBE_TOKEN",
+            "DEVSPACE_PROBE_PLAIN",
+            "DATABASE_URL",
+            "my_api_key",
+        ];
+        assert_scrubbed(
+            &super::super::sandbox::wrap_scrubbed("env", &profile, names),
+            "the Rust mirror",
+        );
+    }
+
+    /// The extension itself, run by node (24 strips TypeScript's types), on
+    /// a bash call, with pi's environment holding the token; the command it
+    /// returns is then run as pi would. Skipped where node can't load it.
+    #[test]
+    fn the_extension_strips_secrets_from_the_commands_it_wraps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        let profile = sandbox_profile(&dir);
+        let ext = dir.join("devspace.ts");
+        std::fs::write(
+            &ext,
+            extension(&profile, &[], std::slice::from_ref(&dir), &dir),
+        )
+        .unwrap();
+        let driver = dir.join("drive.mjs");
+        std::fs::write(
+            &driver,
+            format!(
+                r#"const mod = await import({});
+let handler;
+mod.default({{ on: (name, fn) => {{ if (name === "tool_call") handler = fn; }} }});
+const input = {{ command: "env" }};
+const result = await handler({{ toolName: "bash", input }});
+if (result) throw new Error("refused: " + JSON.stringify(result));
+process.stdout.write(input.command);
+"#,
+                serde_json::to_string(&format!("file://{}", ext.display())).unwrap()
+            ),
+        )
+        .unwrap();
+        let node = std::process::Command::new("node")
+            .arg(&driver)
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-probe-token")
+            .env("DEVSPACE_PROBE_TOKEN", "probe-token-value")
+            .env("DEVSPACE_PROBE_PLAIN", "probe-plain-value")
+            .env("DATABASE_URL", "postgres://u:probe-pw@db/x")
+            .env("my_api_key", "probe-lowercase-key")
+            .output();
+        let Some(node) = node.ok().filter(|o| o.status.success()) else {
+            eprintln!("skipped: node couldn't run the extension");
+            return;
+        };
+        let command = String::from_utf8(node.stdout).unwrap();
+        assert!(
+            command.starts_with("/usr/bin/env -u CLAUDE_CODE_OAUTH_TOKEN "),
+            "{command}"
+        );
+        assert!(command.contains("-u my_api_key"), "{command}");
+        assert!(!command.contains("probe-"), "names only: {command}");
+        assert_scrubbed(&command, "the extension");
+    }
+
     #[test]
     fn the_extension_carries_its_guardrails() {
         let src = extension(
@@ -364,6 +504,8 @@ mod tests {
         assert!(src.contains(r#""dir":"/x/clients""#));
         assert!(src.contains(r#""re":"^/x/clients/[^/]*\\.env(/.*)?$""#));
         assert!(src.contains("pi.on(\"tool_call\""));
+        assert!(src.contains(r#""alwaysUnset":["CLAUDE_CODE_OAUTH_TOKEN""#));
+        assert!(src.contains("/usr/bin/env ${unset()}"));
         assert!(src.contains("/usr/bin/sandbox-exec"));
     }
 }

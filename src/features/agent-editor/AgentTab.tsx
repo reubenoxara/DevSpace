@@ -85,6 +85,7 @@ import { ToolPicker } from "./ToolPicker";
 import { useAgentFiles, useSaveAgentFiles } from "./queries";
 import { useStartRun } from "@/features/runs/queries";
 import { useProjects } from "@/lib/queries";
+import { ModelSelect } from "@/features/settings/accounts/ModelSelect";
 
 /** A runner agent's own files: its settings, skill, sub-agents and extra skills. */
 export function AgentTab({ projectId, agentId }: { projectId: string; agentId: string }) {
@@ -1275,12 +1276,10 @@ function SettingsForm({
       <div className="grid grid-cols-3 gap-4">
         <Field label="Model">
           {(id) => (
-            <Input
+            <ModelSelect
               id={id}
               value={def.model ?? ""}
-              placeholder="Default"
-              onChange={(e) => set({ model: optional(e.target.value) })}
-              className="font-mono"
+              onChange={(v) => set({ model: v || null })}
             />
           )}
         </Field>
@@ -1322,7 +1321,7 @@ function SettingsForm({
       </div>
       <Field
         label="Claude account"
-        hint="A login made with jira-pickup's login.sh. Empty uses the client's CLAUDE_ACCOUNT, else your normal login."
+        hint="One of your accounts in Settings › Claude accounts, else a login made with jira-pickup's login.sh. Empty uses the client's CLAUDE_ACCOUNT, else your normal login. A run can choose another."
       >
         {(id) => (
           <Input

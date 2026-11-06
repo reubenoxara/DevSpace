@@ -105,6 +105,7 @@ impl Ops for Fake {
                 ended_at: None,
                 schedule_id: None,
                 report_status: None,
+                account: None,
             },
         );
         Ok(id)

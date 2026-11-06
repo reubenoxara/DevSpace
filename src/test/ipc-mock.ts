@@ -70,6 +70,13 @@ import type {
   HomeSummary,
   ClientList,
   ClientView,
+  ConnectorSettings,
+  ClaudeAccount,
+  ClaudeAccountList,
+  AccountChanges,
+  GroupChoice,
+  GroupingPlan,
+  GroupingResult,
   ImportChoice,
   ImportPlan,
   ImportResult,
@@ -202,15 +209,32 @@ export const ipc = {
   agentLastRun: vi.fn<(projectId: string, agentId: string) => Promise<LastRun | null>>(),
   toolLibrary: vi.fn<(projectId: string) => Promise<ToolLibrary>>(),
   listClients: vi.fn<() => Promise<ClientList>>(),
-  readClient: vi.fn<(name: string | null) => Promise<ClientView>>(),
-  saveClient:
-    vi.fn<(name: string | null, version: string, changes: EnvChange[]) => Promise<ClientView>>(),
+  readLogins: vi.fn<() => Promise<ClientView>>(),
+  saveLogins: vi.fn<(version: string, changes: EnvChange[]) => Promise<ClientView>>(),
+  readClient: vi.fn<(name: string) => Promise<ClientView>>(),
+  saveClient: vi.fn<(name: string, version: string, changes: EnvChange[]) => Promise<ClientView>>(),
   newClient: vi.fn<(name: string) => Promise<ClientView>>(),
   renameClient: vi.fn<(name: string, to: string) => Promise<ClientView>>(),
   deleteClient: vi.fn<(name: string) => Promise<null>>(),
+  readRepo: vi.fn<(name: string) => Promise<ClientView>>(),
+  saveRepo: vi.fn<(name: string, version: string, changes: EnvChange[]) => Promise<ClientView>>(),
+  newRepo: vi.fn<(client: string, name: string) => Promise<ClientView>>(),
+  renameRepo: vi.fn<(name: string, to: string) => Promise<ClientView>>(),
+  moveRepo: vi.fn<(name: string, client: string) => Promise<ClientView>>(),
+  deleteRepo: vi.fn<(name: string) => Promise<null>>(),
+  groupingPlan: vi.fn<(choices: GroupChoice[] | null) => Promise<GroupingPlan>>(),
+  groupClients: vi.fn<(fingerprint: string, choices: GroupChoice[]) => Promise<GroupingResult>>(),
   clientImportPlan: vi.fn<() => Promise<ImportPlan>>(),
   importClients: vi.fn<(version: string, choices: ImportChoice[]) => Promise<ImportResult>>(),
+  connectorSettings: vi.fn<() => Promise<ConnectorSettings[]>>(),
   testClientConnector: vi.fn<(name: string, service: ConnectorServiceId) => Promise<string>>(),
+  listClaudeAccounts: vi.fn<() => Promise<ClaudeAccountList>>(),
+  addClaudeAccount: vi.fn<(name: string, token: string) => Promise<ClaudeAccount>>(),
+  saveClaudeAccount:
+    vi.fn<(name: string, version: string, changes: AccountChanges) => Promise<ClaudeAccount>>(),
+  renameClaudeAccount: vi.fn<(name: string, to: string) => Promise<ClaudeAccount>>(),
+  removeClaudeAccount: vi.fn<(name: string) => Promise<null>>(),
+  setClaudeFailover: vi.fn<(on: boolean) => Promise<boolean>>(),
   connectorLibrary: vi.fn<(projectId: string) => Promise<ConnectorInfo[]>>(),
   testConnector:
     vi.fn<(projectId: string, service: ConnectorServiceId, client: string) => Promise<string>>(),
@@ -384,17 +408,48 @@ export function resetIpc() {
   ipc.saveTool.mockReset();
   ipc.listClients.mockReset().mockResolvedValue({
     clients: [],
-    shared: { exists: false, set: 0 },
+    legacy: [],
+    groupingNeeded: false,
+    logins: [],
     displayDir: "~/Library/Application Support/DevSpace/clients",
   });
+  ipc.readLogins.mockReset();
+  ipc.saveLogins.mockReset();
   ipc.readClient.mockReset();
   ipc.saveClient.mockReset();
   ipc.newClient.mockReset();
   ipc.renameClient.mockReset();
   ipc.deleteClient.mockReset().mockResolvedValue(null);
+  ipc.readRepo.mockReset();
+  ipc.saveRepo.mockReset();
+  ipc.newRepo.mockReset();
+  ipc.renameRepo.mockReset();
+  ipc.moveRepo.mockReset();
+  ipc.deleteRepo.mockReset().mockResolvedValue(null);
+  ipc.groupingPlan.mockReset();
+  ipc.groupClients.mockReset();
   ipc.clientImportPlan.mockReset();
   ipc.importClients.mockReset();
+  ipc.connectorSettings.mockReset().mockResolvedValue([]);
   ipc.testClientConnector.mockReset();
+  ipc.listClaudeAccounts.mockReset().mockResolvedValue({
+    accounts: [],
+    failover: false,
+    models: [
+      { value: "fable", label: "Fable (latest)" },
+      { value: "opus", label: "Opus (latest)" },
+      { value: "sonnet", label: "Sonnet (latest)" },
+      { value: "haiku", label: "Haiku (latest)" },
+      { value: "claude-opus-5-5", label: "Opus 5.5" },
+    ],
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    displayDir: "~/Library/Application Support/DevSpace/clients/claude-accounts",
+  });
+  ipc.addClaudeAccount.mockReset();
+  ipc.saveClaudeAccount.mockReset();
+  ipc.renameClaudeAccount.mockReset();
+  ipc.removeClaudeAccount.mockReset().mockResolvedValue(null);
+  ipc.setClaudeFailover.mockReset().mockImplementation((on) => Promise.resolve(on));
   ipc.connectorLibrary.mockReset().mockResolvedValue([]);
   ipc.testConnector.mockReset();
   ipc.pluginLibrary.mockReset().mockResolvedValue({

@@ -110,6 +110,24 @@ import {
   type ClientList_Serialize,
   type ClientSummary_Serialize,
   type ClientView_Serialize,
+  type ClientOption_Serialize,
+  type RepoSummary_Serialize,
+  type SourcedVar_Serialize,
+  type ConnectorSettings_Serialize,
+  type ClaudeAccount_Serialize,
+  type ClaudeAccountList_Serialize,
+  type ModelChoice,
+  type AccountChanges_Deserialize,
+  type RepoConnector_Serialize,
+  type KeySource_Serialize,
+  type ServiceLogin,
+  type ValueSource,
+  type ViewKind,
+  type GroupChoice,
+  type GroupingPlan,
+  type GroupingRepo,
+  type GroupingClient,
+  type GroupingResult,
   type ConnectorStatus,
   type KeyGroup,
   type KnownKey,
@@ -171,24 +189,60 @@ export const ipc = {
   saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) =>
     unwrap(commands.saveJsonConfig(projectId, fileId, version, text)),
 
-  /** DevSpace's clients: what isn't secret about each, and the shared settings. */
+  /** DevSpace's clients with their repos, flat repos left to group, and which logins are set. */
   listClients: () => unwrap(commands.listClients()),
-  /** A client's settings (`null`: the shared ones); secrets as a hint at most. */
-  readClient: (name: string | null) => unwrap(commands.readClient(name)),
+  /** Your logins (`logins.env`); secrets as a hint at most. */
+  readLogins: () => unwrap(commands.readLogins()),
   /** Fails with a `conflict` error when the file changed since `version`. */
-  saveClient: (name: string | null, version: string, changes: EnvChange[]) =>
+  saveLogins: (version: string, changes: EnvChange[]) =>
+    unwrap(commands.saveLogins(version, changes)),
+  /** A client's `client.env` and its repos; secrets as a hint at most. */
+  readClient: (name: string) => unwrap(commands.readClient(name)),
+  /** Fails with a `conflict` error when the file changed since `version`. */
+  saveClient: (name: string, version: string, changes: EnvChange[]) =>
     unwrap(commands.saveClient(name, version, changes)),
   newClient: (name: string) => unwrap(commands.newClient(name)),
   renameClient: (name: string, to: string) => unwrap(commands.renameClient(name, to)),
-  /** Moves the client's file to the Trash. */
+  /** Moves a client with no repos to the Trash. */
   deleteClient: (name: string) => unwrap(commands.deleteClient(name)),
+  /** A repo's settings, with what it gets from its client and the logins; secrets as a hint at most. */
+  readRepo: (name: string) => unwrap(commands.readRepo(name)),
+  /** Fails with a `conflict` error when the file changed since `version`. */
+  saveRepo: (name: string, version: string, changes: EnvChange[]) =>
+    unwrap(commands.saveRepo(name, version, changes)),
+  newRepo: (client: string, name: string) => unwrap(commands.newRepo(client, name)),
+  renameRepo: (name: string, to: string) => unwrap(commands.renameRepo(name, to)),
+  moveRepo: (name: string, client: string) => unwrap(commands.moveRepo(name, client)),
+  /** Moves the repo's file to the Trash. */
+  deleteRepo: (name: string) => unwrap(commands.deleteRepo(name)),
+  /** What grouping the flat files would do (`null`: the suggested clients); changes nothing. */
+  groupingPlan: (choices: GroupChoice[] | null) => unwrap(commands.groupingPlan(choices)),
+  /** Fails with `conflict` when the store changed since the plan. */
+  groupClients: (fingerprint: string, choices: GroupChoice[]) =>
+    unwrap(commands.groupClients(fingerprint, choices)),
   /** What importing from the tools' files would do; reads them, changes nothing. */
   clientImportPlan: () => unwrap(commands.clientImportPlan()),
   /** Picks are option ids, never values. Fails with `conflict` when a file changed. */
   importClients: (version: string, choices: ImportChoice[]) =>
     unwrap(commands.importClients(version, choices)),
+  /** Settings › Connectors: each service's login, reads and repos. */
+  connectorSettings: () => unwrap(commands.connectorSettings()),
+  /** A test read with a repo's settings in DevSpace's clients. */
   testClientConnector: (name: string, service: ConnectorServiceId) =>
     unwrap(commands.testClientConnector(name, service)),
+
+  /** Settings › Claude accounts: every account (tokens as a hint at most) and the fail-over setting. */
+  listClaudeAccounts: () => unwrap(commands.listClaudeAccounts()),
+  /** Adds an account with the token `claude setup-token` printed in the user's own terminal. */
+  addClaudeAccount: (name: string, token: string) => unwrap(commands.addClaudeAccount(name, token)),
+  /** Fields left out stay as they are. Fails with a `conflict` error when the file changed since `version`. */
+  saveClaudeAccount: (name: string, version: string, changes: AccountChanges) =>
+    unwrap(commands.saveClaudeAccount(name, version, changes)),
+  renameClaudeAccount: (name: string, to: string) => unwrap(commands.renameClaudeAccount(name, to)),
+  /** Moves the account's file and its config folder to the Trash. */
+  removeClaudeAccount: (name: string) => unwrap(commands.removeClaudeAccount(name)),
+  /** Turns fail-over on or off; returns the setting as saved. */
+  setClaudeFailover: (on: boolean) => unwrap(commands.setClaudeFailover(on)),
 
   listOutputs: (projectId: string) => unwrap(commands.listOutputs(projectId)),
   readOutput: (projectId: string, id: string) => unwrap(commands.readOutput(projectId, id)),
@@ -413,6 +467,26 @@ export type EnvVar = EnvVar_Serialize;
 export type ClientList = ClientList_Serialize;
 export type ClientSummary = ClientSummary_Serialize;
 export type ClientView = ClientView_Serialize;
+export type ClientOption = ClientOption_Serialize;
+export type RepoSummary = RepoSummary_Serialize;
+export type SourcedVar = SourcedVar_Serialize;
+export type ConnectorSettings = ConnectorSettings_Serialize;
+export type ClaudeAccount = ClaudeAccount_Serialize;
+export type ClaudeAccountList = ClaudeAccountList_Serialize;
+export type { ModelChoice };
+export type AccountChanges = AccountChanges_Deserialize;
+export type RepoConnector = RepoConnector_Serialize;
+export type KeySource = KeySource_Serialize;
+export type {
+  ServiceLogin,
+  ValueSource,
+  ViewKind,
+  GroupChoice,
+  GroupingPlan,
+  GroupingRepo,
+  GroupingClient,
+  GroupingResult,
+};
 export type ImportPlan = ImportPlan_Serialize;
 export type ImportTarget = ImportTarget_Serialize;
 export type ImportKey = ImportKey_Serialize;

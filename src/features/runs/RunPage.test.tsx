@@ -34,6 +34,15 @@ describe("Run page", () => {
     expect(screen.getByTestId("terminal")).toHaveTextContent("PXM-1817");
   });
 
+  it("shows the Claude account an agent run used", async () => {
+    ipc.getRun.mockResolvedValue(makeRun({ account: "home" }));
+    renderApp(`/runs/${RUN_ID}`);
+
+    expect(await screen.findByLabelText("Claude account home")).toHaveTextContent(
+      "Claude account home",
+    );
+  });
+
   it("sends keystrokes to a running tool", async () => {
     renderApp(`/runs/${RUN_ID}`);
     await screen.findByRole("heading", { name: "Pick up tickets" });

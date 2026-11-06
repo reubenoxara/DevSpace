@@ -134,6 +134,34 @@ pub struct Setup {
     pub run_dir: Option<PathBuf>,
     /// Set when an orchestration's coordinator started this run.
     pub orchestration: Option<OrchestrationRun>,
+    /// The account, model and effort the run chose for itself.
+    pub choice: RunChoice,
+}
+
+/// What a run chose for itself (on the Run form, or saved by a schedule or
+/// pipeline step), from its `CLAUDE_ACCOUNT`, `CLAUDE_MODEL` and
+/// `CLAUDE_EFFORT` inputs; fail-over sets the account too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunChoice {
+    pub account: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl RunChoice {
+    fn from_env() -> Self {
+        let get = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        RunChoice {
+            account: get(super::ACCOUNT_ENV),
+            model: get(super::MODEL_ENV),
+            effort: get(super::EFFORT_ENV),
+        }
+    }
 }
 
 /// An orchestrator's run within an orchestration: the first, or one that
@@ -188,6 +216,7 @@ impl Setup {
                         _ => None,
                     },
                 }),
+            choice: RunChoice::from_env(),
         }
     }
 }
@@ -585,21 +614,14 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         (Some(dir), Some(o)) => format!("{prompt} {}", orchestration_note(o, dir)),
         _ => prompt,
     };
-    let account = def.account.clone().or_else(|| client.account.clone());
-    let config_dir = match &account {
-        Some(a) => {
-            let dir = client.home.join("accounts").join(a);
-            if !dir.is_dir() {
-                return Err(format!(
-                    "No Claude login for account `{a}`: run jira-pickup's login.sh {a}"
-                ));
-            }
-            Some(dir)
-        }
-        None => None,
-    };
+    let claude = choose_claude(&crate::clients::Store::user(), def, &client, &setup.choice)?;
+    for line in &claude.lines {
+        say(out, line.clone());
+    }
     let mut claude_args = claude_args(
         def,
+        claude.model.as_deref(),
+        claude.effort.as_deref(),
         &prompt,
         &plugin_dirs,
         &settings_file,
@@ -649,13 +671,15 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         out,
         format!(
             "Starting the agent{}, up to {} turns{}",
-            def.model
+            claude
+                .model
                 .as_deref()
                 .map(|m| format!(" ({m})"))
                 .unwrap_or_default(),
             def.max_turns,
-            account
-                .as_deref()
+            claude
+                .login
+                .name()
                 .map(|a| format!(", Claude account {a}"))
                 .unwrap_or_default()
         ),
@@ -671,16 +695,18 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             &deny,
             &plugin_dirs,
             &prompt,
+            claude.model.as_deref().unwrap_or(super::pi::DEFAULT_MODEL),
+            claude.effort.as_deref(),
             &mut cleanup,
             out,
         )?;
-        run_pi(setup, &cwd, &pi_args, config_dir.as_deref(), &log, out)?
+        run_pi(setup, &cwd, &pi_args, &claude.login, &log, out)?
     } else {
         run_claude(
             setup,
             &cwd,
             &claude_args,
-            config_dir.as_deref(),
+            &claude.login,
             &log,
             def.only_named_subagents,
             out,
@@ -1023,8 +1049,17 @@ fn keep_with_run(report: &Path, run_dir: &Path) -> Result<(), String> {
     fs::rename(&tmp, &copy).map_err(|e| e.to_string())
 }
 
-/// A client's settings: DevSpace's own (`clients/shared.env`, then the
-/// client's file, in its data folder) when the client is there, else, until
+/// Where a repo's settings in DevSpace's clients came from, for the run's
+/// output: `DevSpace's clients (Chill › Chill_Backend)`.
+fn store_source(resolved: &crate::clients::Resolved) -> String {
+    match &resolved.client {
+        Some(client) => format!("DevSpace's clients ({client} › {})", resolved.name),
+        None => format!("DevSpace's clients ({})", resolved.name),
+    }
+}
+
+/// A client's settings: DevSpace's own (the logins, then the repo's client,
+/// then the repo's file, in its data folder) when the repo is there, else, until
 /// it's imported, the manifest's `clients` file (jira-pickup's
 /// `clients/<name>.env`) after the shared `env` beside its `clients` folder.
 pub struct Client {
@@ -1064,9 +1099,9 @@ impl Client {
             })
             .map(|f| fs::canonicalize(&f).unwrap_or(f));
         let in_store = store
-            .values(name)
+            .resolve(name)
             .map_err(|e| format!("Couldn't read {name} in DevSpace's clients: {e}"))?;
-        if let Some((found, vars)) = in_store {
+        if let Some(resolved) = in_store {
             // Claude logins stay in the tool folder the manifest names.
             let home = file
                 .as_deref()
@@ -1080,9 +1115,9 @@ impl Client {
                 })
                 .unwrap_or_else(|| store.dir.clone());
             return Ok(Self::from_vars(
-                vars,
+                resolved.plain(),
                 home,
-                format!("DevSpace's clients ({found})"),
+                store_source(&resolved),
             ));
         }
         let file = file.ok_or_else(|| {
@@ -1110,14 +1145,14 @@ impl Client {
     /// A client from DevSpace's clients alone, without a manifest (the
     /// Test buttons in Settings › Clients).
     pub fn from_store(store: &crate::clients::Store, name: &str) -> Result<Client, String> {
-        let (found, vars) = store
-            .values(name)
+        let resolved = store
+            .resolve(name)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("There's no {name} client in DevSpace's clients."))?;
+            .ok_or_else(|| format!("There's no {name} repo in DevSpace's clients."))?;
         Ok(Self::from_vars(
-            vars,
+            resolved.plain(),
             store.dir.clone(),
-            format!("DevSpace's clients ({found})"),
+            store_source(&resolved),
         ))
     }
 
@@ -1430,16 +1465,20 @@ fn tool_home_of_dir(dir: &Path) -> PathBuf {
 /// A deny entry as the path in Claude Code's `Read(…)` rule: a folder (Claude
 /// logins, DevSpace's clients) with everything in it.
 fn read_target(p: &str) -> String {
-    let store = crate::clients::Store::user().dir;
-    if p.ends_with("/accounts") || Path::new(p) == store {
+    let store = crate::clients::Store::user();
+    if p.ends_with("/accounts")
+        || Path::new(p) == store.dir
+        || Path::new(p) == store.claude_config_root()
+    {
         format!("{p}/**")
     } else {
         p.to_string()
     }
 }
 
-/// What the agent may never read: DevSpace's clients, every config file the
-/// manifest names, and beside each, its tool's `env`, `settings.json` and
+/// What the agent may never read: DevSpace's clients (with its Claude
+/// accounts) and its accounts' Claude Code config folders, every config file
+/// the manifest names, and beside each, its tool's `env`, `settings.json` and
 /// Claude logins (`accounts`), for a file in a `clients` folder one level up.
 pub fn deny_paths(m: &Manifest, root: &Path) -> Vec<String> {
     let mut paths = Vec::new();
@@ -1448,12 +1487,9 @@ pub fn deny_paths(m: &Manifest, root: &Path) -> Vec<String> {
             paths.push(p);
         }
     };
-    push(
-        crate::clients::Store::user()
-            .dir
-            .to_string_lossy()
-            .into_owned(),
-    );
+    let store = crate::clients::Store::user();
+    push(store.dir.to_string_lossy().into_owned());
+    push(store.claude_config_root().to_string_lossy().into_owned());
     for file in &m.config_files {
         let full = normalize(&root.join(&file.path));
         let dir = full.parent().unwrap_or(Path::new("/"));
@@ -1754,9 +1790,165 @@ pub fn mcp_config(
     })
 }
 
+/// The variable Claude Code reads a `setup-token` token from.
+const TOKEN_ENV: &str = crate::clients::accounts::TOKEN_KEY;
+/// Makes Claude Code strip `CLAUDE_CODE_OAUTH_TOKEN`, API keys and every
+/// secret-looking variable from the environment of the commands it runs.
+pub const SCRUB_ENV: &str = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB";
+/// The run's own choices, which only agent mode reads.
+const RUN_CHOICE_ENV: [&str; 3] = [super::ACCOUNT_ENV, super::MODEL_ENV, super::EFFORT_ENV];
+
+/// The Claude login a run uses.
+pub(super) enum Login {
+    /// One of DevSpace's accounts: its token, given to Claude Code in its
+    /// environment, and its own config folder.
+    DevSpace {
+        name: String,
+        token: String,
+        config: PathBuf,
+    },
+    /// A login made with jira-pickup's `login.sh`, in its `accounts/`.
+    Folder { name: String, dir: PathBuf },
+    /// Claude Code's normal login.
+    Normal,
+}
+
+impl Login {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Login::DevSpace { name, .. } | Login::Folder { name, .. } => Some(name),
+            Login::Normal => None,
+        }
+    }
+}
+
+/// The account, model and effort a run uses, and lines saying which and why.
+pub(super) struct ClaudeChoice {
+    pub login: Login,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub lines: Vec<String>,
+}
+
+/// Works out the run's Claude account: its own choice, else `agent.json`'s
+/// `account`, else the client's `CLAUDE_ACCOUNT`, else Claude Code's normal
+/// login (the same order as `runs::slots::account_for`). A name is one of
+/// DevSpace's accounts, else a `login.sh` login in the client's tool folder.
+/// Then the model and effort: the run's, else `agent.json`'s, else the
+/// account's defaults, else Claude Code's.
+pub(super) fn choose_claude(
+    store: &crate::clients::Store,
+    def: &AgentDef,
+    client: &Client,
+    choice: &RunChoice,
+) -> Result<ClaudeChoice, String> {
+    fn named(v: &Option<String>) -> Option<&str> {
+        v.as_deref().map(str::trim).filter(|v| !v.is_empty())
+    }
+    let picked = named(&choice.account)
+        .map(|a| (a, "chosen for this run"))
+        .or_else(|| named(&def.account).map(|a| (a, "from agent.json")))
+        .or_else(|| named(&client.account).map(|a| (a, "from the client's settings")));
+    let mut lines = Vec::new();
+    let mut account_defaults = None;
+    let login = match picked {
+        None => {
+            lines.push("Claude account: your normal Claude Code login".to_string());
+            Login::Normal
+        }
+        Some((name, why)) => {
+            let found = store
+                .account(name)
+                .map_err(|e| format!("Couldn't read DevSpace's Claude accounts: {e}"))?;
+            match found {
+                Some(account) => {
+                    let token = account.token.clone().ok_or_else(|| {
+                        format!(
+                            "The {} account has no token: add one in Settings › Claude accounts.",
+                            account.name
+                        )
+                    })?;
+                    let config = store
+                        .account_config_dir(&account.name)
+                        .map_err(|e| format!("Couldn't make the account's config folder: {e}"))?;
+                    lines.push(format!(
+                        "Claude account: {} (DevSpace), {why}",
+                        account.name
+                    ));
+                    account_defaults = Some(account.clone());
+                    Login::DevSpace {
+                        name: account.name,
+                        token,
+                        config,
+                    }
+                }
+                None => {
+                    let dir = client.home.join("accounts").join(name);
+                    if !dir.is_dir() {
+                        return Err(format!(
+                            "There's no Claude account named {name}. Add it in Settings › Claude accounts."
+                        ));
+                    }
+                    lines.push(format!(
+                        "Claude account: {name} (login.sh's, {why}): add it in Settings › Claude accounts so DevSpace looks after it."
+                    ));
+                    Login::Folder {
+                        name: name.to_string(),
+                        dir,
+                    }
+                }
+            }
+        }
+    };
+    let account_name = account_defaults.as_ref().map(|a| a.name.clone());
+    let pick = |run: &Option<String>, agent: &Option<String>, account: Option<&String>| {
+        named(run)
+            .map(|v| (v.to_string(), "chosen for this run".to_string()))
+            .or_else(|| named(agent).map(|v| (v.to_string(), "from agent.json".to_string())))
+            .or_else(|| {
+                account.map(|v| {
+                    (
+                        v.clone(),
+                        format!(
+                            "the {} account's default",
+                            account_name.as_deref().unwrap_or_default()
+                        ),
+                    )
+                })
+            })
+    };
+    let model = pick(
+        &choice.model,
+        &def.model,
+        account_defaults.as_ref().and_then(|a| a.model.as_ref()),
+    );
+    let effort = pick(
+        &choice.effort,
+        &def.effort,
+        account_defaults.as_ref().and_then(|a| a.effort.as_ref()),
+    );
+    let say = |what: &str, v: &Option<(String, String)>| match v {
+        Some((value, why)) => format!("{what}: {value} ({why})"),
+        None => format!("{what}: Claude Code's default"),
+    };
+    lines.push(format!(
+        "{}; {}",
+        say("Model", &model),
+        say("effort", &effort)
+    ));
+    Ok(ClaudeChoice {
+        login,
+        model: model.map(|(v, _)| v),
+        effort: effort.map(|(v, _)| v),
+        lines,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn claude_args(
     def: &AgentDef,
+    model: Option<&str>,
+    effort: Option<&str>,
     prompt: &str,
     plugins: &[PathBuf],
     settings: &Path,
@@ -1766,11 +1958,11 @@ fn claude_args(
     disallowed: &str,
 ) -> Vec<String> {
     let mut a: Vec<String> = vec!["-p".into(), prompt.into()];
-    if let Some(m) = &def.model {
-        a.extend(["--model".into(), m.clone()]);
+    if let Some(m) = model {
+        a.extend(["--model".into(), m.to_string()]);
     }
-    if let Some(e) = &def.effort {
-        a.extend(["--effort".into(), e.clone()]);
+    if let Some(e) = effort {
+        a.extend(["--effort".into(), e.to_string()]);
     }
     if let Some(m) = mcp {
         a.extend(["--mcp-config".into(), m.to_string_lossy().into_owned()]);
@@ -1819,7 +2011,7 @@ fn run_claude(
     setup: &Setup,
     cwd: &Path,
     args: &[String],
-    config_dir: Option<&Path>,
+    login: &Login,
     log: &Path,
     only_named: bool,
     out: &mut dyn Write,
@@ -1831,11 +2023,27 @@ fn run_claude(
         // sandbox blocks.
         .env_remove("NODE_USE_SYSTEM_CA")
         .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
+        // No command the agent runs sees the token or any other
+        // secret-looking variable in its environment.
+        .env(SCRUB_ENV, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dir) = config_dir {
-        cmd.env("CLAUDE_CONFIG_DIR", dir);
+    for k in RUN_CHOICE_ENV {
+        cmd.env_remove(k);
+    }
+    match login {
+        Login::DevSpace { token, config, .. } => {
+            // The account's token, not an API key the user's shell may have.
+            cmd.env(TOKEN_ENV, token)
+                .env("CLAUDE_CONFIG_DIR", config)
+                .env_remove("ANTHROPIC_API_KEY")
+                .env_remove("ANTHROPIC_AUTH_TOKEN");
+        }
+        Login::Folder { dir, .. } => {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        Login::Normal => {}
     }
     let mut child = cmd
         .spawn()
@@ -1980,7 +2188,7 @@ fn run_pi(
     setup: &Setup,
     cwd: &Path,
     args: &[String],
-    config_dir: Option<&Path>,
+    login: &Login,
     log: &Path,
     out: &mut dyn Write,
 ) -> Result<Outcome, String> {
@@ -1988,12 +2196,29 @@ fn run_pi(
     cmd.args(args)
         .current_dir(cwd)
         .env("PI_OFFLINE", "1")
+        // For pi-claude-code's Claude Code child; pi's own commands go
+        // through DevSpace's extension, which strips secrets itself.
+        .env(SCRUB_ENV, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dir) = config_dir {
-        // pi-claude-code passes it to Claude Code as CLAUDE_CONFIG_DIR.
-        cmd.env("PI_CLAUDE_CODE_CONFIG_DIR", dir);
+    for k in RUN_CHOICE_ENV {
+        cmd.env_remove(k);
+    }
+    match login {
+        Login::DevSpace { token, config, .. } => {
+            // pi-claude-code's Claude Code child reads the token from the
+            // environment it inherits, and the config folder from this.
+            cmd.env(TOKEN_ENV, token)
+                .env("PI_CLAUDE_CODE_CONFIG_DIR", config)
+                .env_remove("ANTHROPIC_API_KEY")
+                .env_remove("ANTHROPIC_AUTH_TOKEN");
+        }
+        Login::Folder { dir, .. } => {
+            // pi-claude-code passes it to Claude Code as CLAUDE_CONFIG_DIR.
+            cmd.env("PI_CLAUDE_CODE_CONFIG_DIR", dir);
+        }
+        Login::Normal => {}
     }
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start pi: {e}"))?;
     let stderr = child.stderr.take();
@@ -2039,6 +2264,8 @@ fn pi_setup(
     deny: &[String],
     plugin_dirs: &[PathBuf],
     prompt: &str,
+    model: &str,
+    effort: Option<&str>,
     cleanup: &mut Cleanup,
     out: &mut dyn Write,
 ) -> Result<Vec<String>, String> {
@@ -2070,7 +2297,7 @@ fn pi_setup(
     };
     say(
         out,
-        "Harness: pi, through Claude Code on your Claude login; its commands run in DevSpace's sandbox (no network).",
+        "Harness: pi, through Claude Code on the Claude account above; its commands run in DevSpace's sandbox (no network), without any secret-looking variable.",
     );
     if !def.during().is_empty() {
         say(
@@ -2088,6 +2315,8 @@ fn pi_setup(
         .collect();
     Ok(super::pi::args(
         def,
+        model,
+        effort,
         &[claude_code, extension],
         &skills,
         &prompt.replacen("/devspace-agent:", "/skill:", 1),
@@ -2387,6 +2616,7 @@ esac"#,
                 r#"for a in "$@"; do echo "$a"; done > "{rec}/claude-args"
 prev=""; for a in "$@"; do [ "$prev" = "--mcp-config" ] && cp "$a" "{rec}/mcp.json"; [ "$prev" = "--plugin-dir" ] && (cd "$a" && find . -type f | sort) >> "{rec}/plugin-files"; [ "$prev" = "--plugin-dir" ] && [ -f "$a/skills/triage/SKILL.md" ] && cp "$a/skills/triage/SKILL.md" "{rec}/skill.md"; prev="$a"; done
 echo "$ENABLE_CLAUDEAI_MCP_SERVERS $CLAUDE_CONFIG_DIR" > "{rec}/claude-env"
+echo "scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB token=${{CLAUDE_CODE_OAUTH_TOKEN-unset}} account=${{CLAUDE_ACCOUNT-unset}}" > "{rec}/claude-auth"
 pwd > "{rec}/claude-cwd"
 report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
 printf 'size: S\ncause: Rounding before the discount\n\n## Summary\nIt rounds.\n' > "$report"
@@ -2409,6 +2639,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             dry_run: false,
             run_dir: None,
             orchestration: None,
+            choice: RunChoice::default(),
         };
         World {
             _tmp: tmp,
@@ -2475,6 +2706,15 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
                 .unwrap()
         };
         assert!(claude.contains(&"--strict-mcp-config".to_string()));
+        assert_eq!(
+            read(&w, "claude-auth").trim(),
+            "scrub=1 token=unset account=unset"
+        );
+        assert!(
+            out.contains("Claude account: work (login.sh's, from the client's settings)"),
+            "{out}"
+        );
+        assert!(out.contains("Model: Claude Code's default; effort: Claude Code's default"));
         assert_eq!(after("--max-turns"), "12");
         assert_eq!(after("--output-format"), "stream-json");
         assert!(!after("--allowedTools").contains("Edit"));
@@ -2825,6 +3065,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             &format!(
                 r#"for a in "$@"; do echo "$a"; done > "{rec}/pi-args"
 echo "$PI_CLAUDE_CODE_CONFIG_DIR" > "{rec}/pi-env"
+echo "scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB token=${{CLAUDE_CODE_OAUTH_TOKEN-unset}}" > "{rec}/pi-auth"
 prev=""; for a in "$@"; do [ "$prev" = "--extension" ] && cp "$a" "{rec}/ext-$(basename "$a")"; prev="$a"; done
 report=$(printf '%s' "${{@: -1}}" | sed -E 's/.*report="([^"]*)".*/\1/')
 printf 'size: S\n' > "$report"
@@ -3273,6 +3514,149 @@ esac"#,
         assert!(!mentions_ai("a chair and a rail"));
     }
 
+    const ACCOUNT_TOKEN: &str = "sk-ant-oat01-account-token-9f2c";
+
+    /// A store with two of DevSpace's accounts, `work` (as the client names)
+    /// with defaults and `spare` without.
+    fn with_accounts(w: &World) -> crate::clients::Store {
+        let store = crate::clients::Store::in_data_dir(&w.dir.join("data"));
+        crate::clients::use_test_store(&store.dir);
+        for name in ["work", "spare"] {
+            store
+                .add_account(name, ACCOUNT_TOKEN, "2026-11-06")
+                .unwrap();
+        }
+        let path = store.dir.join("claude-accounts/work.env");
+        store
+            .save_account(
+                "work",
+                &crate::config::version(&path),
+                &crate::clients::accounts::AccountChanges {
+                    model: Some("sonnet".into()),
+                    effort: Some("medium".into()),
+                    ..Default::default()
+                },
+                "2026-11-06",
+            )
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn runs_claude_code_on_one_of_devspaces_accounts() {
+        let w = world(r#"{"name":"Triage","effort":"high"}"#);
+        let store = with_accounts(&w);
+        let mut out = Vec::new();
+        let code = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(code, 0, "{out}");
+
+        // The client's account is DevSpace's: its token in Claude Code's
+        // environment, its own config folder, never in argv or the output.
+        let config = store.claude_config_root().join("work");
+        assert!(config.is_dir());
+        assert_eq!(
+            read(&w, "claude-env").trim(),
+            format!("false {}", config.display())
+        );
+        assert_eq!(
+            read(&w, "claude-auth").trim(),
+            format!("scrub=1 token={ACCOUNT_TOKEN} account=unset")
+        );
+        assert!(!read(&w, "claude-args").contains(ACCOUNT_TOKEN));
+        assert!(!out.contains(ACCOUNT_TOKEN));
+        assert!(
+            out.contains("Claude account: work (DevSpace), from the client's settings"),
+            "{out}"
+        );
+        // Model from the account, effort from agent.json.
+        assert!(
+            out.contains(
+                "Model: sonnet (the work account's default); effort: high (from agent.json)"
+            ),
+            "{out}"
+        );
+        let claude: Vec<String> = read(&w, "claude-args").lines().map(String::from).collect();
+        let after = |flag: &str| claude[claude.iter().position(|a| a == flag).unwrap() + 1].clone();
+        assert_eq!(after("--model"), "sonnet");
+        assert_eq!(after("--effort"), "high");
+        // The config folder is on the deny list, like login.sh's accounts.
+        let denied = after("--disallowedTools");
+        let settings_deny = deny_paths(
+            &serde_json::from_value(json!({"id": "a", "name": "A"})).unwrap(),
+            &w.dir,
+        );
+        assert!(settings_deny.contains(&store.claude_config_root().to_string_lossy().into_owned()));
+        assert!(!denied.contains(ACCOUNT_TOKEN));
+
+        // The run's own choice wins over agent.json and the client.
+        let mut w = w;
+        w.setup.choice = RunChoice {
+            account: Some("SPARE".into()),
+            model: Some("opus".into()),
+            effort: None,
+        };
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("Claude account: spare (DevSpace), chosen for this run"),
+            "{out}"
+        );
+        assert!(
+            out.contains("Model: opus (chosen for this run); effort: high (from agent.json)"),
+            "{out}"
+        );
+        assert!(read(&w, "claude-env").contains("claude-config/spare"));
+
+        // A name that's neither DevSpace's nor login.sh's.
+        w.setup.choice.account = Some("nobody".into());
+        let err = run(&args(&w, Some("DE-1")), &w.setup, &mut Vec::new()).unwrap_err();
+        assert_eq!(
+            err,
+            "There's no Claude account named nobody. Add it in Settings › Claude accounts."
+        );
+    }
+
+    #[test]
+    fn runs_pi_on_one_of_devspaces_accounts() {
+        let w = world(r#"{"name":"Triage","harness":"pi","account":"spare"}"#);
+        let store = with_accounts(&w);
+        fs::write(&w.setup.pi_claude_code, "// stand-in").unwrap();
+        let rec = w.dir.join("rec");
+        script(
+            &w.setup.pi,
+            &format!(
+                r#"for a in "$@"; do echo "$a"; done > "{rec}/pi-args"
+echo "$PI_CLAUDE_CODE_CONFIG_DIR" > "{rec}/pi-env"
+echo "scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB token=${{CLAUDE_CODE_OAUTH_TOKEN-unset}}" > "{rec}/pi-auth"
+echo '{{"type":"agent_settled","aborted":false}}'"#,
+                rec = rec.display()
+            ),
+        );
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("Claude account: spare (DevSpace), from agent.json"),
+            "{out}"
+        );
+        assert!(out.contains("Model: Claude Code's default"), "{out}");
+        assert_eq!(
+            read(&w, "pi-env").trim(),
+            store.claude_config_root().join("spare").to_string_lossy()
+        );
+        assert_eq!(
+            read(&w, "pi-auth").trim(),
+            format!("scrub=1 token={ACCOUNT_TOKEN}")
+        );
+        let pi_args = read(&w, "pi-args");
+        let lines: Vec<&str> = pi_args.lines().collect();
+        let after = |f: &str| lines[lines.iter().position(|l| *l == f).unwrap() + 1];
+        assert_eq!(after("--model"), "opus");
+        assert!(!pi_args.contains(ACCOUNT_TOKEN));
+    }
+
     #[test]
     fn reads_devspaces_clients_first_and_falls_back_to_the_manifests() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3323,6 +3707,36 @@ esac"#,
         assert!(err.contains("Settings › Clients"), "{err}");
         let c = Client::from_store(&store, "BETA").unwrap();
         assert_eq!(c.var("JIRA_EMAIL").unwrap(), "me@example.com");
+
+        // A repo in a client's folder: the logins, then its client, then its own.
+        fs::create_dir_all(store.dir.join("Gamma")).unwrap();
+        fs::write(
+            store.dir.join("logins.env"),
+            "JIRA_EMAIL=login@example.com\n",
+        )
+        .unwrap();
+        fs::write(
+            store.dir.join("Gamma/client.env"),
+            "JIRA_URL=https://gamma.example.net\nCLAUDE_ACCOUNT=gamma\n",
+        )
+        .unwrap();
+        fs::write(
+            store.dir.join("Gamma/Gamma_Web.env"),
+            "JIRA_PROJECT=GW\nREPO_DIR=/src/gamma\n",
+        )
+        .unwrap();
+        let c = Client::load_from(&store, &m, &root, "gamma_web").unwrap();
+        assert_eq!(c.var("JIRA_PROJECT").unwrap(), "GW");
+        assert_eq!(c.var("JIRA_URL").unwrap(), "https://gamma.example.net");
+        assert_eq!(c.var("JIRA_EMAIL").unwrap(), "login@example.com");
+        assert_eq!(c.account.as_deref(), Some("gamma"));
+        assert_eq!(c.repo_dir.as_deref(), Some(Path::new("/src/gamma")));
+        assert_eq!(c.source, "DevSpace's clients (Gamma › Gamma_Web)");
+        assert_eq!(c.home, pickup);
+        let c = Client::from_store(&store, "GAMMA_WEB").unwrap();
+        assert_eq!(c.var("JIRA_URL").unwrap(), "https://gamma.example.net");
+        // A client's own name isn't a repo.
+        assert!(Client::from_store(&store, "Gamma").is_err());
     }
 
     /// DevSpace's clients are on the deny list of both harnesses, and a real
@@ -3339,7 +3753,23 @@ esac"#,
             "JIRA_API_TOKEN=tok-in-the-store-1\n",
         )
         .unwrap();
+        // And in the grouped layout's subfolders.
+        fs::create_dir_all(store.join("Chill")).unwrap();
+        fs::write(
+            store.join("Chill/Chill_Backend.env"),
+            "DATABASE_URL=postgres://u:pw-in-a-repo-2@db/x\n",
+        )
+        .unwrap();
+        fs::write(
+            store.join("Chill/client.env"),
+            "SLACK_TOKEN=tok-in-a-client-3\n",
+        )
+        .unwrap();
         crate::clients::use_test_store(&store);
+        // The accounts' Claude Code config folders beside it.
+        let config = base.join("Application Support/DevSpace/claude-config");
+        fs::create_dir_all(config.join("work")).unwrap();
+        fs::write(config.join("work/.claude.json"), "tok-in-a-config-4").unwrap();
         let work = base.join("work");
         fs::create_dir_all(&work).unwrap();
         fs::write(work.join("a.txt"), "fine").unwrap();
@@ -3350,6 +3780,8 @@ esac"#,
         let deny = deny_paths(&m, &base);
         let dir = store.to_string_lossy().into_owned();
         assert!(deny.contains(&dir), "{deny:?}");
+        let config_dir = config.to_string_lossy().into_owned();
+        assert!(deny.contains(&config_dir), "{deny:?}");
 
         // Claude Code: the settings' deny rules and its sandbox.
         let s = settings(&def, &deny, &work, &[], &[]);
@@ -3361,6 +3793,10 @@ esac"#,
             .collect();
         assert!(
             rules.contains(&format!("Read(/{dir}/**)").as_str()),
+            "{rules:?}"
+        );
+        assert!(
+            rules.contains(&format!("Read(/{config_dir}/**)").as_str()),
             "{rules:?}"
         );
         assert!(
@@ -3379,6 +3815,8 @@ esac"#,
         assert!(ext.contains(&format!("\"dir\":\"{dir}\"")), "{ext}");
         let re = Regex::new(&crate::agents::sandbox::path_regex(&dir)).unwrap();
         assert!(re.is_match(&format!("{dir}/shared.env")));
+        assert!(re.is_match(&format!("{dir}/Chill/Chill_Backend.env")));
+        assert!(re.is_match(&format!("{dir}/Chill/client.env")));
         let profile =
             crate::agents::sandbox::profile(&deny, std::slice::from_ref(&work), &base.join("home"));
         assert!(
@@ -3396,9 +3834,28 @@ esac"#,
                 .output()
                 .unwrap()
         };
+        let refused = cat(&config.join("work/.claude.json"));
+        assert!(!refused.status.success());
+        assert!(!String::from_utf8_lossy(&refused.stdout).contains("tok-in-a-config"));
         let refused = cat(&store.join("shared.env"));
         assert!(!refused.status.success());
         assert!(!String::from_utf8_lossy(&refused.stdout).contains("tok-in-the-store"));
+        for file in ["Chill/Chill_Backend.env", "Chill/client.env"] {
+            let refused = cat(&store.join(file));
+            assert!(!refused.status.success(), "{file}");
+            let out = String::from_utf8_lossy(&refused.stdout);
+            assert!(!out.contains("pw-in-a-repo") && !out.contains("tok-in-a-client"));
+        }
+        // Not even listing the client's folder.
+        let ls = Command::new("/bin/bash")
+            .arg("-c")
+            .arg(crate::agents::sandbox::wrap(
+                &format!("ls '{}'", store.join("Chill").display()),
+                &profile_file,
+            ))
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&ls.stdout).contains("Chill_Backend"));
         assert!(cat(&work.join("a.txt")).status.success());
     }
 }

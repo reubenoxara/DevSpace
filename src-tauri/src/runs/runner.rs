@@ -103,19 +103,34 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
         return super::mark_ended(&conn, id, None, None).map_err(|e| e.to_string());
     }
 
+    let store = crate::clients::Store::in_data_dir(db_path.parent().unwrap_or(Path::new("/")));
+
     // An agent run waits, queued, until it fits the limits on agent runs
-    // at once and per account, and its account isn't paused.
+    // at once and per account, and its account isn't paused. With fail-over
+    // on, a runner agent's run on a paused account of DevSpace's moves to
+    // another with room, and agent mode is told which.
     let mut said = String::new();
+    let mut moved_to: Option<String> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             let _ = super::request_stop(&conn, id);
             return super::mark_ended(&conn, id, None, None).map_err(|e| e.to_string());
         }
-        let decision = super::slots::now(&conn)
-            .and_then(|now| super::slots::decide(&conn, id, &now))
+        let now = super::slots::now(&conn).ok();
+        let decision = now
+            .as_deref()
+            .and_then(|now| super::slots::decide(&conn, id, now).ok())
             .unwrap_or(super::slots::Decision::Go);
         if decision == super::slots::Decision::Go {
             break;
+        }
+        if let (super::slots::Decision::Paused { .. }, Some(now)) = (&decision, &now)
+            && let Ok(Some(moved)) = super::slots::fail_over(&conn, id, &store, now)
+        {
+            let _ = write!(log, "\x1b[2m{}\x1b[0m\r\n", moved.describe());
+            moved_to = Some(moved.to);
+            said.clear();
+            continue;
         }
         let message = decision.describe();
         if message != said {
@@ -128,6 +143,9 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
     // Variables the tool takes from DevSpace's clients, read now so a queued
     // run gets the latest; never written anywhere but the tool's environment.
     let mut env = spec.env.clone();
+    if let Some(account) = moved_to {
+        env.insert(crate::agents::ACCOUNT_ENV.into(), account);
+    }
     let from_clients: Vec<String> = env
         .remove(FROM_CLIENTS_ENV)
         .map(|keys| {
@@ -137,7 +155,6 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let store = crate::clients::Store::in_data_dir(db_path.parent().unwrap_or(Path::new("/")));
     let client_env =
         match crate::clients::env_for_run(&store, &from_clients, spec.client.as_deref()) {
             Ok(env) => env,
@@ -382,6 +399,62 @@ mod tests {
         log
     }
 
+    /// A runner agent's run on a paused account of DevSpace's: with fail-over
+    /// on it moves to a free account and agent mode is told; with nowhere to
+    /// go it keeps waiting.
+    #[test]
+    fn fail_over_moves_a_queued_agent_run_off_a_paused_account() {
+        let f = fixture();
+        script(&f, "agent.sh", "echo \"account=${CLAUDE_ACCOUNT-unset}\"");
+        let store = crate::clients::Store::in_data_dir(&f.root);
+        for name in ["work", "spare"] {
+            store
+                .add_account(name, "sk-ant-oat01-fixture-0001", "2026-11-06")
+                .unwrap();
+        }
+        let conn = db::open(&f.db_path).unwrap();
+        runs::slots::set_failover(&conn, true).unwrap();
+        runs::slots::pause(&conn, "work", 4_102_444_800).unwrap();
+        let agent = f.root.join("agent.sh").to_string_lossy().into_owned();
+
+        let log = create(&f, "moved", &[&agent, "__agent", "triage"], &[], &[]);
+        runs::slots::set_slot(&conn, "moved", "work").unwrap();
+        assert_eq!(execute(&f.db_path, "moved").unwrap(), RunStatus::Succeeded);
+        let out = fs::read_to_string(&log).unwrap();
+        assert!(
+            out.contains("The work account hit its rate limit (resets at 2100-01-01T00:00:00Z); moved to spare."),
+            "{out}"
+        );
+        assert!(out.contains("account=spare"), "{out}");
+        assert_eq!(
+            runs::slots::slot_of(&conn, "moved").as_deref(),
+            Some("spare")
+        );
+        assert_eq!(run(&f, "moved").account.as_deref(), Some("spare"));
+
+        // Nowhere to go: it waits on its own account until that resumes.
+        runs::slots::pause(&conn, "spare", 4_102_444_800).unwrap();
+        let log = create(&f, "stays", &[&agent, "__agent", "triage"], &[], &[]);
+        runs::slots::set_slot(&conn, "stays", "work").unwrap();
+        let db_path = f.db_path.clone();
+        let waiter = std::thread::spawn(move || execute(&db_path, "stays"));
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(run(&f, "stays").status, RunStatus::Queued);
+        assert!(
+            fs::read_to_string(&log)
+                .unwrap()
+                .contains("Paused: the work account")
+        );
+        runs::slots::resume(&conn, "work").unwrap();
+        assert_eq!(waiter.join().unwrap().unwrap(), RunStatus::Succeeded);
+        let out = fs::read_to_string(&log).unwrap();
+        assert!(
+            out.contains("account=unset") && !out.contains("moved to"),
+            "{out}"
+        );
+        assert_eq!(run(&f, "stays").account.as_deref(), Some("work"));
+    }
+
     #[test]
     fn an_agent_run_waits_for_a_slot_then_runs() {
         let f = fixture();
@@ -481,10 +554,25 @@ mod tests {
             "SLACK_TOKEN='xoxb-only-in-acme-99'\n",
         )
         .unwrap();
+        // The grouped layout's subfolders and Claude accounts are masked too.
+        for (rel, text) in [
+            ("Chill/client.env", "FIGMA_TOKEN='fig-in-a-client-77'\n"),
+            (
+                "Chill/Chill_Web.env",
+                "DATABASE_URL='postgres://u:pw-in-a-repo-88@db/x'\n",
+            ),
+            (
+                "claude-accounts/work.env",
+                "CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat-fixture-66'\n",
+            ),
+        ] {
+            fs::create_dir_all(store.join(rel).parent().unwrap()).unwrap();
+            fs::write(store.join(rel), text).unwrap();
+        }
         script(
             &f,
             "show.sh",
-            "echo \"email=$JIRA_EMAIL token=$JIRA_API_TOKEN figma=${FIGMA_TOKEN-unset} other=${NOT_ASKED-unset} keys=${DEVSPACE_ENV_FROM_CLIENTS-gone} kept=$KEPT\"; echo xoxb-only-in-acme-99",
+            "echo \"email=$JIRA_EMAIL token=$JIRA_API_TOKEN figma=${FIGMA_TOKEN-unset} other=${NOT_ASKED-unset} keys=${DEVSPACE_ENV_FROM_CLIENTS-gone} kept=$KEPT\"; echo xoxb-only-in-acme-99 fig-in-a-client-77 postgres://u:pw-in-a-repo-88@db/x sk-ant-oat-fixture-66",
         );
         let log = create(
             &f,
@@ -512,6 +600,13 @@ mod tests {
         assert!(!output.contains("tok-shared-0123456"));
         // Every secret in DevSpace's clients is masked, asked for or not.
         assert!(!output.contains("xoxb-only-in-acme-99"), "{output}");
+        for secret in [
+            "fig-in-a-client-77",
+            "pw-in-a-repo-88",
+            "sk-ant-oat-fixture-66",
+        ] {
+            assert!(!output.contains(secret), "{secret}: {output}");
+        }
         // Only the names were recorded.
         let conn = db::open(&f.db_path).unwrap();
         let env: String = conn

@@ -1,6 +1,7 @@
 //! Tauri command handlers. Keep these thin: validate input, call into a
 //! module, convert errors to `AppError`.
 
+pub mod accounts;
 pub mod agentlogs;
 pub mod agents;
 pub mod app;

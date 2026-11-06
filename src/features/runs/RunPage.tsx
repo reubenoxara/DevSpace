@@ -329,6 +329,11 @@ function RunHeader({ run, now }: { run: Run; now: number }) {
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-muted">
             {run.client && <Badge className="font-mono">{run.client}</Badge>}
+            {run.account && (
+              <span aria-label={`Claude account ${run.account}`}>
+                Claude account <span className="font-mono text-fg">{run.account}</span>
+              </span>
+            )}
             <span title={formatDateTime(run.createdAt)}>
               Started {formatRelative(run.startedAt ?? run.createdAt, now)}
             </span>

@@ -38,6 +38,7 @@ export function makeRun(overrides: Partial<Run> = {}): Run {
     endedAt: null,
     scheduleId: null,
     reportStatus: null,
+    account: null,
     ...overrides,
   };
 }
@@ -126,6 +127,9 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
     agentVariants: {},
     clients: ["FP_BAU", "CHILL_FE_CMS"],
     ...overrides,
+    clientOptions:
+      overrides.clientOptions ??
+      (overrides.clients ?? ["FP_BAU", "CHILL_FE_CMS"]).map((name) => ({ name, group: null })),
     manifest,
   };
 }

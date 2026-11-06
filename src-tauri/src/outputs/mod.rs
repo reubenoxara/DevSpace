@@ -369,6 +369,7 @@ mod tests {
             agent_problems: Vec::new(),
             agent_variants: Default::default(),
             clients: vec![],
+            client_options: vec![],
         };
         (project, manifest)
     }

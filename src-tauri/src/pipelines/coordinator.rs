@@ -504,6 +504,7 @@ mod tests {
                 ended_at: None,
                 schedule_id: None,
                 report_status: None,
+                account: None,
             })
         }
         fn notify_waiting(&mut self, _: &PipelineRun, step: &Step, _: &Tool) {

@@ -778,3 +778,134 @@ fn adds_up_this_weeks_agent_spend() {
     ];
     assert_eq!(spend_since(&list, since), (3.25, 3));
 }
+
+#[test]
+fn lists_devspaces_accounts_and_warns_before_their_tokens_expire() {
+    let f = fixture();
+    let now = now_secs();
+    let today = crate::clients::accounts::local_date(now);
+    let days = crate::clients::accounts::parse_date(&today).unwrap();
+    let date = |offset: i64| crate::clients::accounts::format_date(days + offset);
+    // Beside the runs' folder, as in the data folder.
+    let store = crate::clients::Store::in_data_dir(f.runs_dir.parent().unwrap());
+    let token = "sk-ant-oat01-home-fixture-1234";
+    // Expires in 10 days; expired 5 days ago; a fresh one; one with no date.
+    store.add_account("soon", token, &date(10 - 365)).unwrap();
+    store.add_account("gone", token, &date(-5 - 365)).unwrap();
+    store.add_account("fresh", token, &today).unwrap();
+    store.add_account("Work", token, &today).unwrap();
+    let path = store.dir.join("claude-accounts/Work.env");
+    store
+        .save_account(
+            "Work",
+            &crate::config::version(&path),
+            &crate::clients::accounts::AccountChanges {
+                model: Some("opus".into()),
+                effort: Some("high".into()),
+                ..Default::default()
+            },
+            &today,
+        )
+        .unwrap();
+
+    let list = needs_you(&f.conn, &f.runs_dir, now).unwrap();
+    let rows: Vec<(&str, &str, &str)> = list
+        .iter()
+        .map(|n| (n.key.as_str(), n.title.as_str(), n.link.as_str()))
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(list.iter().all(|n| n.kind == NeedKind::TokenExpiry));
+    let soon = list.iter().find(|n| n.key == "token:soon").unwrap();
+    assert_eq!(
+        soon.title,
+        format!("The soon account's Claude token expires on {}", date(10))
+    );
+    assert_eq!(soon.link, CLAUDE_ACCOUNTS_PAGE);
+    let gone = list.iter().find(|n| n.key == "token:gone").unwrap();
+    assert_eq!(
+        gone.title,
+        format!("The gone account's Claude token expired on {}", date(-5))
+    );
+    assert!(!serde_json::to_string(&list).unwrap().contains(token));
+
+    // Home's accounts: DevSpace's with their defaults, and slot names in use,
+    // matched to DevSpace's spelling.
+    add_run(
+        &f,
+        RunSpec {
+            id: "r",
+            status: "running",
+            ..Default::default()
+        },
+    );
+    slots::set_slot(&f.conn, "r", "work").unwrap();
+    add_run(
+        &f,
+        RunSpec {
+            id: "q",
+            status: "queued",
+            ..Default::default()
+        },
+    );
+    slots::set_slot(&f.conn, "q", "pickup-login").unwrap();
+    // A finished run on Claude Code's own login: idle, so not listed beside
+    // DevSpace's accounts.
+    add_run(
+        &f,
+        RunSpec {
+            id: "d",
+            status: "succeeded",
+            ..Default::default()
+        },
+    );
+    slots::set_slot(&f.conn, "d", slots::DEFAULT_ACCOUNT).unwrap();
+    let s = summary(
+        &f.conn,
+        &Context {
+            now,
+            runs_dir: &f.runs_dir,
+            projects: &[],
+        },
+    )
+    .unwrap();
+    let names: Vec<&str> = s.accounts.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Work", "fresh", "gone", "pickup-login", "soon"]);
+    let work = &s.accounts[0];
+    assert!(work.devspace);
+    assert_eq!((work.running, work.queued), (1, 0));
+    assert_eq!(work.model.as_deref(), Some("Opus (latest)"), "by its name");
+    assert_eq!(work.effort.as_deref(), Some("high"));
+    assert_eq!(work.expires_on, Some(date(365)));
+    let login = s
+        .accounts
+        .iter()
+        .find(|a| a.name == "pickup-login")
+        .unwrap();
+    assert!(!login.devspace && login.model.is_none() && login.queued == 1);
+    // While it has a run going, Claude Code's own login is listed.
+    add_run(
+        &f,
+        RunSpec {
+            id: "d2",
+            status: "running",
+            ..Default::default()
+        },
+    );
+    slots::set_slot(&f.conn, "d2", slots::DEFAULT_ACCOUNT).unwrap();
+    let again = summary(
+        &f.conn,
+        &Context {
+            now,
+            runs_dir: &f.runs_dir,
+            projects: &[],
+        },
+    )
+    .unwrap();
+    assert!(
+        again
+            .accounts
+            .iter()
+            .any(|a| a.name == slots::DEFAULT_ACCOUNT && a.running == 1)
+    );
+    assert_eq!(s.needs_you.len(), 2, "the menu bar counts the same rows");
+}

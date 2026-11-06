@@ -156,6 +156,38 @@ describe("Home", () => {
     );
   });
 
+  it("warns before an account's token expires, and opens Claude accounts", async () => {
+    ipc.homeSummary.mockResolvedValue(
+      makeHome({
+        needsYou: [
+          makeNeedsYou({
+            key: "token:work",
+            kind: "tokenExpiry",
+            title: "The work account's Claude token expires on 2026-11-20",
+            detail: "Run `claude setup-token` in your terminal and replace the token.",
+            ticket: null,
+            since: null,
+            until: "2026-11-20T00:00:00.000Z",
+            link: "/settings/claude-accounts",
+            action: null,
+          }),
+        ],
+      }),
+    );
+    renderApp("/");
+
+    const row = await screen.findByRole("listitem", {
+      name: "The work account's Claude token expires on 2026-11-20",
+    });
+    expect(row).toHaveTextContent("Token");
+    // The date is in the title; no "until" clock time beside it.
+    expect(row).not.toHaveTextContent("until");
+    expect(within(row).getByRole("link", { name: "Claude accounts" })).toHaveAttribute(
+      "href",
+      "/settings/claude-accounts",
+    );
+  });
+
   it("shows runs going and waiting beside the Claude accounts", async () => {
     ipc.homeSummary.mockResolvedValue(
       makeHome({
@@ -186,8 +218,36 @@ describe("Home", () => {
           },
         ],
         accounts: [
-          { name: "home", running: 0, queued: 0, pausedUntil: inMinutes(30) },
-          { name: "work", running: 1, queued: 3, pausedUntil: null },
+          {
+            name: "home",
+            running: 0,
+            queued: 0,
+            pausedUntil: inMinutes(30),
+            devspace: false,
+            model: null,
+            effort: null,
+            expiresOn: null,
+          },
+          {
+            name: "work",
+            running: 1,
+            queued: 3,
+            pausedUntil: null,
+            devspace: true,
+            model: "Opus (latest)",
+            effort: "high",
+            expiresOn: "2027-11-06",
+          },
+          {
+            name: "default",
+            running: 1,
+            queued: 0,
+            pausedUntil: null,
+            devspace: false,
+            model: null,
+            effort: null,
+            expiresOn: null,
+          },
         ],
         perAccountLimit: 1,
       }),
@@ -208,8 +268,19 @@ describe("Home", () => {
     expect(within(accounts).getByRole("listitem", { name: "work" })).toHaveTextContent(
       "1 of 1 going · 3 queued",
     );
+    expect(within(accounts).getByRole("listitem", { name: "work" })).toHaveTextContent(
+      "Opus (latest) · high",
+    );
+    // Runs with no account: Claude Code's own login, not a third account.
+    expect(within(accounts).getByRole("listitem", { name: "default" })).toHaveTextContent(
+      "Claude Code's own login",
+    );
     expect(within(accounts).getByRole("listitem", { name: "home" })).toHaveTextContent(
       "Paused until",
+    );
+    // Not one of DevSpace's: no defaults to show.
+    expect(within(accounts).getByRole("listitem", { name: "home" })).not.toHaveTextContent(
+      "default model",
     );
     expect(accounts).toHaveTextContent("isn't estimated yet");
   });

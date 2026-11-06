@@ -1,10 +1,13 @@
 import { useId, type ReactNode } from "react";
+import { Link } from "react-router";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -13,9 +16,14 @@ import { TagInput } from "@/components/ui/tag-input";
 import type { InputValue, Param, Project, RunInputs, Tool } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { optionLabel, optionValue } from "@/features/tools/format";
+import { useClaudeAccounts } from "@/features/settings/accounts/queries";
+import { modelLabel } from "@/features/settings/accounts/models";
+import { CLAUDE_INPUTS, clientGroups, isRunnerAgentTool } from "./format";
 import { useParamFiles } from "./queries";
 
 const NONE = "__none__";
+
+const CLAUDE_NAMES: string[] = Object.values(CLAUDE_INPUTS);
 
 /** A tool's params and env inputs as form fields, shared by the Run form and the schedule editor. */
 export function InputFields({
@@ -32,7 +40,11 @@ export function InputFields({
   onChange: (section: "params" | "env", name: string, value: InputValue) => void;
 }) {
   // Set by an orchestration's coordinator, never by hand.
-  const env = tool.env.filter((p) => !p.name.startsWith("DEVSPACE_"));
+  const visible = tool.env.filter((p) => !p.name.startsWith("DEVSPACE_"));
+  // A runner agent's account, model and effort go under their own heading.
+  const runner = isRunnerAgentTool(tool);
+  const claude = runner ? visible.filter((p) => CLAUDE_NAMES.includes(p.name)) : [];
+  const env = runner ? visible.filter((p) => !CLAUDE_NAMES.includes(p.name)) : visible;
   return (
     <>
       {tool.params.length > 0 && (
@@ -49,6 +61,15 @@ export function InputFields({
             />
           ))}
         </Fieldset>
+      )}
+
+      {claude.length > 0 && (
+        <ClaudeFields
+          params={claude}
+          values={inputs.env}
+          errors={errors}
+          onChange={(name, v) => onChange("env", name, v)}
+        />
       )}
 
       {env.length > 0 && (
@@ -98,6 +119,94 @@ function Fieldset({ title, children }: { title: string; children: ReactNode }) {
     <fieldset className="flex flex-col gap-5">
       <legend className="mb-4 text-base font-semibold tracking-tight">{title}</legend>
       {children}
+    </fieldset>
+  );
+}
+
+/**
+ * A runner agent's Claude account, model and effort for this run, each
+ * "Default" when empty: the agent's, else the account's, else Claude Code's.
+ */
+function ClaudeFields({
+  params,
+  values,
+  errors,
+  onChange,
+}: {
+  params: Param[];
+  values: RunInputs["env"];
+  errors: Record<string, string>;
+  onChange: (name: string, value: InputValue) => void;
+}) {
+  const id = useId();
+  const accounts = useClaudeAccounts();
+  const find = (name: string) => params.find((p) => p.name === name);
+  const text = (name: string) => {
+    const v = values[name];
+    return typeof v === "string" ? v : "";
+  };
+  const account = find(CLAUDE_INPUTS.account);
+  const model = find(CLAUDE_INPUTS.model);
+  const effort = find(CLAUDE_INPUTS.effort);
+  const chosen = accounts.data?.accounts.find((a) => a.name === text(CLAUDE_INPUTS.account));
+
+  const select = (param: Param, label: string, fallback = "Default") => {
+    const value = text(param.name);
+    const options = param.options.map((o) => ({ value: optionValue(o), label: optionLabel(o) }));
+    if (value && !options.some((o) => o.value === value)) options.push({ value, label: value });
+    return (
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={`${id}-${param.name}`} className="text-sm font-medium text-fg">
+          {label}
+        </label>
+        <Select
+          value={value || NONE}
+          onValueChange={(v) => onChange(param.name, v === NONE ? "" : v)}
+        >
+          <SelectTrigger
+            id={`${id}-${param.name}`}
+            aria-invalid={!!errors[param.name] || undefined}
+            className="w-56"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE}>{fallback}</SelectItem>
+            {options.map((o) => (
+              <SelectItem key={o.value} value={o.value}>
+                {o.label === o.value ? <span className="font-mono">{o.label}</span> : o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {errors[param.name] && <span className="text-xs text-error">{errors[param.name]}</span>}
+      </div>
+    );
+  };
+
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-3 text-sm font-medium text-fg-muted">Claude</legend>
+      <div className="flex flex-wrap items-start gap-4">
+        {account && select(account, "Account")}
+        {model &&
+          select(
+            model,
+            "Model",
+            chosen?.model
+              ? `Default (${modelLabel(accounts.data?.models, chosen.model)})`
+              : "Default",
+          )}
+        {effort && select(effort, "Effort")}
+      </div>
+      <p className="text-xs text-fg-muted">
+        Default is the agent's own choice, else the account's, else Claude Code's.{" "}
+        {!account && (
+          <>
+            Add accounts in <Link to="/settings/claude-accounts">Settings › Claude accounts</Link>.
+          </>
+        )}
+      </p>
     </fieldset>
   );
 }
@@ -220,6 +329,8 @@ function Control({
         param.type === "enum"
           ? param.options.map((o) => ({ value: optionValue(o), label: optionLabel(o) }))
           : project.clients.map((c) => ({ value: c, label: c }));
+      // Repos in DevSpace's clients, under their client ("Chill › Chill_Backend").
+      const groups = param.type === "client" ? clientGroups(project) : null;
       if (param.type === "client" && options.length === 0) {
         return (
           <p className="text-sm text-fg-muted">
@@ -245,18 +356,41 @@ function Control({
                 Choose…
               </SelectItem>
             )}
-            {options.map((o) => (
-              <SelectItem key={o.value} value={o.value}>
-                {o.label === o.value ? (
-                  <span className="font-mono">{o.value}</span>
-                ) : (
-                  <>
-                    {o.label}{" "}
-                    <span className="ml-1 font-mono text-xs text-fg-subtle">{o.value}</span>
-                  </>
-                )}
-              </SelectItem>
-            ))}
+            {groups
+              ? groups.map((g) =>
+                  g.client ? (
+                    <SelectGroup key={g.client}>
+                      <SelectLabel>{g.client}</SelectLabel>
+                      {g.names.map((n) => (
+                        <SelectItem key={n} value={n}>
+                          <span className="text-fg-subtle">{g.client} ›</span>{" "}
+                          <span className="font-mono">{n}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ) : (
+                    <SelectGroup key="">
+                      {groups.length > 1 && <SelectLabel>Not in a client</SelectLabel>}
+                      {g.names.map((n) => (
+                        <SelectItem key={n} value={n}>
+                          <span className="font-mono">{n}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ),
+                )
+              : options.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label === o.value ? (
+                      <span className="font-mono">{o.value}</span>
+                    ) : (
+                      <>
+                        {o.label}{" "}
+                        <span className="ml-1 font-mono text-xs text-fg-subtle">{o.value}</span>
+                      </>
+                    )}
+                  </SelectItem>
+                ))}
           </SelectContent>
         </Select>
       );

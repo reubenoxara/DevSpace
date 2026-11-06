@@ -5,7 +5,6 @@ import {
   type AgentTemplate,
   type PluginLibrary,
   type ToolLibrary,
-  type ConnectorServiceId,
   type TestCase,
 } from "@/lib/ipc";
 import { queryKeys } from "@/lib/queries";
@@ -272,13 +271,6 @@ export function useConnectorLibrary(projectId: string | undefined) {
     queryKey: ["connectors", projectId ?? ""],
     queryFn: () => ipc.connectorLibrary(projectId!),
     enabled: !!projectId,
-  });
-}
-
-export function useTestConnector(projectId: string) {
-  return useMutation({
-    mutationFn: (a: { service: ConnectorServiceId; client: string }) =>
-      ipc.testConnector(projectId, a.service, a.client),
   });
 }
 

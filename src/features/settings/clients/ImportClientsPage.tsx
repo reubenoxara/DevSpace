@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { FileInput, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,9 +18,10 @@ import {
   type ImportTarget,
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { GROUP_PATH } from "./names";
 import { useImportClients, useImportPlan } from "./queries";
 
-/** A target's key in the page's state: its name, or the shared settings. */
+/** A target's key in the page's state: its name, or the plain files. */
 const keyOf = (t: ImportTarget) => t.name ?? "\u0000shared";
 
 /** What an option shows: a secret's hint, never its value. */
@@ -36,12 +37,19 @@ export function ImportClientsPage() {
   return (
     <Page
       title="Import clients"
-      description="From the client files and shared settings your manifests list (jira-pickup's and code-review's clients and env, Workflows' .env). Those files are only read, never changed."
+      description="From the client files and shared settings your manifests list (jira-pickup's and code-review's clients and env, Workflows' .env). Each client file becomes a repo, in the client its name suggests. Those files are only read, never changed."
     >
       {plan.isPending ? (
         <Skeleton className="h-64 w-full" />
       ) : plan.error ? (
-        <p className="text-sm text-error">Couldn't read the tools' files: {plan.error.message}</p>
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-sm text-error">Couldn't read the tools' files: {plan.error.message}</p>
+          {plan.error.message.startsWith("Group your repos") && (
+            <Button asChild size="sm">
+              <Link to={GROUP_PATH}>Group into clients</Link>
+            </Button>
+          )}
+        </div>
       ) : (
         <ImportForm key={plan.data.version} plan={plan.data} onReload={() => void plan.refetch()} />
       )}
@@ -90,8 +98,10 @@ function ImportForm({ plan, onReload }: { plan: ImportPlan; onReload: () => void
         onSuccess: (r) => {
           const parts = [
             r.created.length > 0 && `added ${r.created.join(", ")}`,
+            r.clients.length > 0 &&
+              `made ${r.clients.length === 1 ? "the client" : "the clients"} ${r.clients.join(", ")}`,
             r.updated.length > 0 && `updated ${r.updated.join(", ")}`,
-            r.shared && "saved the shared settings",
+            r.logins && "saved your logins",
           ].filter(Boolean);
           toast("Imported", {
             description: parts.length > 0 ? `DevSpace ${parts.join("; ")}.` : "Nothing changed.",
@@ -135,7 +145,7 @@ function ImportForm({ plan, onReload }: { plan: ImportPlan; onReload: () => void
               <span className="min-w-0 flex-1 truncate text-fg-muted" title={s.label}>
                 {s.label}
               </span>
-              <span className="text-fg-subtle">{s.client ?? "shared"}</span>
+              <span className="text-fg-subtle">{s.client ?? "logins"}</span>
             </li>
           ))}
         </ul>
@@ -160,7 +170,7 @@ function ImportForm({ plan, onReload }: { plan: ImportPlan; onReload: () => void
             ? "Tick what to import."
             : unpicked.length > 0
               ? `Pick a value for ${unpicked.length} ${unpicked.length === 1 ? "setting" : "settings"} where the files disagree.`
-              : `Imports ${chosen.length} of ${plan.targets.length}. Clients already in DevSpace are only changed when ticked.`}
+              : `Imports ${chosen.length} of ${plan.targets.length}. Repos already in DevSpace are only changed when ticked.`}
         </span>
         <Button
           variant="primary"
@@ -187,7 +197,7 @@ function TargetCard({
   pickOf: (k: ImportKey) => string | null | undefined;
   onPick: (key: string, id: string) => void;
 }) {
-  const title = t.name ?? "Shared settings";
+  const title = t.name ?? "Your logins";
   const conflicts = t.keys.filter((k) => k.state === "conflict");
   const added = t.keys.filter((k) => k.state === "new");
   const same = t.keys.filter((k) => k.state === "same");
@@ -205,6 +215,12 @@ function TargetCard({
         <CardTitle className={cn(t.name && "font-mono")}>
           <label htmlFor={checkboxId}>{title}</label>
         </CardTitle>
+        {t.client && (
+          <span className="text-xs text-fg-muted">
+            in <span className="font-mono text-fg">{t.client}</span>
+          </span>
+        )}
+        {t.newClient && <Badge variant="accent">New client</Badge>}
         {t.exists && <Badge variant="warning">Already in DevSpace</Badge>}
         {t.spellings.length > 1 && (
           <span className="text-xs text-fg-subtle">Spelled {t.spellings.join(", ")}</span>

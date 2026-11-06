@@ -191,3 +191,159 @@ describe("Run form", () => {
     );
   });
 });
+
+describe("Run form for a runner agent", () => {
+  const agent = () =>
+    makeTool({
+      id: "bug-triage",
+      name: "Bug triage",
+      command: ["/Apps/DevSpace", "__agent", "bug-triage", "--client", "{client}"],
+      params: [makeParam({ name: "client", type: "client", label: "Client", required: true })],
+      env: [
+        makeParam({ name: "DRY_RUN", type: "boolean", label: "Dry run" }),
+        makeParam({
+          name: "CLAUDE_ACCOUNT",
+          type: "enum",
+          label: "Claude account",
+          options: ["home", "work"],
+        }),
+        makeParam({
+          name: "CLAUDE_MODEL",
+          type: "enum",
+          label: "Model",
+          options: [
+            { value: "opus", label: "Opus (latest)" },
+            { value: "sonnet", label: "Sonnet (latest)" },
+            { value: "claude-opus-5-5", label: "Opus 5.5" },
+          ],
+        }),
+        makeParam({
+          name: "CLAUDE_EFFORT",
+          type: "enum",
+          label: "Effort",
+          options: ["low", "medium", "high", "xhigh", "max"],
+        }),
+      ],
+    });
+
+  beforeEach(() => {
+    resetIpc();
+    ipc.listProjects.mockResolvedValue([
+      makeProject({
+        manifest: makeManifest({ tools: [agent()] }),
+        clients: ["Chill_Backend", "Chill_Frontend", "OLD_ONE"],
+        clientOptions: [
+          { name: "Chill_Backend", group: "Chill" },
+          { name: "Chill_Frontend", group: "Chill" },
+          { name: "OLD_ONE", group: null },
+        ],
+      }),
+    ]);
+    ipc.listClaudeAccounts.mockResolvedValue({
+      accounts: [],
+      failover: false,
+      models: [
+        { value: "opus", label: "Opus (latest)" },
+        { value: "claude-opus-5-5", label: "Opus 5.5" },
+      ],
+      efforts: ["low", "medium", "high", "xhigh", "max"],
+      displayDir: "~/Library/Application Support/DevSpace/clients/claude-accounts",
+    });
+  });
+
+  it("shows the account, model and effort under Claude, each Default when empty", async () => {
+    const user = userEvent.setup();
+    renderApp("/tools/jira-pickup/bug-triage?tab=run");
+
+    const claude = await screen.findByRole("group", { name: "Claude" });
+    // Not as raw env names, and not under Environment.
+    expect(within(claude).queryByText("CLAUDE_ACCOUNT")).toBeNull();
+    const env = screen.getByRole("group", { name: "Environment" });
+    expect(within(env).queryByText(/CLAUDE_/)).toBeNull();
+    expect(within(env).getByRole("switch", { name: "Dry run" })).toBeInTheDocument();
+
+    const account = within(claude).getByRole("combobox", { name: "Account" });
+    expect(account).toHaveTextContent("Default");
+    expect(within(claude).getByRole("combobox", { name: "Effort" })).toHaveTextContent("Default");
+    expect(within(claude).getByRole("combobox", { name: "Model" })).toHaveTextContent("Default");
+
+    await user.click(account);
+    await user.click(await screen.findByRole("option", { name: "work" }));
+    await user.click(within(claude).getByRole("combobox", { name: "Model" }));
+    await user.click(await screen.findByRole("option", { name: "Sonnet (latest)" }));
+    await user.click(within(claude).getByRole("combobox", { name: "Effort" }));
+    await user.click(await screen.findByRole("option", { name: "max" }));
+    await waitFor(() =>
+      expect(ipc.previewCommand).toHaveBeenLastCalledWith(
+        "jira-pickup",
+        "bug-triage",
+        expect.objectContaining({
+          env: expect.objectContaining({
+            CLAUDE_ACCOUNT: "work",
+            CLAUDE_MODEL: "sonnet",
+            CLAUDE_EFFORT: "max",
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("names the account's own model in Model's Default", async () => {
+    const user = userEvent.setup();
+    ipc.listClaudeAccounts.mockResolvedValue({
+      accounts: [
+        {
+          name: "work",
+          model: "claude-opus-5-5",
+          effort: null,
+          added: "2026-11-01",
+          expiresOn: "2027-11-01",
+          expiresSoon: false,
+          expired: false,
+          failover: true,
+          tokenSet: true,
+          tokenHint: "••••wxyz",
+          pausedUntil: null,
+          usedBy: [],
+          version: "w1",
+          displayPath: "~/work.env",
+        },
+      ],
+      failover: false,
+      models: [
+        { value: "opus", label: "Opus (latest)" },
+        { value: "claude-opus-5-5", label: "Opus 5.5" },
+      ],
+      efforts: ["low", "medium", "high", "xhigh", "max"],
+      displayDir: "~/Library/Application Support/DevSpace/clients/claude-accounts",
+    });
+    renderApp("/tools/jira-pickup/bug-triage?tab=run");
+
+    const claude = await screen.findByRole("group", { name: "Claude" });
+    await user.click(within(claude).getByRole("combobox", { name: "Account" }));
+    await user.click(await screen.findByRole("option", { name: "work" }));
+    expect(within(claude).getByRole("combobox", { name: "Model" })).toHaveTextContent(
+      "Default (Opus 5.5)",
+    );
+  });
+
+  it("groups repos under their client in the client picker", async () => {
+    const user = userEvent.setup();
+    renderApp("/tools/jira-pickup/bug-triage?tab=run");
+
+    await user.click(await screen.findByRole("combobox", { name: /Client/ }));
+    const chill = await screen.findByRole("group", { name: "Chill" });
+    expect(
+      within(chill).getByRole("option", { name: "Chill › Chill_Backend" }),
+    ).toBeInTheDocument();
+    expect(
+      within(chill).getByRole("option", { name: "Chill › Chill_Frontend" }),
+    ).toBeInTheDocument();
+    const loose = screen.getByRole("group", { name: "Not in a client" });
+    expect(within(loose).getByRole("option", { name: "OLD_ONE" })).toBeInTheDocument();
+    await user.click(within(chill).getByRole("option", { name: "Chill › Chill_Backend" }));
+    expect(screen.getByRole("combobox", { name: /Client/ })).toHaveTextContent(
+      "Chill › Chill_Backend",
+    );
+  });
+});

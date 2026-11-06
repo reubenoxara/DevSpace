@@ -145,6 +145,9 @@ pub struct Run {
     /// kept, e.g. `complete`, or `incomplete: validators_refused`: a run can
     /// succeed with a report that says it couldn't finish its work.
     pub report_status: Option<String>,
+    /// The Claude account an agent run used (its slot): the one it was
+    /// started on, or the one fail-over moved it to. `None` for scripts.
+    pub account: Option<String>,
 }
 
 /// Most of a kept report read for its `status` field.
@@ -208,7 +211,7 @@ const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 const COLUMNS: &str = "id, project_id, tool_id, tool_name, trigger, status, inputs_json, client, \
     argv_json, cwd, exit_code, error, interactive, log_path, created_at, started_at, ended_at, \
-    schedule_id";
+    schedule_id, slot";
 
 /// A short id that sorts by creation time, e.g. `19a4b2c3d4e-7f3a`.
 pub fn new_id() -> String {
@@ -276,6 +279,7 @@ fn row_to_run(row: &Row) -> rusqlite::Result<Run> {
         ended_at: row.get(16)?,
         schedule_id: row.get(17)?,
         report_status: None,
+        account: row.get(18)?,
     })
     .map(|mut run| {
         run.report_status = report_status(&run.log_path);

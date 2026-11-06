@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   type LucideIcon,
+  KeyRound,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -181,6 +182,7 @@ const KIND_ICON: Record<NeedKind, LucideIcon> = {
   lost: CircleDashed,
   refusals: ShieldAlert,
   incomplete: FileWarning,
+  tokenExpiry: KeyRound,
 };
 
 const KIND_TONE: Record<NeedKind, "warning" | "error" | "accent"> = {
@@ -193,6 +195,7 @@ const KIND_TONE: Record<NeedKind, "warning" | "error" | "accent"> = {
   lost: "error",
   refusals: "warning",
   incomplete: "warning",
+  tokenExpiry: "warning",
 };
 
 const TONE_TEXT = { warning: "text-warning", error: "text-error", accent: "text-accent" };
@@ -241,7 +244,7 @@ function NeedsYouRow({ item, now }: { item: NeedsYou; now: number }) {
           <span title={formatDateTime(item.since)}>
             waiting {formatWait(now - Date.parse(item.since))}
           </span>
-        ) : item.until ? (
+        ) : item.until && item.kind !== "tokenExpiry" ? (
           <span title={formatDateTime(item.until)}>until {formatClock(item.until)}</span>
         ) : null}
       </span>
@@ -334,6 +337,11 @@ function ActiveRow({ run, now }: { run: ActiveRun; now: number }) {
   );
 }
 
+/** Runs with no account go through Claude Code's own login, queued as `default`. */
+function isOwnLogin(a: AccountState) {
+  return !a.devspace && a.name === "default";
+}
+
 function AccountsSection({
   accounts,
   perAccount,
@@ -342,7 +350,11 @@ function AccountsSection({
   perAccount: number;
 }) {
   return (
-    <Section id="home-accounts" title="Claude accounts">
+    <Section
+      id="home-accounts"
+      title="Claude accounts"
+      link={{ to: "/settings/claude-accounts", label: "Settings" }}
+    >
       <Card className="flex flex-col">
         {accounts.length === 0 ? (
           <p className="px-4 py-4 text-sm text-fg-muted">No agent runs in the last 7 days.</p>
@@ -354,7 +366,23 @@ function AccountsSection({
                 aria-label={a.name}
                 className="flex items-center gap-3 px-4 py-2.5 text-[13px]"
               >
-                <span className="min-w-0 flex-1 truncate font-mono">{a.name}</span>
+                <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                  {isOwnLogin(a) ? (
+                    <>
+                      <span className="truncate">Claude Code's own login</span>
+                      <span className="truncate text-xs text-fg-muted">no account chosen</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="truncate font-mono">{a.name}</span>
+                      {a.devspace && (
+                        <span className="truncate text-xs text-fg-muted">
+                          {a.model ?? "Default model"} · {a.effort ?? "default effort"}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </span>
                 <span className="text-fg-muted">
                   {a.running}
                   {perAccount > 0 && ` of ${perAccount}`} going

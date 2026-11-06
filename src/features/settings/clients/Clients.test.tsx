@@ -2,14 +2,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {
+  ClientList,
   ClientView,
   ConnectorStatus,
   EnvVar,
+  GroupingPlan,
   ImportKey,
   ImportPlan,
   KeyGroup,
+  RepoSummary,
+  SourcedVar,
 } from "@/lib/ipc";
-import { ipc, resetIpc } from "@/test/ipc-mock";
+import { IpcError, ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
@@ -28,20 +32,32 @@ const connectors = (ready: string[]): ConnectorStatus[] =>
     missing: ready.includes(service) ? [] : [...keys],
   }));
 
-const groups: KeyGroup[] = [
+const repoGroups: KeyGroup[] = [
   {
     id: "jira",
     label: "Jira",
-    keys: [
-      { key: "JIRA_URL", description: "The site", secret: false },
-      { key: "JIRA_API_TOKEN", description: "An API token", secret: true },
-      { key: "JIRA_PROJECT", description: "The project key", secret: false },
-    ],
+    keys: [{ key: "JIRA_PROJECT", description: "The project key", secret: false }],
   },
   {
-    id: "connectors",
-    label: "Connectors",
-    keys: [{ key: "FIGMA_TOKEN", description: "A Figma token", secret: true }],
+    id: "repository",
+    label: "Repository",
+    keys: [
+      { key: "REPO_DIR", description: "Where the repo is", secret: false },
+      { key: "DATABASE_URL", description: "Staging, read-only", secret: true },
+    ],
+  },
+];
+
+const clientGroups: KeyGroup[] = [
+  {
+    id: "jira",
+    label: "Jira",
+    keys: [{ key: "JIRA_URL", description: "The site", secret: false }],
+  },
+  {
+    id: "claude",
+    label: "Claude",
+    keys: [{ key: "CLAUDE_ACCOUNT", description: "Its repos' account", secret: false }],
   },
 ];
 
@@ -55,21 +71,87 @@ const v = (key: string, value: string | null, extra: Partial<EnvVar> = {}): EnvV
   ...extra,
 });
 
-function makeView(overrides: Partial<ClientView> = {}): ClientView {
+const from = (
+  variable: EnvVar,
+  source: SourcedVar["from"],
+  fromName: string | null = null,
+): SourcedVar => ({ ...variable, from: source, fromName });
+
+const repo = (name: string, client: string | null, extra: Partial<RepoSummary> = {}) => ({
+  name,
+  client,
+  jiraProject: null,
+  repo: null,
+  account: null,
+  connectors: connectors([]),
+  ...extra,
+});
+
+function makeList(overrides: Partial<ClientList> = {}): ClientList {
   return {
-    name: "Acme",
+    clients: [
+      {
+        name: "Chill",
+        set: 2,
+        account: "work",
+        repos: [
+          repo("Chill_Backend", "Chill", {
+            jiraProject: "CHB",
+            repo: "~/src/chill-backend",
+            account: "work",
+            connectors: connectors(["jira", "github"]),
+          }),
+          repo("Chill_Frontend", "Chill"),
+        ],
+      },
+      { name: "FP", set: 0, account: null, repos: [] },
+    ],
+    legacy: [],
+    groupingNeeded: false,
+    logins: [{ service: "jira", name: "Jira", set: true, missing: [] }],
+    displayDir: "~/Library/Application Support/DevSpace/clients",
+    ...overrides,
+  };
+}
+
+function repoView(overrides: Partial<ClientView> = {}): ClientView {
+  return {
+    kind: "repo",
+    name: "Chill_Backend",
+    client: "Chill",
+    repos: [],
     version: "v1",
     exists: true,
-    displayPath: "~/Library/Application Support/DevSpace/clients/Acme.env",
+    displayPath: "~/Library/Application Support/DevSpace/clients/Chill/Chill_Backend.env",
     vars: [
-      v("JIRA_URL", "https://acme.example.net"),
-      v("JIRA_API_TOKEN", null, { secret: true, hint: "••••9f2c" }),
-      v("JIRA_PROJECT", "AC"),
+      v("JIRA_PROJECT", "CHB"),
+      v("DATABASE_URL", null, { secret: true, hint: "••••db42" }),
       v("MAX_TURNS", "40"),
     ],
-    inherited: [v("FIGMA_TOKEN", null, { secret: true, hint: "••••a1b2" })],
-    groups,
-    connectors: connectors(["jira", "figma"]),
+    inherited: [
+      from(v("JIRA_URL", "https://chill.atlassian.net"), "client", "Chill"),
+      from(v("JIRA_API_TOKEN", null, { secret: true, hint: "••••a1b2" }), "logins"),
+      from(v("REPO_DIR", "~/src/chill"), "client", "Chill"),
+    ],
+    groups: repoGroups,
+    connectors: connectors(["jira", "github"]),
+    ...overrides,
+  };
+}
+
+function clientView(overrides: Partial<ClientView> = {}): ClientView {
+  return {
+    kind: "client",
+    name: "Chill",
+    client: null,
+    repos: makeList().clients[0]!.repos,
+    version: "c1",
+    exists: true,
+    displayPath: "~/Library/Application Support/DevSpace/clients/Chill/client.env",
+    vars: [v("JIRA_URL", "https://chill.atlassian.net"), v("CLAUDE_ACCOUNT", "work")],
+    inherited: [from(v("JIRA_EMAIL", "me@example.com"), "logins")],
+    groups: clientGroups,
+    connectors: connectors(["jira"]),
     ...overrides,
   };
 }
@@ -77,140 +159,362 @@ function makeView(overrides: Partial<ClientView> = {}): ClientView {
 describe("Settings › Clients", () => {
   beforeEach(resetIpc);
 
-  it("lists clients with what isn't secret and which connectors are set", async () => {
-    ipc.listClients.mockResolvedValue({
-      clients: [
-        {
-          name: "Acme",
-          jiraProject: "AC",
-          repo: "~/src/acme",
-          account: "work",
-          connectors: connectors(["jira", "github"]),
-        },
-        { name: "Beta", jiraProject: null, repo: null, account: null, connectors: connectors([]) },
-      ],
-      shared: { exists: true, set: 3 },
-      displayDir: "~/Library/Application Support/DevSpace/clients",
-    });
+  it("lists clients with their repos and what isn't secret about them", async () => {
+    ipc.listClients.mockResolvedValue(
+      makeList({ legacy: [repo("OLD_ONE", null, { jiraProject: "OLD" })] }),
+    );
     renderApp("/settings");
 
     const table = await screen.findByRole("table", { name: "Clients" });
     const rows = within(table).getAllByRole("row");
-    expect(rows[1]).toHaveTextContent("Shared settings");
-    expect(rows[1]).toHaveTextContent("3 settings every client gets");
-    expect(rows[2]).toHaveTextContent("AC");
-    expect(rows[2]).toHaveTextContent("~/src/acme");
-    expect(rows[2]).toHaveTextContent("work");
-    const set = within(rows[2]).getByLabelText("Acme's connectors");
-    expect(set).toHaveTextContent("Jira");
-    expect(set).toHaveTextContent("GitHub");
-    expect(set).not.toHaveTextContent("Figma");
-    expect(within(rows[3]).queryByLabelText("Beta's connectors")).toBeNull();
-    expect(within(rows[2]).getByRole("link", { name: "Acme" })).toHaveAttribute(
+    expect(rows[1]).toHaveTextContent("Chill");
+    expect(rows[1]).toHaveTextContent("2 repos");
+    expect(rows[1]).toHaveTextContent("work");
+    expect(within(rows[2]!).getByRole("link", { name: "Chill_Backend" })).toHaveAttribute(
       "href",
-      "/settings/clients/Acme",
+      "/settings/clients/Chill/Chill_Backend",
     );
-    expect(screen.getByRole("link", { name: "Import from tools" })).toHaveAttribute(
+    expect(rows[2]).toHaveTextContent("CHB");
+    expect(rows[2]).toHaveTextContent("~/src/chill-backend");
+    expect(within(rows[2]!).getByLabelText("Chill_Backend's connectors")).toHaveTextContent(
+      "JiraGitHub",
+    );
+    expect(rows[4]).toHaveTextContent("FP");
+    expect(rows[4]).toHaveTextContent("No repos yet");
+    expect(rows[5]).toHaveTextContent("Not in a client yet");
+    expect(within(rows[6]!).getByRole("link", { name: "OLD_ONE" })).toHaveAttribute(
       "href",
-      "/settings/import-clients",
+      "/settings/clients/OLD_ONE",
+    );
+    // No banner unless the flat files are still there.
+    expect(screen.queryByRole("link", { name: "Group into clients" })).toBeNull();
+  });
+
+  it("asks to group the flat files while they're there", async () => {
+    ipc.listClients.mockResolvedValue(
+      makeList({ clients: [], legacy: [repo("FP_BAU", null)], groupingNeeded: true }),
+    );
+    renderApp("/settings");
+
+    expect(await screen.findByText(/still in the old flat layout/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Group into clients" })).toHaveAttribute(
+      "href",
+      "/settings/clients/group",
     );
   });
 
-  it("says how to start when there are no clients", async () => {
+  it("says when there are no clients yet", async () => {
     renderApp("/settings");
     expect(await screen.findByText("No clients yet")).toBeInTheDocument();
-    expect(screen.getByText(/runner agents read jira-pickup's files/)).toBeInTheDocument();
   });
 
   it("adds a client and opens its page", async () => {
     const user = userEvent.setup();
-    ipc.newClient.mockResolvedValue(makeView({ name: "Gamma", vars: [] }));
-    ipc.readClient.mockResolvedValue(makeView({ name: "Gamma", vars: [] }));
+    ipc.newClient.mockResolvedValue(clientView({ name: "Gamma", repos: [], vars: [] }));
     const { router } = renderApp("/settings");
 
     await user.click(await screen.findByRole("button", { name: "New client" }));
-    await user.type(screen.getByLabelText("Name"), "shared");
-    expect(screen.getByText(/shared settings' name/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Name"), "logins");
+    expect(screen.getByText(/one of the store's own names/)).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Name"));
     await user.type(screen.getByLabelText("Name"), "Gamma");
     await user.click(screen.getByRole("button", { name: "Create" }));
     expect(ipc.newClient).toHaveBeenCalledWith("Gamma");
     await waitFor(() => expect(router.state.location.pathname).toBe("/settings/clients/Gamma"));
   });
+
+  it("sends the old shared settings' page to Connectors", async () => {
+    const { router } = renderApp("/settings/clients/shared");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings/connectors"));
+  });
 });
 
 describe("A client's page", () => {
-  beforeEach(resetIpc);
-
-  it("never shows a secret, only its hint, and replaces it from an empty field", async () => {
-    const user = userEvent.setup();
-    ipc.readClient.mockResolvedValue(makeView());
-    ipc.saveClient.mockResolvedValue(makeView({ version: "v2" }));
-    renderApp("/settings/clients/Acme");
-
-    const jira = await screen.findByRole("table", { name: "Jira settings" });
-    expect(within(jira).getByText("••••9f2c")).toBeInTheDocument();
-    expect(within(jira).getByLabelText("JIRA_URL")).toHaveValue("https://acme.example.net");
-    // Grouped: known keys in their group, the rest under Other.
-    expect(
-      within(screen.getByRole("table", { name: "Other settings" })).getByLabelText("MAX_TURNS"),
-    ).toHaveValue("40");
-    // Inherited from the shared settings, as a hint.
-    const connectorsGroup = screen.getByRole("table", { name: "Connectors settings" });
-    expect(within(connectorsGroup).getByText("••••a1b2")).toBeInTheDocument();
-    expect(within(connectorsGroup).getByText(/From the shared settings/)).toBeInTheDocument();
-
-    // No field anywhere holds a secret's value.
-    for (const input of screen.getAllByRole("textbox")) {
-      expect((input as HTMLInputElement).value).not.toContain("9f2c");
-    }
-
-    await user.click(within(jira).getByRole("button", { name: "Replace" }));
-    const field = screen.getByLabelText("New JIRA_API_TOKEN");
-    expect(field).toHaveAttribute("type", "password");
-    expect(field).toHaveValue("");
-    await user.type(field, "new-token-value");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(ipc.saveClient).toHaveBeenCalledWith("Acme", "v1", [
-      { kind: "set", key: "JIRA_API_TOKEN", value: "new-token-value" },
-    ]);
+  beforeEach(() => {
+    resetIpc();
+    ipc.listClients.mockResolvedValue(makeList());
   });
 
-  it("tests a connector with the client's saved settings", async () => {
-    const user = userEvent.setup();
-    ipc.readClient.mockResolvedValue(makeView());
-    ipc.testClientConnector.mockResolvedValue("Signed in to Jira as Someone.");
-    renderApp("/settings/clients/Acme");
+  it("shows its repos and its own values, and won't delete while it has repos", async () => {
+    ipc.readClient.mockResolvedValue(clientView());
+    renderApp("/settings/clients/Chill");
 
-    const card = await screen.findByRole("region", { name: "Connectors" });
-    expect(within(card).getByRole("button", { name: "Test GitHub" })).toBeDisabled();
-    expect(within(card).getByText("Needs REPO_DIR")).toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "Test Jira" }));
-    expect(ipc.testClientConnector).toHaveBeenCalledWith("Acme", "jira");
-    expect(await within(card).findByText("Signed in to Jira as Someone.")).toBeInTheDocument();
-  });
-
-  it("opens the shared settings without rename, delete or tests", async () => {
-    ipc.readClient.mockResolvedValue(
-      makeView({ name: null, inherited: [], connectors: connectors([]) }),
+    const repos = await screen.findByRole("table", { name: "Chill's repos" });
+    expect(within(repos).getByRole("link", { name: "Chill_Backend" })).toHaveAttribute(
+      "href",
+      "/settings/clients/Chill/Chill_Backend",
     );
-    renderApp("/settings/clients/shared");
-
-    expect(await screen.findByRole("heading", { name: "Shared settings" })).toBeInTheDocument();
-    expect(ipc.readClient).toHaveBeenCalledWith(null);
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Connectors" })).toBeNull();
+    expect(ipc.readClient).toHaveBeenCalledWith("Chill");
+    expect(screen.getByRole("textbox", { name: "JIRA_URL" })).toHaveValue(
+      "https://chill.atlassian.net",
+    );
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    // What it gets from your logins, marked as such.
+    const inherited = screen.getByRole("table", { name: "Inherited settings" });
+    expect(inherited).toHaveTextContent("JIRA_EMAIL");
+    expect(inherited).toHaveTextContent("From Logins");
   });
 
-  it("moves a client to the Trash", async () => {
+  it("adds a repo under it and opens the repo's page", async () => {
     const user = userEvent.setup();
-    ipc.readClient.mockResolvedValue(makeView());
-    const { router } = renderApp("/settings/clients/Acme");
+    ipc.readClient.mockResolvedValue(clientView());
+    ipc.newRepo.mockResolvedValue(repoView({ name: "Chill_Admin", vars: [] }));
+    ipc.readRepo.mockResolvedValue(repoView({ name: "Chill_Admin", vars: [] }));
+    const { router } = renderApp("/settings/clients/Chill");
+
+    await user.click(await screen.findByRole("button", { name: "New repo" }));
+    await user.type(screen.getByLabelText("Name"), "Chill_Admin");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(ipc.newRepo).toHaveBeenCalledWith("Chill", "Chill_Admin");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/settings/clients/Chill/Chill_Admin"),
+    );
+  });
+
+  it("moves a client with no repos to the Trash", async () => {
+    const user = userEvent.setup();
+    ipc.readClient.mockResolvedValue(clientView({ name: "FP", repos: [] }));
+    const { router } = renderApp("/settings/clients/FP");
 
     await user.click(await screen.findByRole("button", { name: "Delete" }));
     await user.click(screen.getByRole("button", { name: "Move to the Trash" }));
-    expect(ipc.deleteClient).toHaveBeenCalledWith("Acme");
+    expect(ipc.deleteClient).toHaveBeenCalledWith("FP");
     await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+  });
+});
+
+describe("A repo's page", () => {
+  beforeEach(() => {
+    resetIpc();
+    ipc.listClients.mockResolvedValue(makeList());
+  });
+
+  it("marks what it gets from its client and your logins, and shows secrets only as hints", async () => {
+    ipc.readRepo.mockResolvedValue(repoView());
+    renderApp("/settings/clients/Chill/Chill_Backend");
+
+    // A known key it doesn't set: the client's value, marked.
+    const repository = await screen.findByRole("table", { name: "Repository settings" });
+    expect(ipc.readRepo).toHaveBeenCalledWith("Chill_Backend");
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
+      "DevSpace/Settings/Chill/Chill_Backend",
+    );
+    expect(within(repository).getByRole("textbox", { name: "REPO_DIR" })).toHaveAttribute(
+      "placeholder",
+      "From Chill",
+    );
+    expect(repository).toHaveTextContent("~/src/chill");
+
+    // Its own secret: a hint, never a value.
+    expect(within(repository).getByLabelText("DATABASE_URL is set")).toHaveTextContent("••••db42");
+
+    // Keys of other levels it gets from elsewhere.
+    const inherited = screen.getByRole("table", { name: "Inherited settings" });
+    const rows = within(inherited).getAllByRole("row");
+    expect(rows[0]).toHaveTextContent("JIRA_URL");
+    expect(rows[0]).toHaveTextContent("From Chill");
+    expect(rows[1]).toHaveTextContent("JIRA_API_TOKEN");
+    expect(rows[1]).toHaveTextContent("••••a1b2");
+    expect(rows[1]).toHaveTextContent("From Logins");
+  });
+
+  it("replaces a secret from an empty password field", async () => {
+    const user = userEvent.setup();
+    ipc.readRepo.mockResolvedValue(repoView());
+    ipc.saveRepo.mockResolvedValue(repoView({ version: "v2" }));
+    renderApp("/settings/clients/Chill/Chill_Backend");
+
+    const repository = await screen.findByRole("table", { name: "Repository settings" });
+    await user.click(within(repository).getByRole("button", { name: "Replace" }));
+    const field = within(repository).getByLabelText("New DATABASE_URL");
+    expect(field).toHaveAttribute("type", "password");
+    expect(field).toHaveValue("");
+    await user.type(field, "postgres://new");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(ipc.saveRepo).toHaveBeenCalledWith("Chill_Backend", "v1", [
+      { kind: "set", key: "DATABASE_URL", value: "postgres://new" },
+    ]);
+  });
+
+  it("overrides an inherited value with its own", async () => {
+    const user = userEvent.setup();
+    ipc.readRepo.mockResolvedValue(repoView());
+    ipc.saveRepo.mockResolvedValue(repoView({ version: "v2" }));
+    renderApp("/settings/clients/Chill/Chill_Backend");
+
+    await user.click(await screen.findByRole("button", { name: "Override JIRA_URL" }));
+    await user.type(screen.getByRole("textbox", { name: "JIRA_URL" }), "https://other.net");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(ipc.saveRepo).toHaveBeenCalledWith("Chill_Backend", "v1", [
+      { kind: "set", key: "JIRA_URL", value: "https://other.net" },
+    ]);
+  });
+
+  it("moves it to another client", async () => {
+    const user = userEvent.setup();
+    ipc.readRepo.mockResolvedValue(repoView());
+    ipc.moveRepo.mockResolvedValue(repoView({ client: "FP" }));
+    const { router } = renderApp("/settings/clients/Chill/Chill_Backend");
+
+    await user.click(await screen.findByRole("button", { name: "Move" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("combobox", { name: "Client" }));
+    // Its own client isn't offered.
+    expect(screen.queryByRole("option", { name: "Chill" })).toBeNull();
+    await user.click(await screen.findByRole("option", { name: "FP" }));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    expect(ipc.moveRepo).toHaveBeenCalledWith("Chill_Backend", "FP");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/settings/clients/FP/Chill_Backend"),
+    );
+  });
+
+  it("tests a connector with the repo's saved settings", async () => {
+    const user = userEvent.setup();
+    ipc.readRepo.mockResolvedValue(repoView());
+    ipc.testClientConnector.mockResolvedValue("Signed in to Jira as Someone.");
+    renderApp("/settings/clients/Chill/Chill_Backend");
+
+    const card = await screen.findByRole("region", { name: "Connectors" });
+    expect(within(card).getByRole("button", { name: "Test Figma" })).toBeDisabled();
+    await user.click(within(card).getByRole("button", { name: "Test Jira" }));
+    expect(ipc.testClientConnector).toHaveBeenCalledWith("Chill_Backend", "jira");
+    expect(await within(card).findByText("Signed in to Jira as Someone.")).toBeInTheDocument();
+  });
+
+  it("moves a repo to the Trash and goes back to its client", async () => {
+    const user = userEvent.setup();
+    ipc.readRepo.mockResolvedValue(repoView());
+    ipc.readClient.mockResolvedValue(clientView());
+    const { router } = renderApp("/settings/clients/Chill/Chill_Backend");
+
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Move to the Trash" }));
+    expect(ipc.deleteRepo).toHaveBeenCalledWith("Chill_Backend");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings/clients/Chill"));
+  });
+
+  it("keeps a flat repo's page working until it's grouped", async () => {
+    ipc.listClients.mockResolvedValue(
+      makeList({ clients: [], legacy: [repo("FP_BAU", null)], groupingNeeded: true }),
+    );
+    ipc.readRepo.mockResolvedValue(
+      repoView({
+        kind: "legacy",
+        name: "FP_BAU",
+        client: null,
+        inherited: [from(v("FIGMA_TOKEN", null, { secret: true, hint: "••••f00d" }), "shared")],
+      }),
+    );
+    renderApp("/settings/clients/FP_BAU");
+
+    expect(await screen.findByText(/Not in a client yet/)).toBeInTheDocument();
+    expect(ipc.readRepo).toHaveBeenCalledWith("FP_BAU");
+    expect(ipc.readClient).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Inherited settings" })).toHaveTextContent(
+      "From the shared settings",
+    );
+  });
+});
+
+describe("Grouping into clients", () => {
+  beforeEach(resetIpc);
+
+  const plan = (client: (repo: string) => string, overrides: Partial<GroupingPlan> = {}) => {
+    const repos = ["Chill_Backend", "Chill_Frontend", "FP_BAU"].map((name) => ({
+      name,
+      suggested: name.split("_")[0]!,
+      client: client(name),
+      toClient: name.startsWith("Chill") ? ["JIRA_URL"] : [],
+      toLogins: ["JIRA_EMAIL"],
+      keeps: ["JIRA_PROJECT", "REPO_DIR"],
+    }));
+    const clients = [...new Set(repos.map((r) => r.client))].map((name) => ({
+      name,
+      exists: false,
+      repos: repos.filter((r) => r.client === name).map((r) => r.name),
+      sharedByRepos: name === "Chill" ? ["JIRA_URL"] : [],
+      fromShared: ["MAX_TURNS"],
+    }));
+    return {
+      needed: true,
+      fingerprint: "fp1",
+      repos,
+      clients,
+      toLogins: ["JIRA_EMAIL", "JIRA_API_TOKEN"],
+      problems: [],
+      ...overrides,
+    } satisfies GroupingPlan;
+  };
+
+  it("prefills the suggested clients, previews key names, and groups", async () => {
+    const user = userEvent.setup();
+    ipc.groupingPlan.mockImplementation((choices) =>
+      Promise.resolve(
+        plan((repo) => choices?.find((c) => c.repo === repo)?.client ?? repo.split("_")[0]!),
+      ),
+    );
+    ipc.groupClients.mockResolvedValue({ created: ["Chill", "Pigeon"], repos: 3, trashed: [] });
+    const { router } = renderApp("/settings/clients/group");
+
+    const backend = await screen.findByRole("textbox", { name: "Client for Chill_Backend" });
+    expect(backend).toHaveValue("Chill");
+    expect(screen.getByRole("textbox", { name: "Client for FP_BAU" })).toHaveValue("FP");
+    expect(ipc.groupingPlan).toHaveBeenCalledWith(null);
+
+    const chill = await screen.findByRole("region", { name: "Client Chill" });
+    expect(chill).toHaveTextContent("Chill_Backend, Chill_Frontend");
+    expect(chill).toHaveTextContent("JIRA_URL");
+    expect(screen.getByRole("region", { name: "Your logins" })).toHaveTextContent(
+      "JIRA_EMAIL, JIRA_API_TOKEN",
+    );
+
+    const fp = screen.getByRole("textbox", { name: "Client for FP_BAU" });
+    await user.clear(fp);
+    await user.type(fp, "Pigeon");
+    expect(await screen.findByRole("region", { name: "Client Pigeon" })).toHaveTextContent(
+      "FP_BAU",
+    );
+    const choices = [
+      { repo: "Chill_Backend", client: "Chill" },
+      { repo: "Chill_Frontend", client: "Chill" },
+      { repo: "FP_BAU", client: "Pigeon" },
+    ];
+    expect(ipc.groupingPlan).toHaveBeenLastCalledWith(choices);
+
+    const button = screen.getByRole("button", { name: "Group" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    expect(ipc.groupClients).toHaveBeenCalledWith("fp1", choices);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
+    // Values never reach the page, only key names.
+    expect(ipc.readRepo).not.toHaveBeenCalled();
+  });
+
+  it("shows the problems and won't group until they're fixed", async () => {
+    ipc.groupingPlan.mockResolvedValue(
+      plan((r) => r.split("_")[0]!, { problems: ["FP is already a repo's name."] }),
+    );
+    renderApp("/settings/clients/group");
+
+    expect(await screen.findByText("FP is already a repo's name.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Group" })).toBeDisabled();
+  });
+
+  it("says when the store changed since the plan", async () => {
+    const user = userEvent.setup();
+    ipc.groupingPlan.mockResolvedValue(plan((r) => r.split("_")[0]!));
+    ipc.groupClients.mockRejectedValue(
+      new IpcError({ kind: "conflict", message: "The store changed." }),
+    );
+    renderApp("/settings/clients/group");
+
+    const button = await screen.findByRole("button", { name: "Group" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+    expect(await screen.findByText(/changed since this was read/)).toBeInTheDocument();
+    expect(button).toBeDisabled();
   });
 });
 
@@ -251,6 +555,8 @@ describe("Importing clients", () => {
       {
         name: null,
         exists: false,
+        client: null,
+        newClient: false,
         spellings: [],
         sources: ["s1"],
         problem: null,
@@ -275,6 +581,8 @@ describe("Importing clients", () => {
       {
         name: "Acme",
         exists: false,
+        client: "Acme",
+        newClient: true,
         spellings: ["Acme", "ACME"],
         sources: ["s0", "s2"],
         problem: null,
@@ -292,6 +600,8 @@ describe("Importing clients", () => {
       {
         name: "Old",
         exists: true,
+        client: "Old",
+        newClient: false,
         spellings: ["Old"],
         sources: [],
         problem: null,
@@ -303,11 +613,18 @@ describe("Importing clients", () => {
   it("shows both sides of a conflict as hints and sends the pick, never a value", async () => {
     const user = userEvent.setup();
     ipc.clientImportPlan.mockResolvedValue(plan);
-    ipc.importClients.mockResolvedValue({ created: ["Acme"], updated: [], shared: true });
+    ipc.importClients.mockResolvedValue({
+      created: ["Acme"],
+      updated: [],
+      clients: ["Acme"],
+      logins: true,
+    });
     const { router } = renderApp("/settings/import-clients");
 
     const acme = await screen.findByRole("region", { name: "Acme" });
     expect(within(acme).getByText("Spelled Acme, ACME")).toBeInTheDocument();
+    // A new repo goes into the client its name suggests, made for it.
+    expect(within(acme).getByText("New client")).toBeInTheDocument();
     expect(within(acme).getByText("••••abcd")).toBeInTheDocument();
     expect(within(acme).getByText("••••9876")).toBeInTheDocument();
     // Already in DevSpace: left alone unless ticked.
@@ -336,7 +653,12 @@ describe("Importing clients", () => {
   it("leaves a client out when it's unticked", async () => {
     const user = userEvent.setup();
     ipc.clientImportPlan.mockResolvedValue(plan);
-    ipc.importClients.mockResolvedValue({ created: [], updated: [], shared: true });
+    ipc.importClients.mockResolvedValue({
+      created: [],
+      updated: [],
+      clients: [],
+      logins: true,
+    });
     renderApp("/settings/import-clients");
 
     const acme = await screen.findByRole("region", { name: "Acme" });

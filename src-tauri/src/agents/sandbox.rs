@@ -146,6 +146,28 @@ pub fn wrap(command: &str, profile_file: &Path) -> String {
     )
 }
 
+/// [`wrap`] with every secret-looking name among `names` (the variables pi
+/// has) taken out of the command's environment, as the pi extension does.
+#[cfg(test)]
+pub fn wrap_scrubbed<'a>(
+    command: &str,
+    profile_file: &Path,
+    names: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let mut unset: Vec<&str> = super::pi::ALWAYS_UNSET.to_vec();
+    for n in names {
+        if crate::runs::redact::is_secret_key(n) && !unset.contains(&n) {
+            unset.push(n);
+        }
+    }
+    let flags: Vec<String> = unset.iter().map(|n| format!("-u {n}")).collect();
+    format!(
+        "/usr/bin/env {} {}",
+        flags.join(" "),
+        wrap(command, profile_file)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

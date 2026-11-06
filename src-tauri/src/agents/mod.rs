@@ -33,6 +33,13 @@ use crate::manifest::types::{CommandPart, Manifest, Param, ParamType, Tool, Tool
 /// The binary argument for agent mode.
 pub const AGENT_ARG: &str = "__agent";
 
+/// Env inputs every runner agent's tool has: the Claude account, model and
+/// effort for one run, each empty for the agent's, account's or Claude
+/// Code's own. Agent mode reads them; fail-over sets the account.
+pub const ACCOUNT_ENV: &str = "CLAUDE_ACCOUNT";
+pub const MODEL_ENV: &str = "CLAUDE_MODEL";
+pub const EFFORT_ENV: &str = "CLAUDE_EFFORT";
+
 /// An agent's `agent.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -92,8 +99,10 @@ pub struct AgentDef {
     /// What runs it: Claude Code (the default) or pi.
     #[serde(default, skip_serializing_if = "Harness::is_claude_code")]
     pub harness: Harness,
-    /// A Claude login made with jira-pickup's `login.sh`; the client's
-    /// `CLAUDE_ACCOUNT`, else the normal login, when empty.
+    /// A Claude account: one of DevSpace's (Settings › Claude accounts),
+    /// else a login made with jira-pickup's `login.sh`. The run's own choice
+    /// wins over it; the client's `CLAUDE_ACCOUNT`, else the normal login,
+    /// when empty.
     #[serde(default)]
     pub account: Option<String>,
     /// Fields its report must start with, e.g. `size` and `cause`, written as
@@ -666,6 +675,9 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         "Fetch the ticket and prepare the worktree and settings, but don't start the agent.".into(),
     );
     let mut env = vec![dry];
+    env.extend(claude_inputs(
+        &crate::clients::Store::user().account_names(),
+    ));
     if agent.def.orchestrates.is_some() {
         // Set by an orchestration's coordinator; the Run form hides them.
         for name in [ORCHESTRATION_ENV, RESUME_SESSION_ENV, RESUME_MESSAGE_ENV] {
@@ -688,6 +700,46 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         publishes: false,
         preview: None,
     }
+}
+
+/// The account, model and effort for one run: none required, each empty
+/// for the agent's own, else the account's, else Claude Code's. The account
+/// is one of DevSpace's (at scan time, so adding, renaming or removing one
+/// rescans); with none added there's nothing to choose and it's left out.
+fn claude_inputs(accounts: &[String]) -> Vec<Param> {
+    let option = |v: &str| crate::manifest::types::EnumOption::Value(v.to_string());
+    let mut out = Vec::new();
+    if !accounts.is_empty() {
+        let mut account = param(ACCOUNT_ENV, ParamType::Enum, "Claude account", false);
+        account.description = Some(
+            "One of the Claude accounts in Settings; the agent's or the client's when empty."
+                .into(),
+        );
+        account.options = accounts.iter().map(|a| option(a)).collect();
+        out.push(account);
+    }
+    let mut model = param(MODEL_ENV, ParamType::Enum, "Model", false);
+    model.options = crate::clients::accounts::MODELS
+        .iter()
+        .map(
+            |(value, label)| crate::manifest::types::EnumOption::Labelled {
+                value: value.to_string(),
+                label: label.to_string(),
+            },
+        )
+        .collect();
+    model.description =
+        Some("The agent's model, else the account's, else Claude Code's, when empty.".into());
+    out.push(model);
+    let mut effort = param(EFFORT_ENV, ParamType::Enum, "Effort", false);
+    effort.options = crate::clients::accounts::EFFORTS
+        .iter()
+        .map(|e| option(e))
+        .collect();
+    effort.description =
+        Some("The agent's effort, else the account's, else Claude Code's, when empty.".into());
+    out.push(effort);
+    out
 }
 
 fn param(name: &str, kind: ParamType, label: &str, required: bool) -> Param {
@@ -906,6 +958,72 @@ mod tests {
                 "DE-1"
             ]
         );
+        // No DevSpace accounts: model and effort only.
+        let env: Vec<_> = tool.env.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(env, ["DRY_RUN", "CLAUDE_MODEL", "CLAUDE_EFFORT"]);
+    }
+
+    #[test]
+    fn every_runner_agent_tool_takes_an_account_model_and_effort() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "bug-triage", r#"{"name":"Bug triage"}"#, true);
+        let store = crate::clients::Store::in_data_dir(&tmp.path().join("data"));
+        crate::clients::use_test_store(&store.dir);
+        for name in ["work", "Home"] {
+            store
+                .add_account(name, "sk-ant-oat01-fixture-1234", "2026-11-06")
+                .unwrap();
+        }
+        let mut m: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "agents", "name": "Agents", "agents": "*/agent.json", "clients": ["clients/*.env"]
+        }))
+        .unwrap();
+        add_tools(&mut m, tmp.path(), Path::new("/m.json"), Path::new("/exe"));
+        let errors = crate::manifest::validate::validate(&m);
+        assert!(errors.is_empty(), "{errors:?}");
+        let tool = &m.tools[0];
+        let env = |name: &str| tool.env.iter().find(|p| p.name == name).unwrap();
+        let values = |p: &Param| {
+            p.options
+                .iter()
+                .map(|o| o.value().to_string())
+                .collect::<Vec<_>>()
+        };
+        let account = env("CLAUDE_ACCOUNT");
+        assert_eq!(account.kind, ParamType::Enum);
+        assert!(!account.required);
+        assert_eq!(values(account), ["Home", "work"]);
+        let model = env("CLAUDE_MODEL");
+        assert_eq!(model.kind, ParamType::Enum);
+        assert_eq!(values(model)[..4], ["fable", "opus", "sonnet", "haiku"]);
+        let effort = env("CLAUDE_EFFORT");
+        assert_eq!(values(effort), ["low", "medium", "high", "xhigh", "max"]);
+
+        // They reach the run as variables; empty ones aren't set.
+        let inputs: crate::manifest::command::RunInputs =
+            serde_json::from_value(serde_json::json!({
+                "params": { "client": "FP_BAU", "target": "DE-1" },
+                "env": { "CLAUDE_ACCOUNT": "work", "CLAUDE_MODEL": "sonnet", "CLAUDE_EFFORT": "" }
+            }))
+            .unwrap();
+        let built = crate::manifest::command::build(tool, &["FP_BAU".into()], &inputs).unwrap();
+        assert_eq!(
+            built.env.get("CLAUDE_ACCOUNT").map(String::as_str),
+            Some("work")
+        );
+        assert_eq!(
+            built.env.get("CLAUDE_MODEL").map(String::as_str),
+            Some("sonnet")
+        );
+        assert!(!built.env.contains_key("CLAUDE_EFFORT"));
+        // An account that isn't one of DevSpace's is refused.
+        let inputs: crate::manifest::command::RunInputs =
+            serde_json::from_value(serde_json::json!({
+                "params": { "client": "FP_BAU", "target": "DE-1" },
+                "env": { "CLAUDE_ACCOUNT": "gone" }
+            }))
+            .unwrap();
+        assert!(crate::manifest::command::build(tool, &["FP_BAU".into()], &inputs).is_err());
     }
 }
 

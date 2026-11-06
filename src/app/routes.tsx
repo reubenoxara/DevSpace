@@ -10,7 +10,6 @@ import { AgentsPage } from "@/features/agent-editor/AgentsPage";
 import { PluginCrumb, PluginPage } from "@/features/agent-editor/PluginLibrary";
 import { CustomToolCrumb, CustomToolPage } from "@/features/agent-editor/ToolLibrary";
 import { EvaluationCrumb, EvaluationPage } from "@/features/agent-editor/Evaluate";
-import { ConnectorCrumb, ConnectorPage } from "@/features/agent-editor/ConnectorLibrary";
 import { PipelinesPage } from "@/features/pipelines/PipelinesPage";
 import { PipelineCrumb, PipelinePage } from "@/features/pipelines/PipelinePage";
 import { PipelineRunCrumb, PipelineRunPage } from "@/features/pipelines/PipelineRunPage";
@@ -21,8 +20,13 @@ import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { ServiceCrumb, ServicePage } from "@/features/services/ServicePage";
 import { SessionCrumb, SessionPage } from "@/features/agents/SessionPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
-import { ClientCrumb, ClientPage } from "@/features/settings/clients/ClientPage";
+import { ClientCrumb, ClientRoute } from "@/features/settings/clients/ClientPage";
+import { RepoCrumb, RepoRoute } from "@/features/settings/clients/RepoPage";
+import { GroupingPage } from "@/features/settings/clients/GroupingPage";
 import { ImportClientsPage } from "@/features/settings/clients/ImportClientsPage";
+import { ConnectorsPage } from "@/features/settings/connectors/ConnectorsCard";
+import { ConnectorCrumb, ConnectorPage } from "@/features/settings/connectors/ConnectorPage";
+import { ClaudeAccountsPage } from "@/features/settings/accounts/ClaudeAccounts";
 
 /**
  * Each route's `handle.crumb` is shown in the top bar's breadcrumbs: a fixed
@@ -58,11 +62,6 @@ export const routes: RouteObject[] = [
             path: ":projectId/evaluations/:id",
             element: <EvaluationPage />,
             handle: { crumb: EvaluationCrumb },
-          },
-          {
-            path: ":projectId/connectors/:service",
-            element: <ConnectorPage />,
-            handle: { crumb: ConnectorCrumb },
           },
           {
             path: ":projectId/tools/:file",
@@ -118,12 +117,39 @@ export const routes: RouteObject[] = [
         handle: { crumb: "Settings" },
         children: [
           { index: true, element: <SettingsPage /> },
-          // `shared` is the shared settings; no client can have that name.
-          { path: "clients/:name", element: <ClientPage />, handle: { crumb: ClientCrumb } },
+          {
+            path: "clients/group",
+            element: <GroupingPage />,
+            handle: { crumb: "Group into clients" },
+          },
+          // Phase 16's shared settings: your logins are on Settings › Connectors now.
+          { path: "clients/shared", element: <Navigate to="/settings/connectors" replace /> },
+          {
+            // A client, or a repo in Phase 16's flat layout until it's grouped.
+            path: "clients/:name",
+            handle: { crumb: ClientCrumb },
+            children: [
+              { index: true, element: <ClientRoute /> },
+              { path: ":repo", element: <RepoRoute />, handle: { crumb: RepoCrumb } },
+            ],
+          },
           {
             path: "import-clients",
             element: <ImportClientsPage />,
             handle: { crumb: "Import clients" },
+          },
+          {
+            path: "connectors",
+            handle: { crumb: "Connectors" },
+            children: [
+              { index: true, element: <ConnectorsPage /> },
+              { path: ":service", element: <ConnectorPage />, handle: { crumb: ConnectorCrumb } },
+            ],
+          },
+          {
+            path: "claude-accounts",
+            element: <ClaudeAccountsPage />,
+            handle: { crumb: "Claude accounts" },
           },
         ],
       },

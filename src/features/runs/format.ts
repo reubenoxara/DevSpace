@@ -1,4 +1,4 @@
-import type { InputValue, Param, RunInputs } from "@/lib/ipc";
+import type { InputValue, Param, Project, RunInputs, Tool } from "@/lib/ipc";
 
 /**
  * Whether the run's report says it couldn't finish its work (its `status`
@@ -92,4 +92,37 @@ export function defaultInputs(params: Param[], env: Param[]): RunInputs {
 /** A run of one of DevSpace's own agents (`DevSpace __agent …`), which keeps its report. */
 export function isAgentRun(run: { argv: string[] }): boolean {
   return run.argv[1] === "__agent";
+}
+
+/** The env inputs every runner agent's tool has: the Claude account, model and effort for one run. */
+export const CLAUDE_INPUTS = {
+  account: "CLAUDE_ACCOUNT",
+  model: "CLAUDE_MODEL",
+  effort: "CLAUDE_EFFORT",
+} as const;
+
+/** A tool run by `DevSpace __agent`: one of DevSpace's own runner agents. */
+export function isRunnerAgentTool(tool: Tool): boolean {
+  return tool.command[1] === "__agent";
+}
+
+/**
+ * A project's client options grouped by the client each repo belongs to, in
+ * the order they come; ones without a client last. `null` when none has one.
+ */
+export function clientGroups(
+  project: Project,
+): { client: string | null; names: string[] }[] | null {
+  const options = project.clientOptions;
+  if (!options.some((o) => o.group)) return null;
+  const groups = new Map<string, string[]>();
+  const loose: string[] = [];
+  for (const o of options) {
+    if (o.group) groups.set(o.group, [...(groups.get(o.group) ?? []), o.name]);
+    else loose.push(o.name);
+  }
+  return [
+    ...[...groups].map(([client, names]) => ({ client, names })),
+    ...(loose.length > 0 ? [{ client: null, names: loose }] : []),
+  ];
 }

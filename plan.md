@@ -724,14 +724,14 @@ Shape:
 
 Tasks:
 
-- [ ] Check whether an agent's commands can see `CLAUDE_CODE_OAUTH_TOKEN` (Claude Code and pi) and decide between tokens and config folders
-- [ ] Store: clients with repos; the move from Phase 16's layout and grouping repos into clients; `Client::load` and `envFromClients` reading the repo, then the client, then the connector's login
-- [ ] Settings › Connectors: the library moved from the Agents page, each service's login, the clients using it and a test read; the shared settings removed
-- [ ] Settings › Clients: a client's page with its repos, which values a repo overrides, and New repo
-- [ ] Claude accounts: the store, Add account with a pasted token, default model and effort, the expiry warning, remove; runner agents and pi use them; the deny list and masking cover them
-- [ ] Account, model and effort on the Run form, schedules and pipeline steps; the client's default account
-- [ ] Fail-over: the toggle, the per-account switch, moving queued runs in `runs::slots`, and saying where a run went
-- [ ] `AGENTS.md`: Config and secrets, the connectors' new home, Claude accounts, and the Claude logins risk below
+- [x] Check whether an agent's commands can see `CLAUDE_CODE_OAUTH_TOKEN` (Claude Code and pi) and decide between tokens and config folders
+- [x] Store: clients with repos; the move from Phase 16's layout and grouping repos into clients; `Client::load` and `envFromClients` reading the repo, then the client, then the connector's login
+- [x] Settings › Connectors: the library moved from the Agents page, each service's login, the clients using it and a test read; the shared settings removed
+- [x] Settings › Clients: a client's page with its repos, which values a repo overrides, and New repo
+- [x] Claude accounts: the store, Add account with a pasted token, default model and effort, the expiry warning, remove; runner agents and pi use them; the deny list and masking cover them
+- [x] Account, model and effort on the Run form, schedules and pipeline steps; the client's default account
+- [x] Fail-over: the toggle, the per-account switch, moving queued runs in `runs::slots`, and saying where a run went
+- [x] `AGENTS.md`: Config and secrets, the connectors' new home, Claude accounts, and the Claude logins risk below
 
 **Done when:**
 
@@ -741,6 +741,38 @@ Tasks:
 - With fail-over on, a queued run moves off a rate-limited account.
 - Nothing reads `login.sh`'s `accounts/`.
 - Every saved run, schedule and pipeline still finds its repo by its old name.
+
+Built (2026-11-06, on the `phase-19` branch). Nothing has been tried in the running app yet. No real run has used a `setup-token` token, and the user's clients haven't been grouped.
+
+- **Models from a dropdown (after the build):** the Run form's Model, an account's default model and the agent editor's Model pick from `accounts::MODELS`: Fable, Opus, Sonnet and Haiku as "latest" aliases, then Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 pinned. The Run form's `CLAUDE_MODEL` is an enum now. Accounts still accept any one-word model, so one saved earlier is kept and listed as it is.
+
+- **Token check (first task):** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` makes Claude Code (2.1.311) strip `CLAUDE_CODE_OAUTH_TOKEN` and every secret-looking variable from the commands an agent runs.
+  - Checked with a real `claude -p` run: a probe `*_TOKEN` variable was hidden from `env` with it on and visible with it off. Inside Claude Code's sandbox, `ps` is refused.
+  - So accounts use tokens, and every runner-agent run sets the variable.
+  - For pi, DevSpace's extension strips the same variables itself with `env -u`, tested with a real `sandbox-exec` and the real extension under node.
+- **Decided: no automatic move.** Phase 16's flat files keep working until the user presses Group (Settings › Clients › Group into clients).
+  - Grouping suggests the client from the name (`Chill_Backend` → `Chill`, `FP_1P` → `FP`).
+  - A value moves up to `client.env` only when the client has two or more repos and they all share it. Login keys from `shared.env` go to `logins.env`.
+  - Each repo's values are checked to be unchanged, and the flat files go to the Trash only after everything is written.
+  - The plan's fingerprint covers the whole store.
+- **Logins** are edited on Settings › Connectors (one page per service), not on a page of their own. `/settings/clients/shared` redirects there. Until grouping, `shared.env` sits under `logins.env`.
+- **Import from tools** works on the new layout: a new repo goes into the client its name suggests. It's refused until the flat files are grouped.
+- **Claude accounts:**
+  - Each one is `clients/claude-accounts/<name>.env`, with its config folder at `claude-config/<name>/`.
+  - Add takes a pasted token; the page tells the user to run `claude setup-token` in their own terminal.
+  - Model, effort, replace token, rename (warning which clients name it) and remove (to the Trash).
+  - Expiry is a year after the token was added. Home warns 30 days before, in Needs you, counted in the menu bar.
+  - With a DevSpace account, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from Claude Code's environment, so a key in the user's shell can't win over it.
+  - An account found only in login.sh's `accounts/` still works, with a line asking the user to add it.
+- **Runs:**
+  - Runner agents' tools have `CLAUDE_ACCOUNT` (left out while there are no accounts), `CLAUDE_MODEL` and `CLAUDE_EFFORT` inputs. They're shown in the Run form, and in the schedule editor, under "Claude".
+  - The client picker shows "Chill › Chill_Backend".
+  - `runs::slots::account_for` now also considers `agent.json`'s `account`.
+  - `Run.account` is the account a run used, shown on the run page.
+- **Fail-over** (`claudeFailover`, off by default) happens only in a queued runner-agent run's wait, and only between DevSpace accounts with a token and `FAILOVER=1`. It picks the account with the fewest runs going, then by name.
+- **Not done:**
+  - Client pickers outside the Run form and schedule editor (test sets, orchestrations, pipeline step inputs) are still flat.
+  - The Agents page keeps its connector list (which agents use each), now linking to Settings.
 
 ### Phase 20 (draft): jira-pickup as a runner agent
 
@@ -925,7 +957,7 @@ Tasks:
 - **Shell env in GUI apps.** nvm, asdf or Homebrew set up in `.zshrc` may need an interactive shell; `-l -i` covers most cases, but a slow `.zshrc` can stall start-up. The timeout and the Settings readout make this visible.
 - **launchd and sleep.** `StartCalendarInterval` jobs missed while the Mac sleeps run once on wake; `StartInterval` jobs don't catch up. Show this in the schedule editor.
 - **PTY in a detached process.** If `portable-pty` misbehaves after `setsid`, fall back to plain pipes for non-interactive runs and keep the PTY for interactive ones.
-- **Claude logins.** jira-pickup and code-review choose a Claude account with `CLAUDE_ACCOUNT`; DevSpace passes it as an env input and never reads `accounts/`.
+- **Claude logins.** Runner agents use DevSpace's Claude accounts: `claude setup-token` tokens, which last a year (Home warns 30 days before), kept out of the agent's commands by `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`. Its behaviour could change between Claude Code versions (checked on 2.1.311); the pi extension's own stripping doesn't depend on it. jira-pickup and code-review still choose a login.sh account with `CLAUDE_ACCOUNT`; DevSpace passes it as an env input and never reads `accounts/`.
 - **Manifest drift.** Tool scripts change their arguments over time. Invalid or stale manifests must fail loudly on the tool page rather than run with wrong arguments.
 - **Agent log format.** `stream-json` isn't a stable API and changes between Claude Code versions. Parse leniently, keep `claude_code_version`, and show "Couldn't read this log" rather than a wrong graph.
 - **Context breakdown is an estimate.** The logs give token counts per call, not per part of the prompt. A first check was 8% median error at best, fitted to the same logs; Phase 9's gate decides whether the breakdown ships or only totals do.

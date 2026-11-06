@@ -419,8 +419,8 @@ export function rolesToName(
 /** The languages a custom tool may be written in, by extension. */
 export const TOOL_EXTENSIONS = ["sh", "bash", "zsh", "js", "mjs", "cjs", "py", "rb", "pl"];
 
-export const connectorPath = (projectId: string, service: string) =>
-  `/agents/${encodeURIComponent(projectId)}/connectors/${encodeURIComponent(service)}`;
+/** A connector's page is in Settings › Connectors: logins and test reads are the user's, not an agent's. */
+export { connectorPath } from "@/features/settings/connectors/paths";
 
 export const toolPath = (projectId: string, file: string) =>
   `/agents/${encodeURIComponent(projectId)}/tools/${encodeURIComponent(file)}`;

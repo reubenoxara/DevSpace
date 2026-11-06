@@ -8,7 +8,9 @@ import { NotificationsCard } from "./NotificationsCard";
 import { RunLimitsCard } from "./RunLimitsCard";
 import { ShellEnvCard } from "./ShellEnvCard";
 import { WorkspacesCard } from "./WorkspacesCard";
+import { ClaudeAccountsCard } from "./accounts/ClaudeAccounts";
 import { ClientsCard } from "./clients/ClientsCard";
+import { ConnectorsCard } from "./connectors/ConnectorsCard";
 
 export function SettingsPage() {
   return (
@@ -16,6 +18,8 @@ export function SettingsPage() {
       <div className="flex flex-col gap-6">
         <WorkspacesCard />
         <ClientsCard />
+        <ConnectorsCard />
+        <ClaudeAccountsCard />
         <ShellEnvCard />
         <RunLimitsCard />
         <NotificationsCard />

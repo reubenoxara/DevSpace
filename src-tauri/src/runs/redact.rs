@@ -7,20 +7,21 @@ pub const MASK: &[u8] = "••••".as_bytes();
 /// Values shorter than this aren't treated as secrets (`1`, `true`, `yes`).
 const MIN_SECRET_LEN: usize = 6;
 
+/// A variable whose name holds one of these, ignoring case, looks secret.
+pub const SECRET_WORDS: &[&str] = &[
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "KEY",
+    "DATABASE_URL",
+    "_DSN",
+];
+
 /// Whether a variable name looks like it holds a secret.
 pub fn is_secret_key(key: &str) -> bool {
     let key = key.to_ascii_uppercase();
-    [
-        "TOKEN",
-        "SECRET",
-        "PASSWORD",
-        "PASSWD",
-        "KEY",
-        "DATABASE_URL",
-        "_DSN",
-    ]
-    .iter()
-    .any(|word| key.contains(word))
+    SECRET_WORDS.iter().any(|word| key.contains(word))
 }
 
 /// Secret values from environment variables.

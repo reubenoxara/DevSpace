@@ -47,6 +47,8 @@ pub enum NeedKind {
     Refusals,
     /// A run that succeeded with a report that says it couldn't finish.
     Incomplete,
+    /// A Claude account whose token expires within 30 days, or has.
+    TokenExpiry,
 }
 
 /// What a row's button does instead of opening a page.
@@ -70,7 +72,7 @@ pub struct NeedsYou {
     pub ticket: Option<String>,
     /// Since when it has waited (ISO); none for a paused account.
     pub since: Option<String>,
-    /// When a paused account resets (ISO).
+    /// When a paused account resets, or an account's token expires (ISO).
     pub until: Option<String>,
     /// The page where it's answered, e.g. `/pipelines/runs/<id>`.
     pub link: String,
@@ -96,8 +98,10 @@ pub struct ActiveRun {
     pub reason: Option<String>,
 }
 
-/// A Claude account: its agent runs going and waiting, and whether it's
-/// paused. How much of its five-hour window it has used isn't estimated yet.
+/// A Claude account: DevSpace's own (with its defaults), or another name
+/// runs used lately (a `login.sh` login, `default`); its agent runs going and
+/// waiting, and whether it's paused. How much of its five-hour window it has
+/// used isn't estimated yet.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountState {
@@ -106,6 +110,14 @@ pub struct AccountState {
     pub queued: u32,
     /// When its rate-limit pause ends (ISO), while it's paused.
     pub paused_until: Option<String>,
+    /// One of DevSpace's accounts (Settings › Claude accounts).
+    pub devspace: bool,
+    /// A DevSpace account's default model, by its name in `MODELS`, and
+    /// effort; `None` for Claude Code's.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// When a DevSpace account's token expires (YYYY-MM-DD).
+    pub expires_on: Option<String>,
 }
 
 /// An enabled schedule that fires later today.
@@ -222,12 +234,18 @@ pub fn mark_refusals_seen(conn: &Connection, run_id: &str) -> rusqlite::Result<b
 
 // ---- Needs you ----
 
+/// DevSpace's clients, beside the runs' folder in the data folder.
+fn store_for(runs_dir: &Path) -> crate::clients::Store {
+    crate::clients::Store::in_data_dir(runs_dir.parent().unwrap_or(runs_dir))
+}
+
 /// Everything that waits on the user, in the order Home lists it.
 pub fn needs_you(conn: &Connection, runs_dir: &Path, now: i64) -> rusqlite::Result<Vec<NeedsYou>> {
     let now_iso = iso(now);
     let recent = iso(now - RECENT_DAYS * 86_400);
     let mut out = Vec::new();
     paused(conn, &now_iso, &mut out);
+    expiring_tokens(&store_for(runs_dir), now, &mut out);
     gates(conn, &mut out)?;
     orchestration_requests(conn, &mut out)?;
     failed_runs(conn, &recent, &mut out)?;
@@ -271,6 +289,49 @@ fn paused(conn: &Connection, now_iso: &str, out: &mut Vec<NeedsYou>) {
         });
     }
 }
+
+/// DevSpace's accounts whose token expires within 30 days, or has: the
+/// user makes a new one with `claude setup-token`.
+fn expiring_tokens(store: &crate::clients::Store, now: i64, out: &mut Vec<NeedsYou>) {
+    use crate::clients::accounts::{EXPIRY_WARNING_DAYS, local_date};
+    let today = local_date(now);
+    for account in store.accounts().unwrap_or_default() {
+        if account.token.is_none() {
+            continue;
+        }
+        let (Some(days), Some(on)) = (account.days_left(&today), account.expires_on()) else {
+            continue;
+        };
+        if days > EXPIRY_WARNING_DAYS {
+            continue;
+        }
+        out.push(NeedsYou {
+            key: format!("token:{}", account.name),
+            kind: NeedKind::TokenExpiry,
+            title: if days < 0 {
+                format!(
+                    "The {} account's Claude token expired on {on}",
+                    account.name
+                )
+            } else {
+                format!(
+                    "The {} account's Claude token expires on {on}",
+                    account.name
+                )
+            },
+            detail: Some("Run `claude setup-token` in your terminal and replace the token.".into()),
+            ticket: None,
+            since: None,
+            until: Some(format!("{on}T00:00:00.000Z")),
+            link: CLAUDE_ACCOUNTS_PAGE.into(),
+            action: None,
+            scheduled: false,
+        });
+    }
+}
+
+/// Settings › Claude accounts.
+pub const CLAUDE_ACCOUNTS_PAGE: &str = "/settings/claude-accounts";
 
 fn gates(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
     let waiting: Vec<(String, String, String)> = {
@@ -569,7 +630,7 @@ pub fn summary(conn: &Connection, ctx: &Context) -> rusqlite::Result<HomeSummary
         active,
         running,
         queued,
-        accounts: accounts(conn, ctx.now)?,
+        accounts: accounts(conn, ctx.now, &store_for(ctx.runs_dir))?,
         per_account_limit: limits.per_account,
         coming_up: coming_up(conn, ctx)?,
         week: week(conn, week_start(ctx.now))?,
@@ -622,7 +683,11 @@ fn active(conn: &Connection) -> rusqlite::Result<(Vec<ActiveRun>, u32, u32)> {
     Ok((rows, running as u32, queued as u32))
 }
 
-fn accounts(conn: &Connection, now: i64) -> rusqlite::Result<Vec<AccountState>> {
+fn accounts(
+    conn: &Connection,
+    now: i64,
+    store: &crate::clients::Store,
+) -> rusqlite::Result<Vec<AccountState>> {
     let mut map: BTreeMap<String, AccountState> = BTreeMap::new();
     fn entry<'m>(map: &'m mut BTreeMap<String, AccountState>, name: &str) -> &'m mut AccountState {
         map.entry(name.to_string()).or_insert_with(|| AccountState {
@@ -630,7 +695,28 @@ fn accounts(conn: &Connection, now: i64) -> rusqlite::Result<Vec<AccountState>> 
             running: 0,
             queued: 0,
             paused_until: None,
+            devspace: false,
+            model: None,
+            effort: None,
+            expires_on: None,
         })
+    }
+    // DevSpace's own accounts, idle or not, under their own spelling.
+    let own = store.accounts().unwrap_or_default();
+    let canon = |name: &str| {
+        own.iter()
+            .find(|a| a.name.eq_ignore_ascii_case(name))
+            .map_or_else(|| name.to_string(), |a| a.name.clone())
+    };
+    for account in own.clone() {
+        let a = entry(&mut map, &account.name);
+        a.devspace = true;
+        a.expires_on = account.expires_on();
+        a.model = account
+            .model
+            .as_deref()
+            .map(crate::clients::accounts::model_label);
+        a.effort = account.effort;
     }
     // Accounts used lately, so the card shows them while idle.
     let used: Vec<String> = {
@@ -641,7 +727,7 @@ fn accounts(conn: &Connection, now: i64) -> rusqlite::Result<Vec<AccountState>> 
             .collect::<rusqlite::Result<_>>()?
     };
     for name in &used {
-        entry(&mut map, name);
+        entry(&mut map, &canon(name));
     }
     let counts: Vec<(String, String, u32)> = {
         let mut stmt = conn.prepare(
@@ -652,18 +738,29 @@ fn accounts(conn: &Connection, now: i64) -> rusqlite::Result<Vec<AccountState>> 
             .collect::<rusqlite::Result<_>>()?
     };
     for (slot, status, n) in counts {
-        let a = entry(&mut map, &slot);
+        let a = entry(&mut map, &canon(&slot));
         if status == "running" {
-            a.running = n;
+            a.running += n;
         } else {
-            a.queued = n;
+            a.queued += n;
         }
     }
     let now_iso = iso(now);
     for (account, until) in slots::pauses(conn) {
         if until > now_iso {
-            entry(&mut map, &account).paused_until = Some(until);
+            entry(&mut map, &canon(&account)).paused_until = Some(until);
         }
+    }
+    // Runs with no account use Claude Code's own login (`default`). Beside
+    // DevSpace's accounts it's shown only while it has runs or is paused, so
+    // an idle one doesn't read as another account.
+    if !own.is_empty() {
+        map.retain(|name, a| {
+            name != slots::DEFAULT_ACCOUNT
+                || a.running > 0
+                || a.queued > 0
+                || a.paused_until.is_some()
+        });
     }
     Ok(map.into_values().collect())
 }

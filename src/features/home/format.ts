@@ -27,6 +27,7 @@ export const OPEN_LABEL: Record<NeedKind, string> = {
   lost: "Open run",
   refusals: "Review",
   incomplete: "Open run",
+  tokenExpiry: "Claude accounts",
 };
 
 /** What a row waits for, in a word, beside its title. */
@@ -40,6 +41,7 @@ export const KIND_LABEL: Record<NeedKind, string> = {
   lost: "Lost",
   refusals: "Refused",
   incomplete: "Incomplete",
+  tokenExpiry: "Token",
 };
 
 /** `80%`, or a dash before anything has finished. */

@@ -245,6 +245,7 @@ mod tests {
             ended_at: None,
             schedule_id: Some("s1".into()),
             report_status: None,
+            account: None,
         }
     }
 

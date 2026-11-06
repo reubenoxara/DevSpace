@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   makeAgentFiles,
@@ -10,7 +10,7 @@ import {
 } from "@/test/fixtures";
 import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
-import type { ConnectorInfo } from "@/lib/ipc";
+import type { ConnectorInfo, ConnectorSettings } from "@/lib/ipc";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"));
@@ -51,6 +51,18 @@ const figma: ConnectorInfo = {
   usedBy: [{ agent: "bug-triage", before: 1, during: 0 }],
 };
 
+const figmaSettings: ConnectorSettings = {
+  id: "figma",
+  name: "Figma",
+  description: "Figma files and frames.",
+  login: "Your Figma token, for every client.",
+  reads: figma.reads,
+  loginKeys: [],
+  loginSet: false,
+  loginsVersion: "l1",
+  repos: [],
+};
+
 beforeEach(() => {
   resetIpc();
   ipc.listWorkspaces.mockResolvedValue([makeWorkspace()]);
@@ -60,35 +72,19 @@ beforeEach(() => {
 });
 
 describe("Connector library", () => {
-  it("lists connectors on the Agents page and opens one", async () => {
+  it("lists connectors on the Agents page and opens one in Settings › Connectors", async () => {
     const user = userEvent.setup();
+    ipc.connectorSettings.mockResolvedValue([figmaSettings]);
     renderApp("/agents");
     const section = await screen.findByRole("region", { name: "Connectors" });
     const link = await within(section).findByRole("link", { name: /Figma/ });
-    expect(link).toHaveTextContent("1/2 clients");
+    expect(link).toHaveTextContent("1/2 repos");
+    expect(link).toHaveTextContent("1 agent");
+    expect(link).toHaveAttribute("href", "/settings/connectors/figma");
     await user.click(link);
     expect(await screen.findByRole("heading", { name: "Figma" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
-      "DevSpace/Agents/Figma",
+      "DevSpace/Settings/Connectors/Figma",
     );
-  });
-
-  it("shows reads, each client's login with a Test, and who uses it", async () => {
-    const user = userEvent.setup();
-    ipc.testConnector.mockResolvedValue("Signed in to Figma as reuben.");
-    renderApp("/agents/agents/connectors/figma");
-
-    const reads = await screen.findByRole("region", { name: "Reads" });
-    expect(reads).toHaveTextContent("During only");
-    expect(reads).toHaveTextContent("Before the run: Figma frames the ticket links, as images.");
-    const logins = screen.getByRole("region", { name: "Logins" });
-    expect(logins).toHaveTextContent("Needs FIGMA_TOKEN");
-    expect(within(logins).getByRole("button", { name: "Test CHILL_FE_CMS" })).toBeDisabled();
-    await user.click(within(logins).getByRole("button", { name: "Test FP_BAU" }));
-    await waitFor(() =>
-      expect(ipc.testConnector).toHaveBeenCalledWith("agents", "figma", "FP_BAU"),
-    );
-    expect(await within(logins).findByText("Signed in to Figma as reuben.")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Used by" })).toHaveTextContent("bug-triage1 before");
   });
 });

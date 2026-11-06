@@ -1,14 +1,20 @@
-//! Importing clients into DevSpace's clients from the tools' own files, once,
+//! Importing repos into DevSpace's clients from the tools' own files, once,
 //! from Settings › Clients: every dotenv file the manifests' `configFiles`
 //! name (jira-pickup's and code-review's `clients/*.env` and `env`,
-//! `Workflows/.env`). Per-client files merge by name ignoring case; plain
-//! files (`env`, `.env`) become the shared settings.
+//! `Workflows/.env`). Per-client files merge by name ignoring case, and each
+//! name is a repo; plain files (`env`, `.env`) give their login keys to
+//! `logins.env` and their other keys to the clients the import makes.
+//!
+//! A repo already in the store keeps its client; a new one goes into the
+//! client its name suggests (`Chill_Backend` → `Chill`), made if missing. A
+//! store still in Phase 16's flat layout is grouped first.
 //!
 //! Where files disagree on a key, the plan shows each side (secrets as hints
 //! only) with the files it comes from, and the user picks a side by its id:
-//! values never travel to the window and back. A client already in DevSpace's
-//! clients is another side, the default, and isn't imported at all unless the
-//! user includes it. The tools' files are only read, never changed.
+//! values never travel to the window and back. A repo already in DevSpace's
+//! clients is another side (its values as a run gets them), the default, and
+//! isn't imported at all unless the user includes it. The tools' files are
+//! only read, never changed.
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -17,7 +23,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::{ClientsError, ClientsResult, GROUPS, Store, is_secret, valid_name};
+use super::{
+    CLIENT_GROUPS, ClientsError, ClientsResult, GROUPS, LOGIN_KEYS, REPO_GROUPS, Store, is_secret,
+    overlay, suggest_client, template, valid_name, values_of,
+};
 use crate::config::{self, secret_hint};
 use crate::envfile;
 use crate::manifest::scan::Project;
@@ -121,10 +130,15 @@ pub struct ImportKey {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportTarget {
-    /// The client's name as it would be saved; `None` for the shared settings.
+    /// The repo's name as it would be saved; `None` for the plain files
+    /// (logins, and what new clients share).
     pub name: Option<String>,
     /// Already in DevSpace's clients. Left alone unless the user includes it.
     pub exists: bool,
+    /// The client the repo is in, or would go into.
+    pub client: Option<String>,
+    /// Importing it makes that client.
+    pub new_client: bool,
     /// Every spelling the files use, e.g. `Chill_FE_CMS` and `CHILL_FE_CMS`.
     pub spellings: Vec<String>,
     /// The source ids it's made from.
@@ -143,8 +157,8 @@ pub struct ImportPlan {
     pub targets: Vec<ImportTarget>,
 }
 
-/// What the user chose for one client (or the shared settings): the side
-/// they picked for keys, by option id.
+/// What the user chose for one repo (or the plain files): the side they
+/// picked for keys, by option id.
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportChoice {
@@ -156,9 +170,14 @@ pub struct ImportChoice {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
+    /// Repos added.
     pub created: Vec<String>,
+    /// Repos already in DevSpace that changed.
     pub updated: Vec<String>,
-    pub shared: bool,
+    /// Clients made for new repos.
+    pub clients: Vec<String>,
+    /// Whether `logins.env` changed.
+    pub logins: bool,
 }
 
 // ---- working it out ----
@@ -188,6 +207,8 @@ struct KeyData {
 struct TargetData {
     name: Option<String>,
     exists: bool,
+    client: Option<String>,
+    new_client: bool,
     spellings: Vec<String>,
     sources: Vec<String>,
     keys: Vec<KeyData>,
@@ -221,12 +242,7 @@ fn fingerprint(files: &[SourceFile], store: &Store) -> String {
         f.path.hash(&mut h);
         config::version(&f.path).hash(&mut h);
     }
-    let mut store_files = store.files();
-    store_files.push(store.shared_path());
-    for f in store_files {
-        f.hash(&mut h);
-        config::version(&f).hash(&mut h);
-    }
+    store.fingerprint_into(&mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -246,10 +262,16 @@ fn work_out(
     store: &Store,
     files: &[SourceFile],
 ) -> ClientsResult<(String, Vec<Read>, Vec<TargetData>)> {
+    if store.grouping_needed() {
+        return Err(ClientsError::Invalid(
+            "Group your repos into clients first: DevSpace's clients are still in the old flat layout."
+                .into(),
+        ));
+    }
     let version = fingerprint(files, store);
     let reads = read_sources(files)?;
 
-    // Group the files: shared first, then clients by name ignoring case.
+    // Group the files: the plain ones first, then repos by name ignoring case.
     let mut groups: Vec<(Option<String>, Vec<usize>)> = Vec::new();
     for (i, r) in reads.iter().enumerate() {
         let key = r.client.as_ref().map(|c| c.to_lowercase());
@@ -260,6 +282,8 @@ fn work_out(
     }
     groups.sort_by(|a, b| a.0.is_some().cmp(&b.0.is_some()).then(a.0.cmp(&b.0)));
 
+    // New clients' spellings, the first suggestion of each winning.
+    let mut new_clients: Vec<String> = Vec::new();
     let mut targets = Vec::new();
     for (key, members) in groups {
         let mut spellings: Vec<String> = Vec::new();
@@ -272,10 +296,11 @@ fn work_out(
         }
         let in_store = match &key {
             None => None,
-            Some(k) => store.find(k),
+            Some(k) => store.find_repo(k),
         };
-        let name = key.as_ref().map(|_| {
-            in_store.clone().unwrap_or_else(|| {
+        let name = key.as_ref().map(|_| match &in_store {
+            Some(entry) => entry.name.clone(),
+            None => {
                 // The spelling most files use, the first on a tie.
                 let count = |s: &String| {
                     members
@@ -291,21 +316,49 @@ fn work_out(
                     })
                     .cloned()
                     .unwrap_or_default()
-            })
+            }
         });
         let exists = match &key {
-            None => super::is_regular_file(&store.shared_path()),
+            None => super::is_regular_file(&store.logins_path()),
             Some(_) => in_store.is_some(),
-        };
-        let store_values = match (&key, &in_store) {
-            (None, _) => store.shared_values()?,
-            (Some(_), Some(n)) => super::values_of(&Store::read_file(&store.client_path(n))?),
-            (Some(_), None) => BTreeMap::new(),
         };
         let problem = name
             .as_deref()
             .filter(|n| !valid_name(n))
-            .map(|n| format!("`{n}` can't be a client's name in DevSpace: rename the file first."));
+            .map(|n| format!("`{n}` can't be a repo's name in DevSpace: rename the file first."));
+        let (client, new_client) = match (&name, &in_store) {
+            (None, _) => (None, false),
+            (Some(_), Some(entry)) => (entry.client.clone(), false),
+            (Some(n), None) => {
+                let suggested = suggest_client(n);
+                match store.find_client(&suggested) {
+                    Some(found) => (Some(found), false),
+                    None => {
+                        let spelt = match new_clients
+                            .iter()
+                            .find(|c| c.eq_ignore_ascii_case(&suggested))
+                        {
+                            Some(c) => c.clone(),
+                            None => {
+                                if problem.is_none() {
+                                    new_clients.push(suggested.clone());
+                                }
+                                suggested
+                            }
+                        };
+                        (Some(spelt), true)
+                    }
+                }
+            }
+        };
+        let store_values = match (&key, &in_store) {
+            (None, _) => values_of(&Store::read_file(&store.logins_path())?),
+            (Some(_), Some(entry)) => store
+                .values(&entry.name)?
+                .map(|(_, v)| v)
+                .unwrap_or_default(),
+            (Some(_), None) => BTreeMap::new(),
+        };
 
         let mut keys: Vec<String> = Vec::new();
         for &i in &members {
@@ -383,6 +436,8 @@ fn work_out(
         targets.push(TargetData {
             name,
             exists,
+            client,
+            new_client,
             spellings,
             sources: members.iter().map(|&i| reads[i].id.clone()).collect(),
             keys: key_data,
@@ -436,6 +491,8 @@ pub fn plan(store: &Store, files: &[SourceFile]) -> ClientsResult<ImportPlan> {
                     .collect(),
                 name: t.name,
                 exists: t.exists,
+                client: t.client,
+                new_client: t.new_client,
                 spellings: t.spellings,
                 sources: t.sources,
                 problem: t.problem,
@@ -444,9 +501,58 @@ pub fn plan(store: &Store, files: &[SourceFile]) -> ClientsResult<ImportPlan> {
     })
 }
 
-/// Imports the chosen clients (and the shared settings, when chosen), if no
-/// file changed since `version_seen`. Every value is checked before anything
-/// is written, so a refused value leaves DevSpace's clients as they were.
+/// The values a target takes: each key's picked side, where it differs
+/// from what DevSpace already holds.
+fn picked(
+    target: &TargetData,
+    choice: &ImportChoice,
+    label_of: &dyn Fn(&str) -> String,
+) -> ClientsResult<Vec<(String, String, String)>> {
+    let who = target.name.as_deref().unwrap_or("the plain files");
+    let mut out = Vec::new();
+    for k in &target.keys {
+        let pick = match k.state {
+            KeyState::Same => continue,
+            KeyState::New => k.default_pick.clone(),
+            KeyState::Conflict => choice
+                .picks
+                .get(&k.key)
+                .cloned()
+                .or_else(|| k.default_pick.clone()),
+        };
+        let pick = pick.ok_or_else(|| {
+            ClientsError::Invalid(format!("Pick a value for {} in {who}.", k.key))
+        })?;
+        let side = k.sides.iter().find(|s| s.id == pick).ok_or_else(|| {
+            ClientsError::Invalid(format!(
+                "That choice for {} in {who} isn't one of its values.",
+                k.key
+            ))
+        })?;
+        if k.store.as_deref() == Some(side.value.as_str()) {
+            continue;
+        }
+        out.push((k.key.clone(), side.value.clone(), label_of(&side.id)));
+    }
+    Ok(out)
+}
+
+fn set_checked(
+    file: &mut envfile::EnvFile,
+    key: &str,
+    value: &str,
+    label: &str,
+) -> ClientsResult<()> {
+    file.set(key, value).map_err(|_| {
+        ClientsError::Invalid(format!(
+            "{key} from {label} can't be imported: it has a single quote or a line break."
+        ))
+    })
+}
+
+/// Imports the chosen repos (and the plain files, when chosen), if no file
+/// changed since `version_seen`. Every value is checked before anything is
+/// written, so a refused value leaves DevSpace's clients as they were.
 pub fn apply(
     store: &Store,
     files: &[SourceFile],
@@ -466,10 +572,7 @@ pub fn apply(
             .map(|r| r.label.clone())
             .unwrap_or_else(|| "DevSpace's clients".into())
     };
-
-    // Everything is worked out in memory first.
-    let mut writes: Vec<(Option<String>, bool, envfile::EnvFile)> = Vec::new();
-    for choice in choices {
+    let find = |choice: &ImportChoice| -> ClientsResult<&TargetData> {
         let target = targets
             .iter()
             .find(|t| match (&t.name, &choice.name) {
@@ -478,79 +581,115 @@ pub fn apply(
                 _ => false,
             })
             .ok_or_else(|| {
-                ClientsError::NotFound(
-                    choice
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| "shared settings".into()),
-                )
+                ClientsError::NotFound(choice.name.clone().unwrap_or_else(|| "plain files".into()))
             })?;
         if let Some(p) = &target.problem {
             return Err(ClientsError::Invalid(p.clone()));
         }
-        let who = target.name.as_deref().unwrap_or("the shared settings");
-        let mut file = match (&target.name, target.exists) {
-            (Some(n), true) => Store::read_file(&store.client_path(n))?,
-            (None, _) => Store::read_file(&store.shared_path())?,
-            (Some(_), false) => envfile::parse(&super::template()),
+        Ok(target)
+    };
+
+    // Everything is worked out in memory first: the logins, then the
+    // clients new repos need, then the repos.
+    let mut logins = Store::read_file(&store.logins_path())?;
+    let mut logins_changed = false;
+    let mut extras: Vec<(String, String, String)> = Vec::new();
+    for choice in choices.iter().filter(|c| c.name.is_none()) {
+        let target = find(choice)?;
+        for (k, v, label) in picked(target, choice, &label_of)? {
+            if LOGIN_KEYS.contains(&k.as_str()) {
+                set_checked(&mut logins, &k, &v, &label)?;
+                logins_changed = true;
+            } else if !v.is_empty() {
+                extras.push((k, v, label));
+            }
+        }
+    }
+    let mut logins_after = BTreeMap::new();
+    overlay(&mut logins_after, values_of(&logins));
+
+    let mut new_clients: Vec<(String, envfile::EnvFile)> = Vec::new();
+    let mut repo_writes: Vec<(String, Option<PathBuf>, Option<String>, envfile::EnvFile)> =
+        Vec::new();
+    for choice in choices.iter().filter(|c| c.name.is_some()) {
+        let target = find(choice)?;
+        let Some(name) = &target.name else {
+            continue;
         };
-        let mut changed = !target.exists;
-        for k in &target.keys {
-            let pick = match k.state {
-                KeyState::Same => continue,
-                KeyState::New => k.default_pick.clone(),
-                KeyState::Conflict => choice
-                    .picks
-                    .get(&k.key)
-                    .cloned()
-                    .or_else(|| k.default_pick.clone()),
-            };
-            let pick = pick.ok_or_else(|| {
-                ClientsError::Invalid(format!("Pick a value for {} in {who}.", k.key))
-            })?;
-            let side = k.sides.iter().find(|s| s.id == pick).ok_or_else(|| {
-                ClientsError::Invalid(format!(
-                    "That choice for {} in {who} isn't one of its values.",
-                    k.key
-                ))
-            })?;
-            if k.store.as_deref() == Some(side.value.as_str()) {
+        let values = picked(target, choice, &label_of)?;
+        if target.exists {
+            let entry = store
+                .find_repo(name)
+                .ok_or_else(|| ClientsError::NotFound(format!("{name} repo")))?;
+            let mut file = Store::read_file(&entry.path)?;
+            for (k, v, label) in &values {
+                set_checked(&mut file, k, v, label)?;
+            }
+            if !values.is_empty() {
+                repo_writes.push((name.clone(), Some(entry.path), None, file));
+            }
+            continue;
+        }
+        let client = target
+            .client
+            .clone()
+            .unwrap_or_else(|| suggest_client(name));
+        // What the new repo gets from its client and the logins.
+        let client_file = if target.new_client {
+            match new_clients.iter().find(|(c, _)| *c == client) {
+                Some((_, f)) => f.clone(),
+                None => {
+                    let mut f = envfile::parse(&template(CLIENT_GROUPS));
+                    for (k, v, label) in &extras {
+                        if logins_after.get(k) != Some(v) {
+                            set_checked(&mut f, k, v, label)?;
+                        }
+                    }
+                    new_clients.push((client.clone(), f.clone()));
+                    f
+                }
+            }
+        } else {
+            Store::read_file(&store.client_file(&client))?
+        };
+        let mut inherited = logins_after.clone();
+        overlay(&mut inherited, values_of(&client_file));
+        let mut file = envfile::parse(&template(REPO_GROUPS));
+        for (k, v, label) in &values {
+            if !v.is_empty() && inherited.get(k) == Some(v) {
                 continue;
             }
-            file.set(&k.key, &side.value).map_err(|_| {
-                ClientsError::Invalid(format!(
-                    "{} from {} can't be imported: it has a single quote or a line break.",
-                    k.key,
-                    label_of(&side.id)
-                ))
-            })?;
-            changed = true;
+            set_checked(&mut file, k, v, label)?;
         }
-        if changed {
-            writes.push((target.name.clone(), target.exists, file));
-        }
+        repo_writes.push((name.clone(), None, Some(client), file));
     }
 
     let mut result = ImportResult {
         created: Vec::new(),
         updated: Vec::new(),
-        shared: false,
+        clients: Vec::new(),
+        logins: false,
     };
-    for (name, exists, file) in writes {
-        match (name, exists) {
-            (None, _) => {
-                store.ensure_dir()?;
-                envfile::write_atomic(&store.shared_path(), &file.render(), 0o600)?;
-                result.shared = true;
+    if logins_changed {
+        store.ensure_dir()?;
+        envfile::write_atomic(&store.logins_path(), &logins.render(), 0o600)?;
+        result.logins = true;
+    }
+    for (name, file) in &new_clients {
+        store.create_client_with(name, &file.render())?;
+        result.clients.push(name.clone());
+    }
+    for (name, path, client, file) in repo_writes {
+        match (path, client) {
+            (Some(path), _) => {
+                envfile::write_atomic(&path, &file.render(), 0o600)?;
+                result.updated.push(name);
             }
-            (Some(n), true) => {
-                envfile::write_atomic(&store.client_path(&n), &file.render(), 0o600)?;
-                result.updated.push(n);
+            (None, Some(client)) => {
+                store.create_repo_with(&client, &name, &file.render())?;
+                result.created.push(name);
             }
-            (Some(n), false) => {
-                store.create_with(&n, &file.render())?;
-                result.created.push(n);
-            }
+            (None, None) => {}
         }
     }
     Ok(result)

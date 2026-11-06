@@ -35,12 +35,12 @@ export function ConnectorPicker({
         Read-only reads DevSpace makes with the client's logins, so the agent never holds a token.{" "}
         <strong className="font-medium text-fg">Before</strong> fetches what the ticket links before
         the agent starts; <strong className="font-medium text-fg">During</strong> lets the agent
-        call it while it runs. Logins and tests are on the <Link to="/agents">Agents</Link> page.
+        call it while it runs. Logins and tests are in{" "}
+        <Link to="/settings/connectors">Settings › Connectors</Link>.
       </p>
       {CONNECTOR_GROUPS.map((group) => (
         <ServiceChoices
           key={group.id}
-          projectId={projectId}
           group={group}
           info={info(group.id)}
           value={value}
@@ -53,14 +53,12 @@ export function ConnectorPicker({
 }
 
 function ServiceChoices({
-  projectId,
   group,
   info,
   value,
   ticket,
   onChange,
 }: {
-  projectId: string;
   group: (typeof CONNECTOR_GROUPS)[number];
   info: ConnectorInfo | undefined;
   value: ConnectorUses;
@@ -77,12 +75,12 @@ function ServiceChoices({
       className="flex flex-col rounded-md border border-border"
     >
       <div className="flex items-baseline justify-between gap-4 border-b border-border px-4 py-2.5">
-        <Link to={connectorPath(projectId, group.id)} className="text-sm font-medium">
+        <Link to={connectorPath(group.id)} className="text-sm font-medium">
           {group.service}
         </Link>
         {info && (
           <span className={cn("text-xs", ready < total ? "text-warning" : "text-fg-subtle")}>
-            Login set up for {ready} of {total} {total === 1 ? "client" : "clients"}
+            Set up for {ready} of {total} {total === 1 ? "repo" : "repos"}
           </span>
         )}
       </div>

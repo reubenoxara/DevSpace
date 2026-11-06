@@ -16,26 +16,88 @@ export const commands = {
 	removeWorkspace: (id: number) => typedError<null, AppError>(__TAURI_INVOKE("remove_workspace", { id })),
 	listProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("list_projects")),
 	rescanProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("rescan_projects")),
-	/**  Every client with what isn't secret about it, and the shared settings. */
+	/**
+	 *  Every client with its repos, the flat repos left to group, and whether
+	 *  each service's login is set; nothing secret.
+	 */
 	listClients: () => typedError<ClientList_Serialize, AppError>(__TAURI_INVOKE("list_clients")),
-	/**  A client's settings (`None`: the shared ones), secrets as hints only. */
-	readClient: (name: string | null) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("read_client", { name })),
-	/**  Applies changes to a client's file opened at `version`. */
-	saveClient: (name: string | null, version: string, changes: EnvChange[]) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("save_client", { name, version, changes })),
-	/**  A new client from the template. */
+	/**  Your logins (`logins.env`), secrets as hints only. */
+	readLogins: () => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("read_logins")),
+	/**  Applies changes to `logins.env` opened at `version`. */
+	saveLogins: (version: string, changes: EnvChange[]) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("save_logins", { version, changes })),
+	/**  A client's `client.env`, what it gets from the logins, and its repos. */
+	readClient: (name: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("read_client", { name })),
+	/**  Applies changes to a client's `client.env` opened at `version`. */
+	saveClient: (name: string, version: string, changes: EnvChange[]) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("save_client", { name, version, changes })),
+	/**  A new client, with the client-level settings empty. */
 	newClient: (name: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("new_client", { name })),
+	/**  Renames a client (its folder). Its repos keep their names. */
 	renameClient: (name: string, to: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("rename_client", { name, to })),
-	/**  Moves a client's file to the Trash. */
+	/**  Moves a client with no repos to the Trash. */
 	deleteClient: (name: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_client", { name })),
+	/**
+	 *  A repo's settings, with what it gets from its client and the logins and
+	 *  where from; secrets as hints only.
+	 */
+	readRepo: (name: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("read_repo", { name })),
+	/**  Applies changes to a repo's file opened at `version`. */
+	saveRepo: (name: string, version: string, changes: EnvChange[]) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("save_repo", { name, version, changes })),
+	/**  A new repo under a client, with the repo-level settings empty. */
+	newRepo: (client: string, name: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("new_repo", { client, name })),
+	/**  Renames a repo. Saved runs and schedules name it by its old name. */
+	renameRepo: (name: string, to: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("rename_repo", { name, to })),
+	/**  Moves a repo into another client. */
+	moveRepo: (name: string, client: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("move_repo", { name, client })),
+	/**  Moves a repo's file to the Trash. */
+	deleteRepo: (name: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_repo", { name })),
+	/**
+	 *  What grouping Phase 16's flat files into clients would do, with the
+	 *  clients chosen so far (`None`: the ones the names suggest). Changes nothing.
+	 */
+	groupingPlan: (choices: GroupChoice[] | null) => typedError<GroupingPlan, AppError>(__TAURI_INVOKE("grouping_plan", { choices })),
+	/**
+	 *  Groups the flat files into the chosen clients, if nothing changed since
+	 *  the plan, and moves Phase 16's files to the Trash.
+	 */
+	groupClients: (fingerprint: string, choices: GroupChoice[]) => typedError<GroupingResult, AppError>(__TAURI_INVOKE("group_clients", { fingerprint, choices })),
 	/**  What importing from the tools' files would do. Reads them, changes nothing. */
 	clientImportPlan: () => typedError<ImportPlan_Serialize, AppError>(__TAURI_INVOKE("client_import_plan")),
-	/**  Imports the chosen clients, with the sides picked where files disagree. */
+	/**  Imports the chosen repos, with the sides picked where files disagree. */
 	importClients: (version: string, choices: ImportChoice_Deserialize[]) => typedError<ImportResult, AppError>(__TAURI_INVOKE("import_clients", { version, choices })),
 	/**
-	 *  The connector library's test read, with a client's settings in DevSpace's
-	 *  clients.
+	 *  Settings › Connectors: each service with your login (set or missing,
+	 *  hints only), its reads, and every repo with where its settings come from.
 	 */
+	connectorSettings: () => typedError<ConnectorSettings_Serialize[], AppError>(__TAURI_INVOKE("connector_settings")),
+	/**  A connector's test read with a repo's settings in DevSpace's clients. */
 	testClientConnector: (name: string, service: ConnectorServiceId) => typedError<string, AppError>(__TAURI_INVOKE("test_client_connector", { name, service })),
+	/**
+	 *  Every account (model, effort, when its token expires, whether it's
+	 *  paused, who names it) and the fail-over setting; tokens as hints only.
+	 */
+	listClaudeAccounts: () => typedError<ClaudeAccountList_Serialize, AppError>(__TAURI_INVOKE("list_claude_accounts")),
+	/**
+	 *  Adds an account with the token `claude setup-token` printed in the
+	 *  user's own terminal.
+	 */
+	addClaudeAccount: (name: string, token: string) => typedError<ClaudeAccount_Serialize, AppError>(__TAURI_INVOKE("add_claude_account", { name, token })),
+	/**
+	 *  Saves an account's model, effort, fail-over switch or a new token, if its
+	 *  file hasn't changed since `version`.
+	 */
+	saveClaudeAccount: (name: string, version: string, changes: AccountChanges_Deserialize) => typedError<ClaudeAccount_Serialize, AppError>(__TAURI_INVOKE("save_claude_account", { name, version, changes })),
+	/**
+	 *  Renames an account and its config folder. Clients, schedules and agents
+	 *  that name it keep the old name.
+	 */
+	renameClaudeAccount: (name: string, to: string) => typedError<ClaudeAccount_Serialize, AppError>(__TAURI_INVOKE("rename_claude_account", { name, to })),
+	/**  Moves an account's file and its config folder to the Trash. */
+	removeClaudeAccount: (name: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_claude_account", { name })),
+	/**
+	 *  Turns fail-over on or off: whether a queued runner agent run on a paused
+	 *  account moves to another account that has room.
+	 */
+	setClaudeFailover: (on: boolean) => typedError<boolean, AppError>(__TAURI_INVOKE("set_claude_failover", { on })),
 	listConfigFiles: (projectId: string) => typedError<ConfigFiles_Serialize, AppError>(__TAURI_INVOKE("list_config_files", { projectId })),
 	/**  A dotenv file's variables. Secret values are never included. */
 	readDotenv: (projectId: string, fileId: string) => typedError<DotenvView_Serialize, AppError>(__TAURI_INVOKE("read_dotenv", { projectId, fileId })),
@@ -305,15 +367,44 @@ export const events = {
 };
 
 /* Types */
+/**  What Save changes on an account; a field left out stays as it is. */
+export type AccountChanges = AccountChanges_Serialize | AccountChanges_Deserialize;
+
+/**  What Save changes on an account; a field left out stays as it is. */
+export type AccountChanges_Deserialize = {
+	/**  Empty for Claude Code's default. */
+	model?: string | null,
+	/**  Empty for Claude Code's default, else one of `EFFORTS`. */
+	effort?: string | null,
+	failover?: boolean | null,
+	/**  A new token from `claude setup-token`; `ADDED` becomes today. */
+	token?: string | null,
+};
+
+/**  What Save changes on an account; a field left out stays as it is. */
+export type AccountChanges_Serialize = {
+	/**  Empty for Claude Code's default. */
+	model: string | null,
+	/**  Empty for Claude Code's default, else one of `EFFORTS`. */
+	effort: string | null,
+	failover: boolean | null,
+	/**  A new token from `claude setup-token`; `ADDED` becomes today. */
+	token: string | null,
+};
+
 /**
- *  A Claude account: its agent runs going and waiting, and whether it's
- *  paused. How much of its five-hour window it has used isn't estimated yet.
+ *  A Claude account: DevSpace's own (with its defaults), or another name
+ *  runs used lately (a `login.sh` login, `default`); its agent runs going and
+ *  waiting, and whether it's paused. How much of its five-hour window it has
+ *  used isn't estimated yet.
  */
 export type AccountState = AccountState_Serialize | AccountState_Deserialize;
 
 /**
- *  A Claude account: its agent runs going and waiting, and whether it's
- *  paused. How much of its five-hour window it has used isn't estimated yet.
+ *  A Claude account: DevSpace's own (with its defaults), or another name
+ *  runs used lately (a `login.sh` login, `default`); its agent runs going and
+ *  waiting, and whether it's paused. How much of its five-hour window it has
+ *  used isn't estimated yet.
  */
 export type AccountState_Deserialize = {
 	name: string,
@@ -321,11 +412,23 @@ export type AccountState_Deserialize = {
 	queued: number,
 	/**  When its rate-limit pause ends (ISO), while it's paused. */
 	pausedUntil?: string | null,
+	/**  One of DevSpace's accounts (Settings › Claude accounts). */
+	devspace: boolean,
+	/**
+	 *  A DevSpace account's default model, by its name in `MODELS`, and
+	 *  effort; `None` for Claude Code's.
+	 */
+	model?: string | null,
+	effort?: string | null,
+	/**  When a DevSpace account's token expires (YYYY-MM-DD). */
+	expiresOn?: string | null,
 };
 
 /**
- *  A Claude account: its agent runs going and waiting, and whether it's
- *  paused. How much of its five-hour window it has used isn't estimated yet.
+ *  A Claude account: DevSpace's own (with its defaults), or another name
+ *  runs used lately (a `login.sh` login, `default`); its agent runs going and
+ *  waiting, and whether it's paused. How much of its five-hour window it has
+ *  used isn't estimated yet.
  */
 export type AccountState_Serialize = {
 	name: string,
@@ -333,6 +436,16 @@ export type AccountState_Serialize = {
 	queued: number,
 	/**  When its rate-limit pause ends (ISO), while it's paused. */
 	pausedUntil: string | null,
+	/**  One of DevSpace's accounts (Settings › Claude accounts). */
+	devspace: boolean,
+	/**
+	 *  A DevSpace account's default model, by its name in `MODELS`, and
+	 *  effort; `None` for Claude Code's.
+	 */
+	model: string | null,
+	effort: string | null,
+	/**  When a DevSpace account's token expires (YYYY-MM-DD). */
+	expiresOn: string | null,
 };
 
 /**  A run going or waiting for a slot. */
@@ -506,8 +619,10 @@ export type AgentDef_Deserialize = {
 	/**  What runs it: Claude Code (the default) or pi. */
 	harness?: AgentHarness,
 	/**
-	 *  A Claude login made with jira-pickup's `login.sh`; the client's
-	 *  `CLAUDE_ACCOUNT`, else the normal login, when empty.
+	 *  A Claude account: one of DevSpace's (Settings › Claude accounts),
+	 *  else a login made with jira-pickup's `login.sh`. The run's own choice
+	 *  wins over it; the client's `CLAUDE_ACCOUNT`, else the normal login,
+	 *  when empty.
 	 */
 	account?: string | null,
 	/**
@@ -580,8 +695,10 @@ export type AgentDef_Serialize = {
 	/**  What runs it: Claude Code (the default) or pi. */
 	harness?: AgentHarness,
 	/**
-	 *  A Claude login made with jira-pickup's `login.sh`; the client's
-	 *  `CLAUDE_ACCOUNT`, else the normal login, when empty.
+	 *  A Claude account: one of DevSpace's (Settings › Claude accounts),
+	 *  else a login made with jira-pickup's `login.sh`. The run's own choice
+	 *  wins over it; the client's `CLAUDE_ACCOUNT`, else the normal login,
+	 *  when empty.
 	 */
 	account: string | null,
 	/**
@@ -1000,6 +1117,89 @@ export type CallView_Serialize = {
 	breakdown: BreakdownView | null,
 };
 
+/**  An account for Settings › Claude accounts: its token as a hint at most. */
+export type ClaudeAccount = ClaudeAccount_Serialize | ClaudeAccount_Deserialize;
+
+export type ClaudeAccountList = ClaudeAccountList_Serialize | ClaudeAccountList_Deserialize;
+
+export type ClaudeAccountList_Deserialize = {
+	accounts: ClaudeAccount_Deserialize[],
+	/**  The fail-over setting (`claudeFailover`). */
+	failover: boolean,
+	/**  The models an account, a run or an agent can choose (`MODELS`). */
+	models: ModelChoice[],
+	/**  The efforts an account, a run or an agent can choose. */
+	efforts: string[],
+	displayDir: string,
+};
+
+export type ClaudeAccountList_Serialize = {
+	accounts: ClaudeAccount_Serialize[],
+	/**  The fail-over setting (`claudeFailover`). */
+	failover: boolean,
+	/**  The models an account, a run or an agent can choose (`MODELS`). */
+	models: ModelChoice[],
+	/**  The efforts an account, a run or an agent can choose. */
+	efforts: string[],
+	displayDir: string,
+};
+
+/**  An account for Settings › Claude accounts: its token as a hint at most. */
+export type ClaudeAccount_Deserialize = {
+	name: string,
+	/**  Its default model; `None` for Claude Code's. */
+	model?: string | null,
+	/**  Its default effort; `None` for Claude Code's. */
+	effort?: string | null,
+	/**  When the token was saved (YYYY-MM-DD). */
+	added?: string | null,
+	/**  A year after `added` (YYYY-MM-DD). */
+	expiresOn?: string | null,
+	/**  Within 30 days of `expires_on`, or past it. */
+	expiresSoon: boolean,
+	expired: boolean,
+	/**  A queued run may move onto it when fail-over is on. */
+	failover: boolean,
+	tokenSet: boolean,
+	/**  `••••` and the token's last four characters. */
+	tokenHint?: string | null,
+	/**  While it's paused after a rate limit, when that ends (ISO). */
+	pausedUntil?: string | null,
+	/**  The clients and repos whose own settings name it (`CLAUDE_ACCOUNT`). */
+	usedBy: string[],
+	/**  The file's version, for saving. */
+	version: string,
+	displayPath: string,
+};
+
+/**  An account for Settings › Claude accounts: its token as a hint at most. */
+export type ClaudeAccount_Serialize = {
+	name: string,
+	/**  Its default model; `None` for Claude Code's. */
+	model: string | null,
+	/**  Its default effort; `None` for Claude Code's. */
+	effort: string | null,
+	/**  When the token was saved (YYYY-MM-DD). */
+	added: string | null,
+	/**  A year after `added` (YYYY-MM-DD). */
+	expiresOn: string | null,
+	/**  Within 30 days of `expires_on`, or past it. */
+	expiresSoon: boolean,
+	expired: boolean,
+	/**  A queued run may move onto it when fail-over is on. */
+	failover: boolean,
+	tokenSet: boolean,
+	/**  `••••` and the token's last four characters. */
+	tokenHint: string | null,
+	/**  While it's paused after a rate limit, when that ends (ISO). */
+	pausedUntil: string | null,
+	/**  The clients and repos whose own settings name it (`CLAUDE_ACCOUNT`). */
+	usedBy: string[],
+	/**  The file's version, for saving. */
+	version: string,
+	displayPath: string,
+};
+
 export type CleanupReport = {
 	runsDeleted: number,
 	/**  Log folders removed, including ones left without a run. */
@@ -1010,13 +1210,23 @@ export type ClientList = ClientList_Serialize | ClientList_Deserialize;
 
 export type ClientList_Deserialize = {
 	clients: ClientSummary_Deserialize[],
-	shared: SharedSummary,
+	/**  Repos in Phase 16's flat layout, with no client yet. */
+	legacy: RepoSummary_Deserialize[],
+	/**  Phase 16's flat files are still there: the user should group them. */
+	groupingNeeded: boolean,
+	/**  Each service's login (Jira, Confluence, Figma, Slack): set or missing. */
+	logins: ServiceLogin[],
 	displayDir: string,
 };
 
 export type ClientList_Serialize = {
 	clients: ClientSummary_Serialize[],
-	shared: SharedSummary,
+	/**  Repos in Phase 16's flat layout, with no client yet. */
+	legacy: RepoSummary_Serialize[],
+	/**  Phase 16's flat files are still there: the user should group them. */
+	groupingNeeded: boolean,
+	/**  Each service's login (Jira, Confluence, Figma, Slack): set or missing. */
+	logins: ServiceLogin[],
 	displayDir: string,
 };
 
@@ -1028,68 +1238,99 @@ export type ClientLogin = {
 	missing: string[],
 };
 
-/**  One client in the list. Only settings that aren't secret are shown. */
+/**  A client param's option: a repo, with the client it belongs to. */
+export type ClientOption = ClientOption_Serialize | ClientOption_Deserialize;
+
+/**  A client param's option: a repo, with the client it belongs to. */
+export type ClientOption_Deserialize = {
+	name: string,
+	/**
+	 *  The client, e.g. `Chill` for `Chill_Backend`; `None` when it has none
+	 *  (Phase 16's flat files, or a tool's own client files).
+	 */
+	group?: string | null,
+};
+
+/**  A client param's option: a repo, with the client it belongs to. */
+export type ClientOption_Serialize = {
+	name: string,
+	/**
+	 *  The client, e.g. `Chill` for `Chill_Backend`; `None` when it has none
+	 *  (Phase 16's flat files, or a tool's own client files).
+	 */
+	group: string | null,
+};
+
+/**  One client in the list, with its repos. */
 export type ClientSummary = ClientSummary_Serialize | ClientSummary_Deserialize;
 
-/**  One client in the list. Only settings that aren't secret are shown. */
+/**  One client in the list, with its repos. */
 export type ClientSummary_Deserialize = {
 	name: string,
-	jiraProject?: string | null,
-	/**  `REPO_DIR`, with the home folder as `~`. */
-	repo?: string | null,
+	/**  How many settings its `client.env` gives its repos. */
+	set: number,
 	account?: string | null,
-	connectors: ConnectorStatus[],
+	repos: RepoSummary_Deserialize[],
 };
 
-/**  One client in the list. Only settings that aren't secret are shown. */
+/**  One client in the list, with its repos. */
 export type ClientSummary_Serialize = {
 	name: string,
-	jiraProject: string | null,
-	/**  `REPO_DIR`, with the home folder as `~`. */
-	repo: string | null,
+	/**  How many settings its `client.env` gives its repos. */
+	set: number,
 	account: string | null,
-	connectors: ConnectorStatus[],
+	repos: RepoSummary_Serialize[],
 };
 
-/**  A client's file (or the shared settings) for its page. */
+/**  One of the store's files for its page: the logins, a client or a repo. */
 export type ClientView = ClientView_Serialize | ClientView_Deserialize;
 
-/**  A client's file (or the shared settings) for its page. */
+/**  One of the store's files for its page: the logins, a client or a repo. */
 export type ClientView_Deserialize = {
-	/**  `None` for the shared settings. */
+	kind: ViewKind,
+	/**  The client's or repo's name; `None` for the logins. */
 	name?: string | null,
+	/**  A repo's client. */
+	client?: string | null,
 	version: string,
 	exists: boolean,
 	displayPath: string,
 	/**  The file's own settings, secrets as hints only. */
 	vars: EnvVar_Deserialize[],
 	/**
-	 *  Shared settings this client gets because it doesn't set them itself.
-	 *  Empty for the shared settings.
+	 *  Values it gets from elsewhere because it doesn't set them itself, and
+	 *  where from.
 	 */
-	inherited: EnvVar_Deserialize[],
+	inherited: SourcedVar_Deserialize[],
 	groups: KeyGroup[],
-	/**  With the shared settings, for a client; the shared settings alone otherwise. */
+	/**  With everything it gets from elsewhere. */
 	connectors: ConnectorStatus[],
+	/**  A client's repos; empty for anything else. */
+	repos: RepoSummary_Deserialize[],
 };
 
-/**  A client's file (or the shared settings) for its page. */
+/**  One of the store's files for its page: the logins, a client or a repo. */
 export type ClientView_Serialize = {
-	/**  `None` for the shared settings. */
+	kind: ViewKind,
+	/**  The client's or repo's name; `None` for the logins. */
 	name: string | null,
+	/**  A repo's client. */
+	client: string | null,
 	version: string,
 	exists: boolean,
 	displayPath: string,
 	/**  The file's own settings, secrets as hints only. */
 	vars: EnvVar_Serialize[],
 	/**
-	 *  Shared settings this client gets because it doesn't set them itself.
-	 *  Empty for the shared settings.
+	 *  Values it gets from elsewhere because it doesn't set them itself, and
+	 *  where from.
 	 */
-	inherited: EnvVar_Serialize[],
+	inherited: SourcedVar_Serialize[],
 	groups: KeyGroup[],
-	/**  With the shared settings, for a client; the shared settings alone otherwise. */
+	/**  With everything it gets from elsewhere. */
 	connectors: ConnectorStatus[],
+	/**  A client's repos; empty for anything else. */
+	repos: RepoSummary_Serialize[],
 };
 
 /**  An enabled schedule that fires later today. */
@@ -1283,6 +1524,49 @@ export type ConnectorInfo_Serialize = {
 };
 
 export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack" | "database";
+
+/**  One service on Settings › Connectors. */
+export type ConnectorSettings = ConnectorSettings_Serialize | ConnectorSettings_Deserialize;
+
+/**  One service on Settings › Connectors. */
+export type ConnectorSettings_Deserialize = {
+	id: ConnectorServiceId,
+	name: string,
+	description: string,
+	/**  Where its login and settings come from, in words. */
+	login: string,
+	reads: ReadInfo_Deserialize[],
+	/**
+	 *  The user's login to it, from `logins.env` (secrets as hints only);
+	 *  empty when it has none of its own (GitHub, the database).
+	 */
+	loginKeys: SourcedVar_Deserialize[],
+	/**  Every login key has a value. */
+	loginSet: boolean,
+	/**  `logins.env`'s version, to save the login against. */
+	loginsVersion: string,
+	repos: RepoConnector_Deserialize[],
+};
+
+/**  One service on Settings › Connectors. */
+export type ConnectorSettings_Serialize = {
+	id: ConnectorServiceId,
+	name: string,
+	description: string,
+	/**  Where its login and settings come from, in words. */
+	login: string,
+	reads: ReadInfo_Serialize[],
+	/**
+	 *  The user's login to it, from `logins.env` (secrets as hints only);
+	 *  empty when it has none of its own (GitHub, the database).
+	 */
+	loginKeys: SourcedVar_Serialize[],
+	/**  Every login key has a value. */
+	loginSet: boolean,
+	/**  `logins.env`'s version, to save the login against. */
+	loginsVersion: string,
+	repos: RepoConnector_Serialize[],
+};
 
 /**  Whether a connector has what it reads with: booleans and key names only. */
 export type ConnectorStatus = {
@@ -1488,6 +1772,62 @@ export type Gate_Serialize = {
 	condition: Condition | null,
 };
 
+/**  The client the user chose for a flat repo. */
+export type GroupChoice = {
+	repo: string,
+	client: string,
+};
+
+/**  One client the grouping writes. Key names only. */
+export type GroupingClient = {
+	name: string,
+	/**  Already in the store. */
+	exists: boolean,
+	/**  Its repos after grouping (those already in it, too). */
+	repos: string[],
+	/**  Keys its repos all had, kept once here. */
+	sharedByRepos: string[],
+	/**  `shared.env`'s other keys it takes, since it doesn't set them. */
+	fromShared: string[],
+};
+
+export type GroupingPlan = {
+	/**  Whether there's anything to group. */
+	needed: boolean,
+	/**  Changes when any file in the store does, so grouping applies what was shown. */
+	fingerprint: string,
+	repos: GroupingRepo[],
+	clients: GroupingClient[],
+	/**  Login keys `shared.env` gives `logins.env`. */
+	toLogins: string[],
+	/**  Why it can't be applied as chosen, if it can't. */
+	problems: string[],
+};
+
+/**  One flat repo in the plan. Key names only, never values. */
+export type GroupingRepo = {
+	name: string,
+	/**  The client its name suggests (`Chill_Backend` → `Chill`). */
+	suggested: string,
+	/**  The client it goes into with the choices given (else the suggestion). */
+	client: string,
+	/**  Keys that leave its file for its client's `client.env`. */
+	toClient: string[],
+	/**  Login keys dropped from its file because `logins.env` has the same value. */
+	toLogins: string[],
+	/**  Keys it keeps as its own. */
+	keeps: string[],
+};
+
+export type GroupingResult = {
+	/**  Clients made by the grouping. */
+	created: string[],
+	/**  How many repos went into clients. */
+	repos: number,
+	/**  Where Phase 16's files went in the Trash. */
+	trashed: string[],
+};
+
 export type Guardrail = {
 	label: string,
 	detail: string,
@@ -1568,14 +1908,14 @@ export type HomeSummary_Serialize = {
 };
 
 /**
- *  What the user chose for one client (or the shared settings): the side
- *  they picked for keys, by option id.
+ *  What the user chose for one repo (or the plain files): the side they
+ *  picked for keys, by option id.
  */
 export type ImportChoice = ImportChoice_Serialize | ImportChoice_Deserialize;
 
 /**
- *  What the user chose for one client (or the shared settings): the side
- *  they picked for keys, by option id.
+ *  What the user chose for one repo (or the plain files): the side they
+ *  picked for keys, by option id.
  */
 export type ImportChoice_Deserialize = {
 	name?: string | null,
@@ -1583,8 +1923,8 @@ export type ImportChoice_Deserialize = {
 };
 
 /**
- *  What the user chose for one client (or the shared settings): the side
- *  they picked for keys, by option id.
+ *  What the user chose for one repo (or the plain files): the side they
+ *  picked for keys, by option id.
  */
 export type ImportChoice_Serialize = {
 	name: string | null,
@@ -1663,9 +2003,14 @@ export type ImportPlan_Serialize = {
 };
 
 export type ImportResult = {
+	/**  Repos added. */
 	created: string[],
+	/**  Repos already in DevSpace that changed. */
 	updated: string[],
-	shared: boolean,
+	/**  Clients made for new repos. */
+	clients: string[],
+	/**  Whether `logins.env` changed. */
+	logins: boolean,
 };
 
 export type ImportSource = ImportSource_Serialize | ImportSource_Deserialize;
@@ -1691,10 +2036,17 @@ export type ImportSource_Serialize = {
 export type ImportTarget = ImportTarget_Serialize | ImportTarget_Deserialize;
 
 export type ImportTarget_Deserialize = {
-	/**  The client's name as it would be saved; `None` for the shared settings. */
+	/**
+	 *  The repo's name as it would be saved; `None` for the plain files
+	 *  (logins, and what new clients share).
+	 */
 	name?: string | null,
 	/**  Already in DevSpace's clients. Left alone unless the user includes it. */
 	exists: boolean,
+	/**  The client the repo is in, or would go into. */
+	client?: string | null,
+	/**  Importing it makes that client. */
+	newClient: boolean,
 	/**  Every spelling the files use, e.g. `Chill_FE_CMS` and `CHILL_FE_CMS`. */
 	spellings: string[],
 	/**  The source ids it's made from. */
@@ -1705,10 +2057,17 @@ export type ImportTarget_Deserialize = {
 };
 
 export type ImportTarget_Serialize = {
-	/**  The client's name as it would be saved; `None` for the shared settings. */
+	/**
+	 *  The repo's name as it would be saved; `None` for the plain files
+	 *  (logins, and what new clients share).
+	 */
 	name: string | null,
 	/**  Already in DevSpace's clients. Left alone unless the user includes it. */
 	exists: boolean,
+	/**  The client the repo is in, or would go into. */
+	client: string | null,
+	/**  Importing it makes that client. */
+	newClient: boolean,
 	/**  Every spelling the files use, e.g. `Chill_FE_CMS` and `CHILL_FE_CMS`. */
 	spellings: string[],
 	/**  The source ids it's made from. */
@@ -1794,6 +2153,23 @@ export type KeyGroup = {
 	id: string,
 	label: string,
 	keys: KnownKey[],
+};
+
+/**  Where one of the settings a repo needs for a service comes from. */
+export type KeySource = KeySource_Serialize | KeySource_Deserialize;
+
+/**  Where one of the settings a repo needs for a service comes from. */
+export type KeySource_Deserialize = {
+	key: string,
+	/**  `None` when it isn't set anywhere. */
+	from?: ValueSource | null,
+};
+
+/**  Where one of the settings a repo needs for a service comes from. */
+export type KeySource_Serialize = {
+	key: string,
+	/**  `None` when it isn't set anywhere. */
+	from: ValueSource | null,
 };
 
 export type KeyState = 
@@ -1974,6 +2350,12 @@ export type Manifest_Serialize = {
 	private: string[],
 };
 
+/**  One of `MODELS`: what Claude Code is given, and what the dropdown says. */
+export type ModelChoice = {
+	value: string,
+	label: string,
+};
+
 /**  Show this page, e.g. `/runs/<id>`: a notification or the menu bar asked for it. */
 export type Navigate = {
 	path: string,
@@ -1994,7 +2376,9 @@ export type NeedKind =
 /**  A runner agent's run with refused calls not yet looked at. */
 "refusals" | 
 /**  A run that succeeded with a report that says it couldn't finish. */
-"incomplete";
+"incomplete" | 
+/**  A Claude account whose token expires within 30 days, or has. */
+"tokenExpiry";
 
 export type NeedsYou = NeedsYou_Serialize | NeedsYou_Deserialize;
 
@@ -2008,7 +2392,7 @@ export type NeedsYou_Deserialize = {
 	ticket?: string | null,
 	/**  Since when it has waited (ISO); none for a paused account. */
 	since?: string | null,
-	/**  When a paused account resets (ISO). */
+	/**  When a paused account resets, or an account's token expires (ISO). */
 	until?: string | null,
 	/**  The page where it's answered, e.g. `/pipelines/runs/<id>`. */
 	link: string,
@@ -2027,7 +2411,7 @@ export type NeedsYou_Serialize = {
 	ticket: string | null,
 	/**  Since when it has waited (ISO); none for a paused account. */
 	since: string | null,
-	/**  When a paused account resets (ISO). */
+	/**  When a paused account resets, or an account's token expires (ISO). */
 	until: string | null,
 	/**  The page where it's answered, e.g. `/pipelines/runs/<id>`. */
 	link: string,
@@ -2751,8 +3135,16 @@ export type Project_Deserialize = {
 	agentProblems: AgentProblem[],
 	/**  Runner agents that are variants of another, by id: the original's id. */
 	agentVariants: { [key in string]: string },
-	/**  Names matched by the manifest's `clients` globs. */
+	/**
+	 *  Names matched by the manifest's `clients` globs (and, for runner
+	 *  agents, the repos in DevSpace's clients).
+	 */
 	clients: string[],
+	/**
+	 *  `clients` as a picker shows them: each repo in DevSpace's clients with
+	 *  its client as its group, the rest without one. Same order as `clients`.
+	 */
+	clientOptions: ClientOption_Deserialize[],
 };
 
 /**
@@ -2780,8 +3172,16 @@ export type Project_Serialize = {
 	agentProblems: AgentProblem[],
 	/**  Runner agents that are variants of another, by id: the original's id. */
 	agentVariants: { [key in string]: string },
-	/**  Names matched by the manifest's `clients` globs. */
+	/**
+	 *  Names matched by the manifest's `clients` globs (and, for runner
+	 *  agents, the repos in DevSpace's clients).
+	 */
 	clients: string[],
+	/**
+	 *  `clients` as a picker shows them: each repo in DevSpace's clients with
+	 *  its client as its group, the rest without one. Same order as `clients`.
+	 */
+	clientOptions: ClientOption_Serialize[],
 };
 
 /**  The scanned projects changed: refetch them. */
@@ -2894,6 +3294,63 @@ export type Refused_Serialize = {
 	script: RefusedScript | null,
 	/**  Why it stays refused, when nothing can be offered. */
 	locked: string | null,
+};
+
+/**
+ *  Whether a repo has what a service reads with, and where each setting
+ *  comes from. Key names only.
+ */
+export type RepoConnector = RepoConnector_Serialize | RepoConnector_Deserialize;
+
+/**
+ *  Whether a repo has what a service reads with, and where each setting
+ *  comes from. Key names only.
+ */
+export type RepoConnector_Deserialize = {
+	repo: string,
+	client?: string | null,
+	ready: boolean,
+	missing: string[],
+	keys: KeySource_Deserialize[],
+};
+
+/**
+ *  Whether a repo has what a service reads with, and where each setting
+ *  comes from. Key names only.
+ */
+export type RepoConnector_Serialize = {
+	repo: string,
+	client: string | null,
+	ready: boolean,
+	missing: string[],
+	keys: KeySource_Serialize[],
+};
+
+/**  One repo in a list. Only settings that aren't secret are shown. */
+export type RepoSummary = RepoSummary_Serialize | RepoSummary_Deserialize;
+
+/**  One repo in a list. Only settings that aren't secret are shown. */
+export type RepoSummary_Deserialize = {
+	name: string,
+	/**  The client it belongs to; `None` for a repo in Phase 16's flat layout. */
+	client?: string | null,
+	jiraProject?: string | null,
+	/**  `REPO_DIR`, with the home folder as `~`. */
+	repo?: string | null,
+	account?: string | null,
+	connectors: ConnectorStatus[],
+};
+
+/**  One repo in a list. Only settings that aren't secret are shown. */
+export type RepoSummary_Serialize = {
+	name: string,
+	/**  The client it belongs to; `None` for a repo in Phase 16's flat layout. */
+	client: string | null,
+	jiraProject: string | null,
+	/**  `REPO_DIR`, with the home folder as `~`. */
+	repo: string | null,
+	account: string | null,
+	connectors: ConnectorStatus[],
 };
 
 export type Retention = {
@@ -3062,6 +3519,11 @@ export type Run_Deserialize = {
 	 *  succeed with a report that says it couldn't finish its work.
 	 */
 	reportStatus?: string | null,
+	/**
+	 *  The Claude account an agent run used (its slot): the one it was
+	 *  started on, or the one fail-over moved it to. `None` for scripts.
+	 */
+	account?: string | null,
 };
 
 export type Run_Serialize = {
@@ -3092,6 +3554,11 @@ export type Run_Serialize = {
 	 *  succeed with a report that says it couldn't finish its work.
 	 */
 	reportStatus: string | null,
+	/**
+	 *  The Claude account an agent run used (its slot): the one it was
+	 *  started on, or the one fail-over moved it to. `None` for scripts.
+	 */
+	account: string | null,
 };
 
 export type Scalar = boolean | number | null | string;
@@ -3229,6 +3696,15 @@ export type ServiceInfo_Serialize = {
 	embeddable: boolean | null,
 };
 
+/**  Whether the user's login to a service is set, by key name only. */
+export type ServiceLogin = {
+	service: ConnectorServiceId,
+	name: string,
+	set: boolean,
+	/**  Its login keys that have no value, e.g. `JIRA_API_TOKEN`. */
+	missing: string[],
+};
+
 export type ServicePort = {
 	/**  Variable the service reads its port from, e.g. `PORT`. */
 	env: string,
@@ -3321,12 +3797,6 @@ export type Shape =
 /**  On the given days, 0 for Sunday to 6 for Saturday. */
 { kind: "days"; days: number[]; hour: number; minute: number };
 
-export type SharedSummary = {
-	exists: boolean,
-	/**  How many settings it gives every client. */
-	set: number,
-};
-
 export type ShellEnvStatus = ShellEnvStatus_Serialize | ShellEnvStatus_Deserialize;
 
 export type ShellEnvStatus_Deserialize = {
@@ -3350,6 +3820,25 @@ export type ShowIn =
 "finder" | 
 /**  Open it in the app macOS uses for its type. */
 "defaultApp";
+
+/**  A value a file gets from elsewhere (or, for a login, where it's set). */
+export type SourcedVar = SourcedVar_Serialize | SourcedVar_Deserialize;
+
+/**  A value a file gets from elsewhere (or, for a login, where it's set). */
+export type SourcedVar_Deserialize = {
+	/**  `None` when it isn't set anywhere. */
+	from?: ValueSource | null,
+	/**  The client's name when it comes from a client. */
+	fromName?: string | null,
+} & EnvVar_Deserialize;
+
+/**  A value a file gets from elsewhere (or, for a login, where it's set). */
+export type SourcedVar_Serialize = {
+	/**  `None` when it isn't set anywhere. */
+	from: ValueSource | null,
+	/**  The client's name when it comes from a client. */
+	fromName: string | null,
+} & EnvVar_Serialize;
 
 /**
  *  A sub-agent role a skill's text names, e.g. "Launch several `research`
@@ -3758,6 +4247,17 @@ export type UsedBy = {
 	during: number,
 };
 
+/**  Where a repo's value comes from. */
+export type ValueSource = 
+/**  The repo's own file. */
+"repo" | 
+/**  Its client's `client.env`. */
+"client" | 
+/**  `logins.env`. */
+"logins" | 
+/**  Phase 16's `shared.env`, until the store is grouped. */
+"shared";
+
 /**  One version, as the Agent tab lists it. */
 export type Version = {
 	/**  12 hex characters. */
@@ -3778,6 +4278,11 @@ export type VersionFile = {
 export type VersionRuns = {
 	runs: string[],
 } & Version;
+
+/**  Which of the store's files a view is of. */
+export type ViewKind = "logins" | "client" | "repo" | 
+/**  A repo in Phase 16's flat layout, not yet grouped into a client. */
+"legacy";
 
 /**  Since Monday 00:00, local time, as Spend counts its weeks. */
 export type WeekSummary = WeekSummary_Serialize | WeekSummary_Deserialize;

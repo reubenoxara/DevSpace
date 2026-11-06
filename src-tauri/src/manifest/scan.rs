@@ -55,8 +55,12 @@ pub struct Project {
     pub agent_problems: Vec<crate::agents::AgentProblem>,
     /// Runner agents that are variants of another, by id: the original's id.
     pub agent_variants: std::collections::BTreeMap<String, String>,
-    /// Names matched by the manifest's `clients` globs.
+    /// Names matched by the manifest's `clients` globs (and, for runner
+    /// agents, the repos in DevSpace's clients).
     pub clients: Vec<String>,
+    /// `clients` as a picker shows them: each repo in DevSpace's clients with
+    /// its client as its group, the rest without one. Same order as `clients`.
+    pub client_options: Vec<crate::clients::ClientOption>,
 }
 
 /// Every manifest file under `root`, without following symlinks, skipping
@@ -181,20 +185,37 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
         manifest.as_ref().and_then(|m| m.root.as_deref()),
     );
     let mut clients = Vec::new();
+    let mut client_options: Vec<crate::clients::ClientOption> = Vec::new();
     if let Some(m) = &manifest {
         if root.is_dir() {
             errors.extend(validate::check_files(m, &root));
             clients = validate::resolve_clients(m, &root);
             // Runner agents read DevSpace's clients first, so their pickers
-            // offer those too, each name once whatever its case.
-            if m.agents.is_some() {
-                for name in crate::clients::Store::user().names() {
-                    if !clients.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
-                        clients.push(name);
-                    }
+            // offer those too, each name once whatever its case, under the
+            // client each repo belongs to.
+            let store = if m.agents.is_some() {
+                crate::clients::Store::user().options()
+            } else {
+                Vec::new()
+            };
+            for option in &store {
+                if !clients.iter().any(|c| c.eq_ignore_ascii_case(&option.name)) {
+                    clients.push(option.name.clone());
                 }
+            }
+            if m.agents.is_some() {
                 clients.sort_by_key(|c| c.to_lowercase());
             }
+            client_options = clients
+                .iter()
+                .map(|name| crate::clients::ClientOption {
+                    name: name.clone(),
+                    group: store
+                        .iter()
+                        .find(|o| o.name.eq_ignore_ascii_case(name))
+                        .and_then(|o| o.group.clone()),
+                })
+                .collect();
         } else {
             errors.push(format!(
                 "root: folder `{}` not found",
@@ -222,6 +243,7 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
         agent_problems,
         agent_variants,
         clients,
+        client_options,
     }
 }
 
@@ -500,6 +522,9 @@ mod tests {
         write(root, "data/clients/ACME.env", "");
         write(root, "data/clients/beta.env", "");
         write(root, "data/clients/shared.env", "");
+        write(root, "data/clients/Gamma/client.env", "");
+        write(root, "data/clients/Gamma/Gamma_Web.env", "");
+        write(root, "data/clients/Zeta/ZETA.env", "");
         crate::clients::use_test_store(&root.join("data/clients"));
         write(
             root,
@@ -523,9 +548,30 @@ mod tests {
                 .clients
                 .clone()
         };
-        assert_eq!(clients("agents"), ["Acme", "beta", "zeta"]);
+        assert_eq!(clients("agents"), ["Acme", "beta", "Gamma_Web", "zeta"]);
+        // Pickers show each repo under its client.
+        let options = |id: &str| {
+            projects
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+                .client_options
+                .iter()
+                .map(|o| (o.name.clone(), o.group.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            options("agents"),
+            [
+                ("Acme".to_string(), None),
+                ("beta".to_string(), None),
+                ("Gamma_Web".to_string(), Some("Gamma".to_string())),
+                ("zeta".to_string(), Some("Zeta".to_string())),
+            ]
+        );
         // Hand-written tools read their own files only.
         assert_eq!(clients("pickup"), ["Acme", "zeta"]);
+        assert!(options("pickup").iter().all(|(_, group)| group.is_none()));
     }
 
     #[test]

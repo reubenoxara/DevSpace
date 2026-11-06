@@ -1,7 +1,10 @@
-//! The connector library on the Agents page: each service DevSpace reads for
-//! runner agents (Jira, GitHub, Figma), what it reads, which clients have its
-//! login set up (set or missing, never the values), which agents use it, and
-//! a test that makes one harmless read for a client.
+//! The connectors: each service DevSpace reads for runner agents (Jira,
+//! GitHub, Figma, Confluence, Slack, a database), what it reads, the user's
+//! login to it (set or missing, never the values), each repo with where its
+//! settings come from, which agents use it, and a test that makes one
+//! harmless read for a repo. Settings › Connectors shows it from DevSpace's
+//! clients ([`settings`]); the Agents page's library ([`library`]) shows a
+//! project's clients and agents.
 
 use std::path::Path;
 
@@ -12,6 +15,7 @@ use specta::Type;
 use super::connect::{Fetch, Live};
 use super::run::{Client, Repo, Setup};
 use super::{Connector, Found, Service, When};
+use crate::clients::{ClientsResult, SourcedVar, Store, ValueSource, is_secret};
 use crate::manifest::types::Manifest;
 
 /// One read, as the library shows it.
@@ -130,32 +134,32 @@ fn about(service: Service) -> (&'static str, &'static str, &'static str) {
         Service::Jira => (
             "Jira",
             "The client's Jira: issues, searches and attachments.",
-            "JIRA_URL, JIRA_EMAIL and JIRA_API_TOKEN in the client's settings.",
+            "Your Jira login (JIRA_EMAIL and JIRA_API_TOKEN) in Settings › Connectors, used on every client's site, and JIRA_URL on the client.",
         ),
         Service::Github => (
             "GitHub",
             "The client's repository on GitHub: pull requests, issues, files and code search, never outside it.",
-            "Your own gh login, and REPO_DIR in the client's settings to find the repository.",
+            "Your own gh login, and REPO_DIR on the repo to find the repository.",
         ),
         Service::Confluence => (
             "Confluence",
             "The client's Confluence: pages and searches, with the same Atlassian login as Jira.",
-            "JIRA_EMAIL and JIRA_API_TOKEN in the client's settings, and CONFLUENCE_URL, or JIRA_URL with /wiki added.",
+            "Your Jira login (JIRA_EMAIL and JIRA_API_TOKEN) in Settings › Connectors, and the client's CONFLUENCE_URL, or JIRA_URL with /wiki added.",
         ),
         Service::Slack => (
             "Slack",
             "The client's Slack: a thread or a channel's recent messages, never posting.",
-            "SLACK_TOKEN in the client's settings: a Slack app's token with read scopes only (channels:history, groups:history, channels:read, groups:read, users:read).",
+            "SLACK_TOKEN in Settings › Connectors: a Slack app's token with read scopes only (channels:history, groups:history, channels:read, groups:read, users:read). A client can set its own.",
         ),
         Service::Database => (
             "Database",
-            "A client's staging Postgres: its schema and read-only queries, through psql.",
-            "DATABASE_URL in the client's settings (postgres://user:password@host/db), for a user that can only read. DevSpace also runs every query in a read-only transaction.",
+            "A repo's staging Postgres: its schema and read-only queries, through psql.",
+            "DATABASE_URL on the repo (postgres://user:password@host/db), for a user that can only read. DevSpace also runs every query in a read-only transaction.",
         ),
         Service::Figma => (
             "Figma",
             "Figma files and frames: their layers, text and layout, or a frame as an image.",
-            "FIGMA_TOKEN in the client's settings.",
+            "FIGMA_TOKEN in Settings › Connectors. A client can set its own.",
         ),
     }
 }
@@ -175,6 +179,148 @@ pub fn needs(service: Service) -> &'static [&'static str] {
         Service::Slack => &["SLACK_TOKEN"],
         Service::Database => &["DATABASE_URL"],
     }
+}
+
+/// The keys of the user's own login a service reads with, kept in
+/// `logins.env`; none for GitHub (the user's `gh` login) and the database
+/// (per repo).
+pub fn login_keys(service: Service) -> &'static [&'static str] {
+    match service {
+        Service::Jira | Service::Confluence => &["JIRA_EMAIL", "JIRA_API_TOKEN"],
+        Service::Figma => &["FIGMA_TOKEN"],
+        Service::Slack => &["SLACK_TOKEN"],
+        Service::Github | Service::Database => &[],
+    }
+}
+
+/// Where one of the settings a repo needs for a service comes from.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KeySource {
+    pub key: String,
+    /// `None` when it isn't set anywhere.
+    pub from: Option<ValueSource>,
+}
+
+/// Whether a repo has what a service reads with, and where each setting
+/// comes from. Key names only.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoConnector {
+    pub repo: String,
+    pub client: Option<String>,
+    pub ready: bool,
+    pub missing: Vec<String>,
+    pub keys: Vec<KeySource>,
+}
+
+/// One service on Settings › Connectors.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorSettings {
+    pub id: Service,
+    pub name: String,
+    pub description: String,
+    /// Where its login and settings come from, in words.
+    pub login: String,
+    pub reads: Vec<ReadInfo>,
+    /// The user's login to it, from `logins.env` (secrets as hints only);
+    /// empty when it has none of its own (GitHub, the database).
+    pub login_keys: Vec<SourcedVar>,
+    /// Every login key has a value.
+    pub login_set: bool,
+    /// `logins.env`'s version, to save the login against.
+    pub logins_version: String,
+    pub repos: Vec<RepoConnector>,
+}
+
+fn reads_of(service: Service) -> Vec<ReadInfo> {
+    Connector::ALL
+        .into_iter()
+        .filter(|c| c.service() == service)
+        .map(|c| ReadInfo {
+            id: c,
+            label: c.label().into(),
+            description: c.description().into(),
+            before: c.before_from().map(String::from),
+        })
+        .collect()
+}
+
+/// Every service from DevSpace's clients: the user's login to it and every
+/// repo with where its settings come from. Values never leave, only hints.
+pub fn settings(store: &Store) -> ClientsResult<Vec<ConnectorSettings>> {
+    let logins = store.read_logins()?;
+    let mut resolved = Vec::new();
+    for entry in store.repos() {
+        if let Some(r) = store.resolve(&entry.name)? {
+            resolved.push(r);
+        }
+    }
+    Ok(Service::ALL
+        .iter()
+        .map(|&service| {
+            let (name, description, login) = about(service);
+            let login_keys: Vec<SourcedVar> = login_keys(service)
+                .iter()
+                .map(|key| {
+                    let own = logins.vars.iter().find(|v| v.key == *key && !v.empty);
+                    let under = logins.inherited.iter().find(|v| v.var.key == *key);
+                    match (own, under) {
+                        (Some(v), _) => SourcedVar {
+                            var: v.clone(),
+                            from: Some(ValueSource::Logins),
+                            from_name: None,
+                        },
+                        (None, Some(v)) => v.clone(),
+                        (None, None) => SourcedVar {
+                            var: crate::config::env_var(key, "", is_secret(key, ""), None),
+                            from: None,
+                            from_name: None,
+                        },
+                    }
+                })
+                .collect();
+            ConnectorSettings {
+                id: service,
+                name: name.into(),
+                description: description.into(),
+                login: login.into(),
+                reads: reads_of(service),
+                login_set: login_keys.iter().all(|k| k.from.is_some()),
+                login_keys,
+                logins_version: logins.version.clone(),
+                repos: resolved
+                    .iter()
+                    .map(|r| {
+                        let keys: Vec<KeySource> = needs(service)
+                            .iter()
+                            .map(|k| KeySource {
+                                key: k.to_string(),
+                                from: r
+                                    .values
+                                    .get(*k)
+                                    .filter(|(v, _)| !v.is_empty())
+                                    .map(|(_, from)| *from),
+                            })
+                            .collect();
+                        let missing: Vec<String> = keys
+                            .iter()
+                            .filter(|k| k.from.is_none())
+                            .map(|k| k.key.clone())
+                            .collect();
+                        RepoConnector {
+                            repo: r.name.clone(),
+                            client: r.client.clone(),
+                            ready: missing.is_empty(),
+                            missing,
+                            keys,
+                        }
+                    })
+                    .collect(),
+            }
+        })
+        .collect())
 }
 
 /// Every service, with the project's clients' logins and agents.
@@ -197,16 +343,7 @@ pub fn library(
                 name: name.into(),
                 description: description.into(),
                 login: login.into(),
-                reads: Connector::ALL
-                    .into_iter()
-                    .filter(|c| c.service() == service)
-                    .map(|c| ReadInfo {
-                        id: c,
-                        label: c.label().into(),
-                        description: c.description().into(),
-                        before: c.before_from().map(String::from),
-                    })
-                    .collect(),
+                reads: reads_of(service),
                 clients: loaded
                     .iter()
                     .map(|(name, client)| {
@@ -258,10 +395,17 @@ pub fn test_client(client: &Client, service: Service) -> Result<String, String> 
         .filter(|k| client.var(k).is_err())
         .collect();
     if !missing.is_empty() {
-        return Err(format!(
-            "Set {} in the client's settings.",
-            missing.join(", ")
-        ));
+        let (logins, own): (Vec<&str>, Vec<&str>) = missing
+            .iter()
+            .partition(|k| login_keys(service).contains(k));
+        let mut parts = Vec::new();
+        if !logins.is_empty() {
+            parts.push(format!("{} in Settings › Connectors", logins.join(", ")));
+        }
+        if !own.is_empty() {
+            parts.push(format!("{} in the client's settings", own.join(", ")));
+        }
+        return Err(format!("Set {}.", parts.join(", and ")));
     }
     let setup = Setup::from_env();
     let live = Live {

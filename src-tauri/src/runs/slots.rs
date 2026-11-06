@@ -7,10 +7,14 @@
 //!
 //! Every waiting runner works out the same order from the database, so two
 //! deciding at once agree on who goes.
+//!
+//! With fail-over on (`claudeFailover`), a queued runner agent run whose
+//! account is paused moves to another of DevSpace's Claude accounts that has
+//! room ([`fail_over`]). A run that has started is never moved.
 
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -18,6 +22,8 @@ const LIMITS_KEY: &str = "runLimits";
 /// Written into a run's folder by agent mode when the account was rate limited.
 pub const RATE_LIMIT_FILE: &str = "rate-limit.json";
 const PAUSES_KEY: &str = "rateLimitPauses";
+/// The fail-over setting: whether queued runs move off a paused account.
+const FAILOVER_KEY: &str = "claudeFailover";
 /// The slot of an agent run whose account isn't named anywhere.
 pub const DEFAULT_ACCOUNT: &str = "default";
 
@@ -50,6 +56,19 @@ pub fn set_limits(conn: &Connection, limits: &RunLimits) -> rusqlite::Result<()>
     crate::settings::set(conn, LIMITS_KEY, limits)
 }
 
+/// Whether a queued runner agent run on a paused account moves to another
+/// of DevSpace's accounts. Off unless the user turned it on.
+pub fn failover_enabled(conn: &Connection) -> bool {
+    crate::settings::get(conn, FAILOVER_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+pub fn set_failover(conn: &Connection, on: bool) -> rusqlite::Result<()> {
+    crate::settings::set(conn, FAILOVER_KEY, &on)
+}
+
 /// Accounts paused after a rate-limit rejection, with when they reset (ISO).
 pub fn pauses(conn: &Connection) -> BTreeMap<String, String> {
     crate::settings::get(conn, PAUSES_KEY)
@@ -76,8 +95,9 @@ pub fn resume(conn: &Connection, account: &str) -> rusqlite::Result<()> {
 }
 
 /// The slot of a run of `tool`: for agents, the Claude account named by
-/// its `CLAUDE_ACCOUNT` input, else by the client's settings, else
-/// `default`; scripts get none and never wait.
+/// its `CLAUDE_ACCOUNT` input, else by a runner agent's `agent.json`, else
+/// by the client's settings, else `default`; scripts get none and never wait.
+/// Agent mode picks its account in the same order.
 pub fn account_for(
     project: &crate::manifest::Project,
     manifest: &crate::manifest::types::Manifest,
@@ -93,6 +113,27 @@ pub fn account_for(
         InputValue::Text(t) if !t.trim().is_empty() => Some(t.trim().to_string()),
         _ => None,
     });
+    let from_agent = || {
+        use crate::manifest::types::CommandPart;
+        let (Some(CommandPart::Arg(mode)), Some(CommandPart::Arg(id))) =
+            (tool.command.get(1), tool.command.get(2))
+        else {
+            return None;
+        };
+        if mode != crate::agents::AGENT_ARG {
+            return None;
+        }
+        let (found, _) = crate::agents::find(
+            std::path::Path::new(&project.dir),
+            manifest.agents.as_deref()?,
+        );
+        found
+            .into_iter()
+            .find(|a| &a.id == id)?
+            .def
+            .account
+            .filter(|a| !a.trim().is_empty())
+    };
     let from_client = || {
         let client = client?;
         crate::agents::run::Client::load(manifest, std::path::Path::new(&project.dir), client)
@@ -101,6 +142,7 @@ pub fn account_for(
     };
     Some(
         named
+            .or_else(from_agent)
             .or_else(from_client)
             .unwrap_or_else(|| DEFAULT_ACCOUNT.to_string()),
     )
@@ -269,6 +311,98 @@ pub fn now(conn: &Connection) -> rusqlite::Result<String> {
     conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| {
         r.get(0)
     })
+}
+
+/// A queued run fail-over moved to another account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub from: String,
+    pub to: String,
+    /// When the old account's pause ends (ISO).
+    pub until: String,
+}
+
+impl Moved {
+    /// The line the run's output says it with.
+    pub fn describe(&self) -> String {
+        format!(
+            "The {} account hit its rate limit (resets at {}); moved to {}.",
+            self.from, self.until, self.to
+        )
+    }
+}
+
+/// Moves a queued runner agent run off its paused account, when fail-over
+/// is on and its slot is one of DevSpace's accounts: to another of them that
+/// has a token, is open to fail-over (`FAILOVER=1`), isn't paused and is
+/// under the per-account limit, fewest running first, then by name. Its
+/// slot changes; the runner then starts agent mode on that account. `None`
+/// when it stays: a script, a run that has started, an account that isn't
+/// paused or isn't DevSpace's, or nowhere to go.
+pub fn fail_over(
+    conn: &Connection,
+    run_id: &str,
+    store: &crate::clients::Store,
+    now: &str,
+) -> rusqlite::Result<Option<Moved>> {
+    if !failover_enabled(conn) {
+        return Ok(None);
+    }
+    let row: Option<(String, String, Option<String>)> = conn
+        .query_row(
+            "SELECT status, argv_json, slot FROM runs WHERE id = ?1",
+            [run_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((status, argv, Some(slot))) = row else {
+        return Ok(None);
+    };
+    let argv: Vec<String> = serde_json::from_str(&argv).unwrap_or_default();
+    if status != "queued" || argv.get(1).map(String::as_str) != Some(crate::agents::AGENT_ARG) {
+        return Ok(None);
+    }
+    let Decision::Paused { account, until } = decide(conn, run_id, now)? else {
+        return Ok(None);
+    };
+    let accounts = store.accounts().unwrap_or_default();
+    if !accounts.iter().any(|a| a.name.eq_ignore_ascii_case(&slot)) {
+        return Ok(None);
+    }
+    let paused: Vec<String> = pauses(conn)
+        .into_iter()
+        .filter(|(_, until)| until.as_str() > now)
+        .map(|(a, _)| a)
+        .collect();
+    let limit = limits(conn).per_account;
+    let running = |name: &str| -> u32 {
+        slotted(conn)
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.running && r.account.eq_ignore_ascii_case(name))
+            .count() as u32
+    };
+    let mut open: Vec<(u32, String)> = accounts
+        .iter()
+        .filter(|a| a.failover && a.token.is_some())
+        .filter(|a| !a.name.eq_ignore_ascii_case(&slot))
+        .filter(|a| !paused.iter().any(|p| p.eq_ignore_ascii_case(&a.name)))
+        .map(|a| (running(&a.name), a.name.clone()))
+        .filter(|(n, _)| limit == 0 || *n < limit)
+        .collect();
+    open.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+    });
+    let Some((_, to)) = open.into_iter().next() else {
+        return Ok(None);
+    };
+    set_slot(conn, run_id, &to)?;
+    Ok(Some(Moved {
+        from: account,
+        to,
+        until,
+    }))
 }
 
 /// What a queued run waits for, on the Runs page.
@@ -449,6 +583,149 @@ mod tests {
         );
         resume(&conn, "work").unwrap();
         assert_eq!(decide(&conn, "w", before).unwrap(), Decision::Go);
+    }
+
+    fn add_agent_run(conn: &Connection, id: &str, slot: &str, argv: &[&str]) {
+        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        insert(
+            conn,
+            id,
+            Path::new("/tmp/x.log"),
+            &NewRun {
+                project_id: "p",
+                tool_id: "t",
+                tool_name: "Triage",
+                trigger: Trigger::Manual,
+                inputs: &RunInputs::default(),
+                client: None,
+                argv: &argv,
+                env: &BTreeMap::new(),
+                cwd: Path::new("/"),
+                redact_files: &[],
+                interactive: false,
+                schedule_id: None,
+            },
+        )
+        .unwrap();
+        set_slot(conn, id, slot).unwrap();
+    }
+
+    const AGENT: &[&str] = &["/Applications/DevSpace.app/DevSpace", "__agent", "triage"];
+
+    #[test]
+    fn fail_over_moves_a_queued_runner_agent_run_to_a_free_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db")).unwrap();
+        let store = crate::clients::Store::in_data_dir(tmp.path());
+        for name in ["work", "a-spare", "b-spare", "c-off", "d-paused"] {
+            store
+                .add_account(name, "sk-ant-oat01-fixture-1234", "2026-11-06")
+                .unwrap();
+        }
+        let v =
+            |n: &str| crate::config::version(&store.dir.join(format!("claude-accounts/{n}.env")));
+        store
+            .save_account(
+                "c-off",
+                &v("c-off"),
+                &crate::clients::accounts::AccountChanges {
+                    failover: Some(false),
+                    ..Default::default()
+                },
+                "2026-11-06",
+            )
+            .unwrap();
+        set_limits(
+            &conn,
+            &RunLimits {
+                agents: 0,
+                per_account: 2,
+            },
+        )
+        .unwrap();
+        // a-spare has a run going; b-spare has none.
+        add_agent_run(&conn, "busy", "a-spare", AGENT);
+        running(&conn, "busy");
+        add_agent_run(&conn, "q", "work", AGENT);
+        let now = "2026-11-06T10:00:00.000Z";
+        pause(&conn, "work", 4_102_444_800).unwrap();
+        pause(&conn, "d-paused", 4_102_444_800).unwrap();
+
+        // Off by default: the run waits for its account.
+        assert!(!failover_enabled(&conn));
+        assert_eq!(fail_over(&conn, "q", &store, now).unwrap(), None);
+        assert_eq!(slot_of(&conn, "q").as_deref(), Some("work"));
+
+        set_failover(&conn, true).unwrap();
+        let moved = fail_over(&conn, "q", &store, now).unwrap().unwrap();
+        assert_eq!(
+            (moved.from.as_str(), moved.to.as_str()),
+            ("work", "b-spare")
+        );
+        assert!(
+            moved
+                .describe()
+                .starts_with("The work account hit its rate limit (resets at 2100-"),
+            "{}",
+            moved.describe()
+        );
+        assert!(moved.describe().ends_with("; moved to b-spare."));
+        assert_eq!(slot_of(&conn, "q").as_deref(), Some("b-spare"));
+        assert_eq!(decide(&conn, "q", now).unwrap(), Decision::Go);
+        // Not paused any more: nothing to do.
+        assert_eq!(fail_over(&conn, "q", &store, now).unwrap(), None);
+
+        // Fewest running first: with b-spare full, a-spare (one going).
+        add_agent_run(&conn, "q2", "work", AGENT);
+        for id in ["b1", "b2"] {
+            add_agent_run(&conn, id, "b-spare", AGENT);
+            running(&conn, id);
+        }
+        assert_eq!(
+            fail_over(&conn, "q2", &store, now).unwrap().unwrap().to,
+            "a-spare"
+        );
+
+        // Nowhere to go: every open account is full or paused, so it waits.
+        add_agent_run(&conn, "q3", "work", AGENT);
+        add_agent_run(&conn, "a2", "a-spare", AGENT);
+        conn.execute(
+            "UPDATE runs SET status = 'running' WHERE id IN ('q2', 'a2')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(fail_over(&conn, "q3", &store, now).unwrap(), None);
+        assert_eq!(slot_of(&conn, "q3").as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn fail_over_leaves_scripts_started_runs_and_other_logins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db")).unwrap();
+        let store = crate::clients::Store::in_data_dir(tmp.path());
+        for name in ["work", "spare"] {
+            store
+                .add_account(name, "sk-ant-oat01-fixture-1234", "2026-11-06")
+                .unwrap();
+        }
+        set_failover(&conn, true).unwrap();
+        let now = "2026-11-06T10:00:00.000Z";
+        for account in ["work", "pickup-login"] {
+            pause(&conn, account, 4_102_444_800).unwrap();
+        }
+        // A hand-written agent (not `__agent`).
+        add_agent_run(&conn, "script", "work", &["./agent-pickup.sh", "acme"]);
+        // A run that has started.
+        add_agent_run(&conn, "started", "work", AGENT);
+        running(&conn, "started");
+        // An account that's login.sh's, not DevSpace's.
+        add_agent_run(&conn, "login", "pickup-login", AGENT);
+        for id in ["script", "started", "login"] {
+            assert_eq!(fail_over(&conn, id, &store, now).unwrap(), None, "{id}");
+        }
+        assert_eq!(slot_of(&conn, "started").as_deref(), Some("work"));
+        assert_eq!(slot_of(&conn, "login").as_deref(), Some("pickup-login"));
+        assert_eq!(fail_over(&conn, "nope", &store, now).unwrap(), None);
     }
 
     #[test]
