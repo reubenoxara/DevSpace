@@ -1,4 +1,6 @@
 import type {
+  HomeSummary,
+  NeedsYou,
   ScheduleView,
   AgentFiles,
   PluginInfo,
@@ -415,6 +417,48 @@ export function makeScheduleView(overrides: Partial<ScheduleView> = {}): Schedul
     projectName: "Agents",
     lastRun: null,
     agent: "loaded",
+    ...overrides,
+  };
+}
+
+/** One row of Home's Needs you. */
+export function makeNeedsYou(overrides: Partial<NeedsYou> = {}): NeedsYou {
+  return {
+    key: "gate:p1:publish",
+    kind: "gate",
+    title: "Bug to draft PR waits for Continue",
+    detail: "Step publish",
+    ticket: "DE-3215",
+    since: new Date(Date.now() - (2 * 60 + 5) * 60_000).toISOString(),
+    until: null,
+    link: "/pipelines/runs/p1",
+    action: null,
+    scheduled: false,
+    ...overrides,
+  };
+}
+
+/** Home with one workspace and project and nothing going on. */
+export function makeHome(overrides: Partial<HomeSummary> = {}): HomeSummary {
+  return {
+    needsYou: [],
+    active: [],
+    running: 0,
+    queued: 0,
+    accounts: [],
+    perAccountLimit: 2,
+    comingUp: [],
+    week: {
+      since: "2026-11-02T00:00:00.000Z",
+      runs: 0,
+      succeeded: 0,
+      failed: 0,
+      successShare: null,
+      spendUsd: 0,
+      sessions: 0,
+      tickets: [],
+    },
+    setup: { workspaces: 1, projects: 2, projectsWithErrors: 0, tools: 5, runs: 12 },
     ...overrides,
   };
 }

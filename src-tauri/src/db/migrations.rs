@@ -197,4 +197,32 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (orchestration_id, position)
     );
     "#,
+    // 10: Home: when a finished run was opened and its refused calls looked
+    // at, and since when an orchestration's request has waited for the user.
+    // Runs that ended before this are counted as seen, so Home doesn't open
+    // on old history.
+    r#"
+    ALTER TABLE runs ADD COLUMN seen_at TEXT;
+    ALTER TABLE runs ADD COLUMN refusals_seen_at TEXT;
+    UPDATE runs SET seen_at = COALESCE(ended_at, created_at),
+                    refusals_seen_at = COALESCE(ended_at, created_at)
+     WHERE status NOT IN ('queued', 'running');
+    CREATE INDEX runs_by_ended ON runs (ended_at);
+
+    ALTER TABLE orchestration_items ADD COLUMN waiting_since TEXT;
+    CREATE TRIGGER orchestration_item_waits AFTER INSERT ON orchestration_items
+    WHEN NEW.status IN ('approval', 'question', 'cap')
+    BEGIN
+        UPDATE orchestration_items SET waiting_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE orchestration_id = NEW.orchestration_id AND position = NEW.position;
+    END;
+    CREATE TRIGGER orchestration_item_status AFTER UPDATE OF status ON orchestration_items
+    WHEN NEW.status IS NOT OLD.status
+    BEGIN
+        UPDATE orchestration_items
+           SET waiting_since = CASE WHEN NEW.status IN ('approval', 'question', 'cap')
+                                    THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END
+         WHERE orchestration_id = NEW.orchestration_id AND position = NEW.position;
+    END;
+    "#,
 ];

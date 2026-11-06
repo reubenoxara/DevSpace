@@ -284,6 +284,48 @@ describe("A run of DevSpace's own agent", () => {
     );
   });
 
+  it("opens on the Refused tab from Home and marks its calls as looked at", async () => {
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    ipc.runRefusals.mockResolvedValue({
+      projectId: "agents",
+      agentId: "bug-triage",
+      agentName: "Bug triage",
+      refused: [
+        {
+          tool: "WebFetch",
+          detail: "https://example.com",
+          count: 2,
+          agents: ["main"],
+          offers: [],
+          script: null,
+          locked: "The web is never reachable.",
+        },
+      ],
+    });
+    ipc.agentFiles.mockResolvedValue(makeAgentFiles());
+    renderApp(`/runs/${RUN_ID}?tab=refused`);
+
+    expect(await screen.findByRole("tab", { name: "Refused 2" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await waitFor(() => expect(ipc.markRefusalsSeen).toHaveBeenCalledWith(RUN_ID));
+    // Opening the finished run counts as seeing it too.
+    expect(ipc.markRunSeen).toHaveBeenCalledWith(RUN_ID);
+  });
+
+  it("marks a run seen only once it has finished", async () => {
+    ipc.getRun.mockResolvedValue(agentRun());
+    renderApp(`/runs/${RUN_ID}`);
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(ipc.markRunSeen).not.toHaveBeenCalled();
+    const failed = agentRun({ status: "failed", exitCode: 1, endedAt: new Date().toISOString() });
+    ipc.getRun.mockResolvedValue(failed);
+    act(() => emitRunEvent(RUN_ID, { kind: "status", run: failed }));
+    await waitFor(() => expect(ipc.markRunSeen).toHaveBeenCalledWith(RUN_ID));
+    expect(ipc.markRefusalsSeen).not.toHaveBeenCalled();
+  });
+
   it("has no Refused tab when nothing was refused", async () => {
     ipc.getRun.mockResolvedValue(agentRun(ended));
     ipc.runRefusals.mockResolvedValue({

@@ -236,13 +236,27 @@ fn kind_of(name: &str) -> OutputKind {
     }
 }
 
+fn ticket_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9]+-[0-9]+)").expect("valid regex")
+    })
+}
+
 /// The first `ABC-123` in a name, not counting one inside a longer word.
 pub fn ticket_key(name: &str) -> Option<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9]+-[0-9]+)").expect("valid regex")
-    });
-    re.captures(name).map(|c| c[1].to_string())
+    ticket_re().captures(name).map(|c| c[1].to_string())
+}
+
+/// Every `ABC-123` in a text, in order, each once.
+pub fn ticket_keys(text: &str) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for c in ticket_re().captures_iter(text) {
+        if !keys.iter().any(|k| k == &c[1]) {
+            keys.push(c[1].to_string());
+        }
+    }
+    keys
 }
 
 /// `report.round2.md` → (`report.md`, Some(2)).

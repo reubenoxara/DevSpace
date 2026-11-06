@@ -4,6 +4,7 @@
 // then set responses with `ipc.listProjects.mockResolvedValue(…)`, and push run
 // output or status with `emitRunEvent(…)`.
 import { vi } from "vitest";
+import { makeHome } from "./fixtures";
 import type {
   DeletedAgent,
   AgentChange,
@@ -66,6 +67,7 @@ import type {
   RunStreamEvent,
   ShellEnvStatus,
   Workspace,
+  HomeSummary,
 } from "@/lib/ipc";
 
 export { IpcError } from "@/lib/ipc-error";
@@ -254,6 +256,9 @@ export const ipc = {
   resizeRun: vi.fn<(id: string, cols: number, rows: number) => Promise<null>>(),
   revealRunLog: vi.fn<(id: string) => Promise<null>>(),
   runReport: vi.fn<(id: string) => Promise<RunReport | null>>(),
+  homeSummary: vi.fn<() => Promise<HomeSummary>>(),
+  markRunSeen: vi.fn<(id: string) => Promise<boolean>>(),
+  markRefusalsSeen: vi.fn<(id: string) => Promise<boolean>>(),
 };
 
 export const appInfo: AppInfo = {
@@ -426,4 +431,7 @@ export function resetIpc() {
   ipc.resizeRun.mockReset().mockResolvedValue(null);
   ipc.revealRunLog.mockReset().mockResolvedValue(null);
   ipc.runReport.mockReset().mockResolvedValue(null);
+  ipc.homeSummary.mockReset().mockResolvedValue(makeHome());
+  ipc.markRunSeen.mockReset().mockResolvedValue(false);
+  ipc.markRefusalsSeen.mockReset().mockResolvedValue(false);
 }

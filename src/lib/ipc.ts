@@ -101,6 +101,12 @@ import {
   type Service_Serialize,
   type ShellEnvStatus_Serialize,
   type Tool_Serialize,
+  type HomeSummary_Serialize,
+  type NeedsYou_Serialize,
+  type ActiveRun_Serialize,
+  type AccountState_Serialize,
+  type ComingUp_Serialize,
+  type WeekSummary_Serialize,
 } from "./bindings";
 import { IpcError } from "./ipc-error";
 
@@ -350,6 +356,13 @@ export const ipc = {
   resizeRun: (id: string, cols: number, rows: number) => unwrap(commands.resizeRun(id, cols, rows)),
   revealRunLog: (id: string) => unwrap(commands.revealRunLog(id)),
   runReport: (id: string) => unwrap(commands.runReport(id)),
+
+  /** Everything Home shows: what needs the user, what runs, the accounts, today and this week. */
+  homeSummary: () => unwrap(commands.homeSummary()),
+  /** The run's page showed it finished; false if it was already marked or is still going. */
+  markRunSeen: (id: string) => unwrap(commands.markRunSeen(id)),
+  /** The run's Refused tab was opened. */
+  markRefusalsSeen: (id: string) => unwrap(commands.markRefusalsSeen(id)),
 };
 
 // Commands return the serialized shapes; name them plainly for the UI.
@@ -432,6 +445,12 @@ export type ScheduleView = ScheduleView_Serialize;
 export type Schedule = ScheduleView_Serialize["schedule"];
 export type CommandPreview = CommandPreview_Serialize;
 export type ShellEnvStatus = ShellEnvStatus_Serialize;
+export type HomeSummary = HomeSummary_Serialize;
+export type NeedsYou = NeedsYou_Serialize;
+export type ActiveRun = ActiveRun_Serialize;
+export type AccountState = AccountState_Serialize;
+export type ComingUp = ComingUp_Serialize;
+export type WeekSummary = WeekSummary_Serialize;
 export type {
   AppError,
   DeletedAgent,
@@ -443,7 +462,10 @@ export type {
   EnvChange,
   EnumOption,
   HistorySettings,
+  HomeAction,
+  HomeSetup,
   InputValue,
+  NeedKind,
   Output,
   OutputContent,
   OutputEntry,

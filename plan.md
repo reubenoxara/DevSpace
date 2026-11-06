@@ -23,13 +23,14 @@ Phases 0–8 built it as a launcher and viewer. From Phase 9 (Phases 9–12 agre
 
 ## Screens
 
+- **Home** (from Phase 17, where DevSpace opens): what needs the user, running and queued runs beside the Claude accounts, what's scheduled later today, and this week.
 - **Scripts** (called Tools until 2026-11-04): grid or list of every tool found, grouped by workspace folder, with kind (Script / Agent), last run status and a Run button.
 - **Tool detail:** tabs for Overview (description, command, last runs), Run (form built from the manifest's params and env), Runs (this tool's history), Schedules, Config, Outputs (agents) and Services (when the manifest has one).
 - **Run view:** header with status, duration, inputs and Stop / Run again; full-height terminal below.
 - **Runs:** all runs across tools, filterable by tool, client, status and trigger (manual, schedule, tray).
 - **Schedules:** every schedule, next run time, enabled toggle.
 - **Settings:** workspace folders, log retention, notification preferences, launch at login, the resolved shell `PATH` (read-only, with a Refresh button).
-- **Menu bar:** running jobs with elapsed time and Stop, favourite tools to run with their last inputs, Open DevSpace, Quit.
+- **Menu bar:** how many things need the user ("3 need you", opens Home), running jobs with elapsed time and Stop, favourite tools to run with their last inputs, Open DevSpace, Quit.
 
 ## Phases
 
@@ -564,20 +565,39 @@ Tasks:
 
 What's waiting on the user is spread across pages: gates on pipeline runs, questions and caps on orchestrations, refused calls on run pages, paused accounts and failed scheduled runs on the Runs page. Home is the first item in the sidebar and the page DevSpace opens on, and it answers three things in order: what needs me, what's running, how things are going. It's built from what DevSpace already records; it never approves or continues anything itself.
 
-- [ ] **Needs you**, oldest first, each row saying what waits, for what (ticket key, step, round) and for how long, with one button that opens the page where it's answered:
+- [x] **Needs you**, oldest first, each row saying what waits, for what (ticket key, step, round) and for how long, with one button that opens the page where it's answered:
   - pipeline steps waiting for Continue (Review → the pipeline run page; Continue stays only there)
   - orchestration requests waiting for Approve, questions waiting for an answer, and caps waiting for Allow more
   - failed and lost runs not yet opened, scheduled ones first, since nobody was watching
   - runner agent runs with refused calls not yet looked at (looking at the Refused tab marks them seen; that's the only new state, a `seen` mark per run)
   - accounts paused after a rate limit, with Resume now
   - A row leaves the list when it's answered or opened. The count shows beside Home in the sidebar and in the menu bar's header ("3 need you")
-- [ ] **Running and queued**: the Runs page's queue cut short (tool, ticket, elapsed time, and for queued runs why they wait), linking to the Runs page
-- [ ] **Claude accounts**: each account's runs going and paused-until time from `runs::slots`. How much of its five-hour window it has used, estimated from the token counts in its sessions' logs and labelled as an estimate, comes second, once the estimate has been checked against a real rejection
-- [ ] **Coming up today**: the next firings of enabled schedules (tool, client, time), so a run at 08:00 isn't a surprise
-- [ ] **This week**: runs, the share that succeeded, agent spend and tickets touched, each opening the Runs page or Spend with that filter
-- [ ] One Rust command (`home_summary`) returning all of it, refreshed on the run, pipeline, orchestration and services events the app already gets; an empty Home says what to set up first (a workspace folder, a client)
+- [x] **Running and queued**: the Runs page's queue cut short (tool, ticket, elapsed time, and for queued runs why they wait), linking to the Runs page
+- [x] **Claude accounts**: each account's runs going and paused-until time from `runs::slots`. How much of its five-hour window it has used, estimated from the token counts in its sessions' logs and labelled as an estimate, comes second, once the estimate has been checked against a real rejection
+- [x] **Coming up today**: the next firings of enabled schedules (tool, client, time), so a run at 08:00 isn't a surprise
+- [x] **This week**: runs, the share that succeeded, agent spend and tickets touched, each opening the Runs page or Spend with that filter
+- [x] One Rust command (`home_summary`) returning all of it, refreshed on the run, pipeline, orchestration and services events the app already gets; an empty Home says what to set up first (a workspace folder, a client)
 
 **Done when:** a waiting gate, an orchestrator's question, a failed scheduled run, unseen refusals and a paused account all show on Home with how long they've waited, each button opens the right page, and the count matches the menu bar.
+
+Built (2026-11-06, on the `phases-16-18` branch, while the user was away; not yet opened in the dev app or against the real data, so the done-when isn't checked):
+
+- **One command**, `home_summary` (`src-tauri/src/home.rs`, thin in `commands/home.rs`), reusing what the pages already read: `pipelines::get_run` for gates, `orchestrations::get` for requests, `runs::get` for runs (and its `reportStatus`), `runs::slots::{queue, pauses, limits}` for the queue and accounts, `schedule::list` for schedules, `agents::allow::read_kept` for refused calls and `agentlogs::sessions::list` for spend. The menu bar calls the same `home::needs_you`, so the two counts match.
+- **Needs you**, each row with what waits, the ticket key (the first `ABC-123` in the inputs), the step or round, how long it has waited and one button: pipeline steps waiting for Continue (**Review** → the pipeline run page), orchestration requests waiting for Approve, an answer or Allow more (**Review**/**Answer** → the orchestration's page), failed and lost runs not yet opened (**Open run**), runner agent runs with refused calls not yet looked at (**Review** → the run page on its Refused tab, `?tab=refused`), and accounts paused after a rate limit, whose **Resume now** calls `resume_account` as the Runs page's does (lifting a pause isn't approving anything). Nothing else is done from Home.
+- **Order**, decided: paused accounts first (they hold every queued run on them back, and have no "since", only "until"), then failed or lost scheduled runs (nobody was watching), then everything else oldest first. Within the plan's "oldest first" and "scheduled ones first", this keeps both.
+- **Seen marks**, migration 10: `runs.seen_at`, set by `mark_run_seen` when a run's page shows the run finished (a run still going isn't marked, so it shows if it fails after the page was left), and `runs.refusals_seen_at`, set by `mark_refusals_seen` when its Refused tab is open with something in it. Opening a run doesn't count as looking at its refused calls. Decided: runs that had ended when the migration ran count as seen, and a run only counts for 7 days after it ended (`home::RECENT_DAYS`), so Home never opens on old history and a forgotten failure leaves on its own.
+- **Report incomplete**, decided: a succeeded runner agent run whose report's `status` starts with `incomplete` and that hasn't been opened is a Needs you row ("… succeeded, but its report says incomplete"), with the same seen mark and window as failures.
+- **Since when**: a gate's `waiting_since` was already kept; orchestration requests had no time, so migration 10 adds `orchestration_items.waiting_since`, kept by two SQLite triggers (set when an item becomes `approval`, `question` or `cap`, cleared when it leaves), so the coordinator's code is unchanged. Requests that were already waiting show their orchestration's start.
+- **Refused calls** are counted from `refusals.json` only for finished runner agent runs (`argv[1]` is `__agent`) in the window that aren't marked, only inside the runs folder, never through a symbolic link, and cached by the file's size and time, since the menu bar asks every 2 s.
+- **Running and queued**: the first six (running first, then queued in the order they'll start, at least two queued shown), with tool, ticket, client, elapsed time and, for queued runs, the queue's reason; "and N more on the Runs page" beyond that.
+- **Claude accounts**: accounts with runs going, queued, paused or used in the last 7 days, each with "1 of 2 going · 1 queued" and "Paused until 14:20". The five-hour window estimate wasn't built (it's the second step, after checking it against a real rejection); the card says it isn't estimated yet.
+- **Coming up today**: enabled schedules whose next firing is later today in local time (worked out in Rust with `localtime_r`/`mktime`, as launchd reads the times); an hourly schedule shows its next firing only, and "every N minutes" ones are listed after the rest without a time, since launchd counts them from when it loaded them.
+- **This week** is since Monday 00:00 local, as Spend counts its weeks: runs (→ Runs), the share that succeeded out of those that finished, cancelled runs aside (→ Runs filtered to Succeeded), agent spend and sessions from the same session logs Spend reads (→ Spend, 4 weeks), and ticket keys named in the week's runs' inputs (→ Runs, searched for the ticket when there's one). The Runs page has no date filter, so its tiles open it unfiltered by date; a `since` filter wasn't added.
+- **Empty Home**: without a workspace folder it says to add one (→ Settings); with folders but no manifests found, that none were found. Clients aren't mentioned, since Phase 16's store isn't built yet. Projects with manifest problems get a line pointing at Scripts.
+- **Sidebar and start**: Home is the first item (`/`, the index route, which used to redirect to Scripts), with the count beside it; the menu bar's header reads e.g. "3 need you · 2 running · 1 queued" and opens Home when anything waits.
+- **Refreshing**: there are no run, pipeline or orchestration events to listen to (each changes in its own process; the only events are `ProjectsChanged`, `ServicesChanged` and `Navigate`), so Home and the sidebar share one query re-read every 5 s, as the Runs page's queue is, plus on `ServicesChanged` and `ProjectsChanged`, and after a seen mark or Resume now.
+- Tests: Rust for every kind of row and its order, the seen marks (and that a running run isn't marked, and that answering a question takes it off), the 7-day window and refusal files outside the runs folder, migration 10 on a database at migration 9 (old runs seen, the triggers' `waiting_since`), later today and the week's start in local time, the running and queued runs, accounts, schedules, the week and setup, and spend; the menu bar's header. Vitest for Home (empty states, every row's link and waiting time, Resume now, running and accounts, coming up, the week's tiles), the sidebar's count and start route, and the run page opening on `?tab=refused` and marking a run seen only once it has finished.
+- Not built or not checked: the five-hour window estimate; a date filter on the Runs page; Home in the real app with real runs, pipelines and orchestrations.
 
 ### Phase 18: Plugin scripts as tools, plugin roles on the canvas
 

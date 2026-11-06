@@ -6,6 +6,7 @@ mod db;
 mod envfile;
 mod error;
 mod events;
+mod home;
 mod login;
 mod manifest;
 mod notify;
@@ -143,6 +144,9 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::runs::resize_run,
             commands::runs::reveal_run_log,
             commands::runs::run_report,
+            commands::home::home_summary,
+            commands::home::mark_run_seen,
+            commands::home::mark_refusals_seen,
         ])
         .events(tauri_specta::collect_events![
             events::ProjectsChanged,

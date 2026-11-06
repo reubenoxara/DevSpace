@@ -55,6 +55,7 @@ src/                      React app
   app/                    routes and the app shell (sidebar, header, ⌘ shortcuts)
   components/ui/          design-system primitives (Button, Badge, Table, Dialog, Tabs, Input…)
   features/
+    home/                 Home, the start page: what needs the user (each row opens the page where it's answered), running and queued runs, Claude accounts, today's schedules and this week; and the sidebar's count
     tools/                tool list and tool detail pages
     runs/                 run form, live terminal, run history
     schedules/            schedule editor
@@ -70,7 +71,8 @@ src/                      React app
   styles/globals.css      design tokens (the only place colours are defined)
 src-tauri/
   src/lib.rs              app setup, plugin registration, the main window (close hides it to the menu bar)
-  src/tray.rs             the menu-bar icon and menu: running jobs, favourites, Open/Quit
+  src/tray.rs             the menu-bar icon and menu: how many things need the user (opens Home), running jobs, favourites, Open/Quit
+  src/home.rs             Home's summary (`home_summary`): what needs the user, oldest first (paused accounts, then failed scheduled runs, then the rest), the seen marks on runs, running and queued runs, accounts, today's firings and this week; the menu bar counts the same `needs_you`
   src/trash.rs            moving a folder to the Trash (deleting a runner agent)
   src/notify/             notifications when runs end (mod.rs), macOS UserNotifications and click handling (un.rs)
   src/login.rs            Open at login, as a macOS login item (SMAppService)
@@ -145,10 +147,14 @@ GUI apps and launchd jobs on macOS do not get the user's shell `PATH`, so `gh`, 
 
 - The runner sends a notification after recording how a run ended (`notify::after_run`), so they arrive with DevSpace closed. Failed and lost runs notify unless turned off in Settings; successful ones only for tools whose bell is on (`notifications` setting, tools as `project/tool`). Cancelled runs never notify.
 - From a bundled DevSpace.app they go through UserNotifications as DevSpace, with the run's id as the request id. The app's `UNUserNotificationCenterDelegate` (`notify::un::listen_for_clicks`, set in setup) turns a click into `Navigate { path: "/runs/<id>" }`, and keeps it for `take_navigation` in case the click launched the app before the page loaded. The dev build isn't a bundle, so it falls back to `osascript` (Script Editor; a click doesn't open the run). `DevSpace __notify <run id> --db <path>` sends a run's notification to try it out.
-- The menu-bar icon (`tray.rs`) is a template image drawn in code, with a dot while runs are going. Its menu lists running runs (Open, Stop), favourite tools (the star on a tool's page; runs them with their last inputs as trigger `tray`, or opens their Run tab when they ask first, ask questions or their last inputs don't fit), Open DevSpace and Quit. A thread rebuilds it from the database when runs or favourites change.
+- The menu-bar icon (`tray.rs`) is a template image drawn in code, with a dot while runs are going. Its menu's header says how many things need the user beside what runs ("3 need you · 2 running · 1 queued"; with anything waiting it opens Home), from the same `home::needs_you` as the sidebar's count. Its menu lists running runs (Open, Stop), favourite tools (the star on a tool's page; runs them with their last inputs as trigger `tray`, or opens their Run tab when they ask first, ask questions or their last inputs don't fit), Open DevSpace and Quit. A thread rebuilds it from the database when runs or favourites change.
 - Closing the window hides it and the Dock icon (activation policy `Accessory`); the Dock icon, Open DevSpace and a notification click show it again. Quit (menu bar or ⌘Q) exits and stops services.
 - Open at login is a macOS login item through `SMAppService.mainAppService` (`login.rs`), listed under System Settings → Login Items → Open at Login with DevSpace's icon. Only an installed DevSpace.app can have one (the dev build reports `unavailable`); macOS may ask for approval (`needsApproval`). DevSpace opens with its window at login; closing it keeps DevSpace in the menu bar.
 - In setup, everything is `manage`d before the window and the menu bar are created: both read state straight away.
+
+### Home
+
+Home (`/`, the first sidebar item and where DevSpace opens) is built by one command, `home_summary` (`src/home.rs`), from what DevSpace already records; it approves, continues or answers nothing itself. **Needs you** lists accounts paused after a rate limit (with Resume now, as on the Runs page), pipeline steps waiting for Continue (`pipeline_steps`), orchestration requests waiting for Approve, an answer or Allow more (`orchestration_items`, whose `waiting_since` a trigger keeps), failed and lost runs not yet opened, runner agent runs with refused calls not yet looked at (counted from `refusals.json`, cached by size and time) and succeeded runner agent runs whose report says `incomplete`. Each row's button opens the page where it's answered. The only state Home adds is two seen marks on `runs` (migration 10): `seen_at`, set when a finished run's page shows (`mark_run_seen`), and `refusals_seen_at`, set when its Refused tab opens (`mark_refusals_seen`; Home's link opens it with `?tab=refused`). Runs that had ended before migration 10 count as seen, and a run counts for 7 days after it ended (`home::RECENT_DAYS`). The rest: running and queued runs with why they wait (`runs::slots`), each Claude account's runs going and paused-until time, enabled schedules firing later today (local time, worked out with `localtime_r`/`mktime`), and this week since Monday 00:00 local (runs, the share that succeeded out of those that finished, cancelled aside, agent spend from the session logs Spend reads, and ticket keys named in runs' inputs). Runs, pipelines and orchestrations change in their own processes and send no event, so Home and the sidebar's count re-read it every 5 s, and on `ServicesChanged` and `ProjectsChanged`.
 
 ### Schedules
 
@@ -229,7 +235,7 @@ There is one theme: Vercel's dark dashboard. There is no light mode and no theme
 - **Primary button:** white background, black text (`--fg` on `--bg` inverted), 32px high, 6px radius. Secondary: transparent with a 1px `--border`. Destructive: `--error` text, filled only in confirm dialogs.
 - **Shape:** 6px radius for buttons and inputs, 8px for cards, 12px for dialogs. Separation comes from 1px borders, not shadows; only popovers, menus and dialogs get a soft shadow.
 - **Status:** a small coloured dot plus a label (`● Running`, `● Succeeded`, `● Failed`, `● Cancelled`, `● Scheduled`), like Vercel's deployment status.
-- **Layout:** left sidebar (Scripts, Agents, Pipelines, Runs, Schedules, Settings), a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
+- **Layout:** left sidebar (Home, with the needs-you count beside it, then Scripts, Agents, Pipelines, Runs, Schedules, Settings); DevSpace opens on Home, a top bar with breadcrumbs (`Workflows / fp-bau`), page content max 1200px wide. Tables are full width with 13px rows, mono for IDs and durations ("2m 14s"), relative times with the exact time on hover.
 - **Icons:** `lucide-react`, 16px, stroke width 1.5.
 - **Motion:** 150ms ease for hover and focus; no page transitions. Respect `prefers-reduced-motion`.
 

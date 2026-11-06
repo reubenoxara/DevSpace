@@ -1,5 +1,6 @@
-//! The menu-bar icon: runs that are going (open or stop each), favourite tools
-//! to run with their last inputs, Open DevSpace and Quit. The icon is a
+//! The menu-bar icon: how many things need the user (opens Home), runs that
+//! are going (open or stop each), favourite tools to run with their last
+//! inputs, Open DevSpace and Quit. The icon is a
 //! monochrome template of the sidebar logo (a rounded square with `>_` cut
 //! out), with a dot while anything runs.
 //!
@@ -156,6 +157,8 @@ fn draw(app: &AppHandle, state: &State) {
 /// What the menu shows.
 struct State {
     running: Vec<Run>,
+    /// How many rows Home's Needs you lists (`home::needs_you`).
+    needs_you: usize,
     /// `(key, name, opens the app instead of running)`.
     favourites: Vec<(String, String, bool)>,
 }
@@ -163,7 +166,8 @@ struct State {
 impl State {
     fn read(app: &AppHandle) -> State {
         let db = app.state::<Db>();
-        let (running, keys) = match db.lock() {
+        let runs_dir = app.state::<AppPaths>().runs_dir();
+        let (running, needs_you, keys) = match db.lock() {
             Ok(conn) => {
                 let _ = runs::reconcile(&conn);
                 let filter = RunFilter {
@@ -172,10 +176,12 @@ impl State {
                 };
                 (
                     runs::list(&conn, &filter, 20).unwrap_or_default(),
+                    crate::home::needs_you(&conn, &runs_dir, crate::home::now_secs())
+                        .map_or(0, |n| n.len()),
                     favourites(&conn).unwrap_or_default(),
                 )
             }
-            Err(_) => (Vec::new(), Vec::new()),
+            Err(_) => (Vec::new(), 0, Vec::new()),
         };
         let projects = app.state::<Registry>().get_or_scan(&db).unwrap_or_default();
         let favourites = keys
@@ -200,6 +206,7 @@ impl State {
             .collect();
         State {
             running,
+            needs_you,
             favourites,
         }
     }
@@ -212,7 +219,7 @@ impl State {
             .map(|r| format!("{}:{:?}", r.id, r.status))
             .collect();
         let favs: Vec<_> = self.favourites.iter().map(|f| f.0.as_str()).collect();
-        format!("{}|{}", runs.join(","), favs.join(","))
+        format!("{}|{}|{}", runs.join(","), favs.join(","), self.needs_you)
     }
 }
 
@@ -220,21 +227,22 @@ fn menu(app: &AppHandle, state: &State) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     let separator = || PredefinedMenuItem::separator(app);
 
-    if !state.running.is_empty() {
+    if !state.running.is_empty() || state.needs_you > 0 {
         let queued = state
             .running
             .iter()
             .filter(|r| r.status == RunStatus::Queued)
             .count();
-        let header = match queued {
-            0 => "Running".to_string(),
-            q => format!("{} running · {q} queued", state.running.len() - q),
-        };
+        // With something waiting on the user, the header opens Home.
         menu.append(&MenuItem::with_id(
             app,
-            "h-running",
-            header,
-            false,
+            if state.needs_you > 0 {
+                "home"
+            } else {
+                "h-running"
+            },
+            header(state.needs_you, state.running.len() - queued, queued),
+            state.needs_you > 0,
             None::<&str>,
         )?)?;
         for run in &state.running {
@@ -299,6 +307,8 @@ fn menu(app: &AppHandle, state: &State) -> tauri::Result<Menu<Wry>> {
 fn on_menu(app: &AppHandle, id: &str) {
     if id == "open" {
         crate::show_main_window(app);
+    } else if id == "home" {
+        crate::commands::app::navigate(app, "/".into());
     } else if id == "quit" {
         app.exit(0);
     } else if let Some(run_id) = id.strip_prefix("open:") {
@@ -363,6 +373,27 @@ fn run_favourite(app: &AppHandle, key: &str) {
     }
 }
 
+/// The header above the running runs: `3 need you · 2 running · 1 queued`,
+/// or `Running` when only runs are going.
+fn header(needs_you: usize, running: usize, queued: usize) -> String {
+    if needs_you == 0 && queued == 0 {
+        return "Running".into();
+    }
+    let mut parts = Vec::new();
+    match needs_you {
+        0 => {}
+        1 => parts.push("1 needs you".to_string()),
+        n => parts.push(format!("{n} need you")),
+    }
+    if running > 0 || queued > 0 {
+        parts.push(format!("{running} running"));
+    }
+    if queued > 0 {
+        parts.push(format!("{queued} queued"));
+    }
+    parts.join(" · ")
+}
+
 /// `2m 14s` since an ISO time like `2026-11-03T15:59:36.182Z`.
 fn elapsed(iso: &str) -> Option<String> {
     let start = runs::iso_seconds(iso)?;
@@ -400,6 +431,15 @@ mod tests {
         assert_eq!(alpha(&busy, 30, 5), 255, "the dot");
         assert_eq!(alpha(&busy, 26, 9), 0, "the gap around the dot");
         assert_eq!(alpha(&idle, 26, 9), 255);
+    }
+
+    #[test]
+    fn says_what_needs_the_user_beside_what_runs() {
+        assert_eq!(header(0, 2, 0), "Running");
+        assert_eq!(header(0, 2, 3), "2 running · 3 queued");
+        assert_eq!(header(1, 0, 0), "1 needs you");
+        assert_eq!(header(3, 2, 0), "3 need you · 2 running");
+        assert_eq!(header(3, 2, 1), "3 need you · 2 running · 1 queued");
     }
 
     #[test]

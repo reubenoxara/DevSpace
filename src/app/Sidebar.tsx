@@ -4,14 +4,17 @@ import {
   Bot,
   Boxes,
   CalendarClock,
+  House,
   Settings,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
+import { useNeedsYouCount } from "@/features/home/queries";
 import { useAppInfo } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
+  { to: "/", label: "Home", icon: House },
   { to: "/tools", label: "Scripts", icon: Boxes },
   { to: "/agents", label: "Agents", icon: Bot },
   { to: "/pipelines", label: "Pipelines", icon: Workflow },
@@ -21,6 +24,7 @@ const NAV: { to: string; label: string; icon: LucideIcon }[] = [
 
 export function Sidebar() {
   const { data: info } = useAppInfo();
+  const needsYou = useNeedsYouCount();
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-bg-subtle select-none">
@@ -34,7 +38,7 @@ export function Sidebar() {
 
       <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5 px-2">
         {NAV.map((item) => (
-          <SidebarLink key={item.to} {...item} />
+          <SidebarLink key={item.to} {...item} count={item.to === "/" ? needsYou : 0} />
         ))}
       </nav>
 
@@ -48,10 +52,22 @@ export function Sidebar() {
   );
 }
 
-function SidebarLink({ to, label, icon: Icon }: { to: string; label: string; icon: LucideIcon }) {
+function SidebarLink({
+  to,
+  label,
+  icon: Icon,
+  count = 0,
+}: {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  /** Things waiting on the user, beside Home. */
+  count?: number;
+}) {
   return (
     <NavLink
       to={to}
+      end={to === "/"}
       className={({ isActive }) =>
         cn(
           "focus-ring flex h-8 items-center gap-2.5 rounded-sm px-2 text-sm text-fg-muted transition-colors hover:bg-bg-hover hover:text-fg",
@@ -61,6 +77,14 @@ function SidebarLink({ to, label, icon: Icon }: { to: string; label: string; ico
     >
       <Icon className="size-4" strokeWidth={1.5} />
       {label}
+      {count > 0 && (
+        <span
+          className="ml-auto rounded-full bg-warning/15 px-1.5 font-mono text-xs leading-5 text-warning"
+          aria-label={`${count} need${count === 1 ? "s" : ""} you`}
+        >
+          {count}
+        </span>
+      )}
     </NavLink>
   );
 }

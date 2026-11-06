@@ -263,6 +263,18 @@ export const commands = {
 	 *  has none (yet).
 	 */
 	runReport: (id: string) => typedError<RunReport | null, AppError>(__TAURI_INVOKE("run_report", { id })),
+	/**
+	 *  What needs the user, what's running and queued, the Claude accounts,
+	 *  what's scheduled for later today and this week's numbers.
+	 */
+	homeSummary: () => typedError<HomeSummary_Serialize, AppError>(__TAURI_INVOKE("home_summary")),
+	/**
+	 *  The run's page showed it finished: it leaves Home's failed runs and
+	 *  incomplete reports.
+	 */
+	markRunSeen: (id: string) => typedError<boolean, AppError>(__TAURI_INVOKE("mark_run_seen", { id })),
+	/**  The run's Refused tab was opened: its refused calls leave Home. */
+	markRefusalsSeen: (id: string) => typedError<boolean, AppError>(__TAURI_INVOKE("mark_refusals_seen", { id })),
 };
 
 /** Events */
@@ -273,6 +285,69 @@ export const events = {
 };
 
 /* Types */
+/**
+ *  A Claude account: its agent runs going and waiting, and whether it's
+ *  paused. How much of its five-hour window it has used isn't estimated yet.
+ */
+export type AccountState = AccountState_Serialize | AccountState_Deserialize;
+
+/**
+ *  A Claude account: its agent runs going and waiting, and whether it's
+ *  paused. How much of its five-hour window it has used isn't estimated yet.
+ */
+export type AccountState_Deserialize = {
+	name: string,
+	running: number,
+	queued: number,
+	/**  When its rate-limit pause ends (ISO), while it's paused. */
+	pausedUntil?: string | null,
+};
+
+/**
+ *  A Claude account: its agent runs going and waiting, and whether it's
+ *  paused. How much of its five-hour window it has used isn't estimated yet.
+ */
+export type AccountState_Serialize = {
+	name: string,
+	running: number,
+	queued: number,
+	/**  When its rate-limit pause ends (ISO), while it's paused. */
+	pausedUntil: string | null,
+};
+
+/**  A run going or waiting for a slot. */
+export type ActiveRun = ActiveRun_Serialize | ActiveRun_Deserialize;
+
+/**  A run going or waiting for a slot. */
+export type ActiveRun_Deserialize = {
+	runId: string,
+	toolName: string,
+	status: RunStatus,
+	ticket?: string | null,
+	client?: string | null,
+	/**  The Claude account an agent run uses. */
+	account?: string | null,
+	createdAt: string,
+	startedAt?: string | null,
+	/**  Why a queued run waits. */
+	reason?: string | null,
+};
+
+/**  A run going or waiting for a slot. */
+export type ActiveRun_Serialize = {
+	runId: string,
+	toolName: string,
+	status: RunStatus,
+	ticket: string | null,
+	client: string | null,
+	/**  The Claude account an agent run uses. */
+	account: string | null,
+	createdAt: string,
+	startedAt: string | null,
+	/**  Why a queued run waits. */
+	reason: string | null,
+};
+
 /**
  *  One file to write (`text`) or remove (`text: None`), with the version the
  *  editor opened (`missing` for a new file).
@@ -919,6 +994,43 @@ export type ClientLogin = {
 	missing: string[],
 };
 
+/**  An enabled schedule that fires later today. */
+export type ComingUp = ComingUp_Serialize | ComingUp_Deserialize;
+
+/**  An enabled schedule that fires later today. */
+export type ComingUp_Deserialize = {
+	scheduleId: string,
+	projectId: string,
+	toolId: string,
+	toolName: string,
+	/**  The schedule's own name, if it has one. */
+	name?: string | null,
+	client?: string | null,
+	/**
+	 *  Its next firing today (ISO). None for "every N minutes", which counts
+	 *  from when launchd loaded it.
+	 */
+	at?: string | null,
+	everyMinutes?: number | null,
+};
+
+/**  An enabled schedule that fires later today. */
+export type ComingUp_Serialize = {
+	scheduleId: string,
+	projectId: string,
+	toolId: string,
+	toolName: string,
+	/**  The schedule's own name, if it has one. */
+	name: string | null,
+	client: string | null,
+	/**
+	 *  Its next firing today (ISO). None for "every N minutes", which counts
+	 *  from when launchd loaded it.
+	 */
+	at: string | null,
+	everyMinutes: number | null,
+};
+
 /**  One argument, or a group of arguments that stay or go together. */
 export type CommandPart = string | string[];
 
@@ -1275,6 +1387,69 @@ export type HistoryStats = {
 	logBytes: number | null,
 };
 
+/**  What a row's button does instead of opening a page. */
+export type HomeAction = 
+/**
+ *  Lets the account's queued runs start before its rate limit resets,
+ *  as the Runs page's Resume now does.
+ */
+{ kind: "resumeAccount"; account: string };
+
+/**  What's set up, for an empty Home to say what to do first. */
+export type HomeSetup = {
+	workspaces: number,
+	/**  Projects found, and how many of them have problems. */
+	projects: number,
+	projectsWithErrors: number,
+	tools: number,
+	/**  Runs in history. */
+	runs: number,
+};
+
+export type HomeSummary = HomeSummary_Serialize | HomeSummary_Deserialize;
+
+export type HomeSummary_Deserialize = {
+	/**
+	 *  Paused accounts, then failed scheduled runs, then the rest, each
+	 *  group oldest first.
+	 */
+	needsYou: NeedsYou_Deserialize[],
+	/**
+	 *  The first few running runs, then the first few queued, in the order
+	 *  they'll start.
+	 */
+	active: ActiveRun_Deserialize[],
+	running: number,
+	queued: number,
+	accounts: AccountState_Deserialize[],
+	/**  Most agent runs at once on one account (Settings); 0 for no limit. */
+	perAccountLimit: number,
+	comingUp: ComingUp_Deserialize[],
+	week: WeekSummary_Deserialize,
+	setup: HomeSetup,
+};
+
+export type HomeSummary_Serialize = {
+	/**
+	 *  Paused accounts, then failed scheduled runs, then the rest, each
+	 *  group oldest first.
+	 */
+	needsYou: NeedsYou_Serialize[],
+	/**
+	 *  The first few running runs, then the first few queued, in the order
+	 *  they'll start.
+	 */
+	active: ActiveRun_Serialize[],
+	running: number,
+	queued: number,
+	accounts: AccountState_Serialize[],
+	/**  Most agent runs at once on one account (Settings); 0 for no limit. */
+	perAccountLimit: number,
+	comingUp: ComingUp_Serialize[],
+	week: WeekSummary_Serialize,
+	setup: HomeSetup,
+};
+
 /**  One input value from the Run form. */
 export type InputValue = boolean | number | null | string | string[];
 
@@ -1514,6 +1689,63 @@ export type Manifest_Serialize = {
 /**  Show this page, e.g. `/runs/<id>`: a notification or the menu bar asked for it. */
 export type Navigate = {
 	path: string,
+};
+
+/**  What waits on the user. */
+export type NeedKind = 
+/**  An account paused after a rate-limit rejection. */
+"paused" | 
+/**  A pipeline step waiting for Continue. */
+"gate" | 
+/**  An orchestration's request to run a tool that publishes. */
+"approval" | 
+/**  An orchestrator's question. */
+"question" | 
+/**  An orchestration past its caps, waiting for Allow more. */
+"cap" | "failed" | "lost" | 
+/**  A runner agent's run with refused calls not yet looked at. */
+"refusals" | 
+/**  A run that succeeded with a report that says it couldn't finish. */
+"incomplete";
+
+export type NeedsYou = NeedsYou_Serialize | NeedsYou_Deserialize;
+
+export type NeedsYou_Deserialize = {
+	/**  Unique in the list, e.g. `gate:<pipeline run>:<step>`. */
+	key: string,
+	kind: NeedKind,
+	title: string,
+	/**  What it waits for: the step, the round, the client. */
+	detail?: string | null,
+	ticket?: string | null,
+	/**  Since when it has waited (ISO); none for a paused account. */
+	since?: string | null,
+	/**  When a paused account resets (ISO). */
+	until?: string | null,
+	/**  The page where it's answered, e.g. `/pipelines/runs/<id>`. */
+	link: string,
+	action?: HomeAction | null,
+	/**  Started by a schedule, while nobody was watching. */
+	scheduled: boolean,
+};
+
+export type NeedsYou_Serialize = {
+	/**  Unique in the list, e.g. `gate:<pipeline run>:<step>`. */
+	key: string,
+	kind: NeedKind,
+	title: string,
+	/**  What it waits for: the step, the round, the client. */
+	detail: string | null,
+	ticket: string | null,
+	/**  Since when it has waited (ISO); none for a paused account. */
+	since: string | null,
+	/**  When a paused account resets (ISO). */
+	until: string | null,
+	/**  The page where it's answered, e.g. `/pipelines/runs/<id>`. */
+	link: string,
+	action: HomeAction | null,
+	/**  Started by a schedule, while nobody was watching. */
+	scheduled: boolean,
 };
 
 export type NotificationSettings = {
@@ -3228,6 +3460,47 @@ export type VersionFile = {
 export type VersionRuns = {
 	runs: string[],
 } & Version;
+
+/**  Since Monday 00:00, local time, as Spend counts its weeks. */
+export type WeekSummary = WeekSummary_Serialize | WeekSummary_Deserialize;
+
+/**  Since Monday 00:00, local time, as Spend counts its weeks. */
+export type WeekSummary_Deserialize = {
+	since: string,
+	runs: number,
+	succeeded: number,
+	/**  Failed or lost. */
+	failed: number,
+	/**
+	 *  Succeeded out of those that finished, cancelled runs aside; none
+	 *  before any has.
+	 */
+	successShare?: number | null,
+	/**  What agent sessions that started this week reported costing. */
+	spendUsd: number | null,
+	sessions: number,
+	/**  Ticket keys named by this week's runs' inputs, sorted. */
+	tickets: string[],
+};
+
+/**  Since Monday 00:00, local time, as Spend counts its weeks. */
+export type WeekSummary_Serialize = {
+	since: string,
+	runs: number,
+	succeeded: number,
+	/**  Failed or lost. */
+	failed: number,
+	/**
+	 *  Succeeded out of those that finished, cancelled runs aside; none
+	 *  before any has.
+	 */
+	successShare: number | null,
+	/**  What agent sessions that started this week reported costing. */
+	spendUsd: number | null,
+	sessions: number,
+	/**  Ticket keys named by this week's runs' inputs, sorted. */
+	tickets: string[],
+};
 
 export type Workspace = {
 	id: number,

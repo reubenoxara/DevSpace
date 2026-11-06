@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownToLine,
@@ -19,6 +19,7 @@ import { AttemptCompare } from "@/features/agent-editor/Attempts";
 import { RefusalsView } from "@/features/agent-editor/Refusals";
 import { refusedCount } from "@/features/agent-editor/model";
 import { useRunRefusals } from "@/features/agent-editor/queries";
+import { useMarkSeen } from "@/features/home/queries";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -93,6 +94,8 @@ function RunView({ run }: { run: Run }) {
   const active = isActive(run);
   const activeRef = useRef(active);
   const now = useNow(active);
+  // Seeing a finished run takes it off Home's Needs you.
+  useMarkSeen(run.id, "run", !active);
   // The terminal's callbacks read these, so they don't need re-creating.
   useEffect(() => {
     followRef.current = follow;
@@ -181,8 +184,19 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
   });
   // Every refusal, counted as the session header counts them.
   const refused = refusedCount(refusals.data);
-  const [picked, setPicked] = useState<string | null>(null);
-  const tab = picked ?? (report.data ? "report" : "output");
+  // Home's refused calls open the run on `?tab=refused`.
+  const [params] = useSearchParams();
+  const [picked, setPicked] = useState<string | null>(() =>
+    params.get("tab") === "refused" ? "refused" : null,
+  );
+  const tab =
+    picked === "refused" && refused === 0
+      ? report.data
+        ? "report"
+        : "output"
+      : (picked ?? (report.data ? "report" : "output"));
+  // Looking at the Refused tab takes its calls off Home.
+  useMarkSeen(run.id, "refusals", tab === "refused" && refused > 0);
 
   return (
     <Tabs value={tab} onValueChange={setPicked} className="flex min-h-0 flex-1 flex-col">
