@@ -88,7 +88,7 @@ function HomeContent({ home }: { home: HomeSummary }) {
       <EmptyState
         icon={FolderPlus}
         title="Add a workspace folder first"
-        description="DevSpace finds your scripts and agents in the folders you add in Settings, such as the one that holds your tools' repositories."
+        description="DevSpace finds your scripts and agents in the folders you add in Settings, such as the one that holds your tools' repositories. Your clients' settings go there too, under Clients."
         action={
           <Button asChild variant="primary">
             <Link to="/settings">Open Settings</Link>

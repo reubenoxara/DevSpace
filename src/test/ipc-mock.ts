@@ -68,6 +68,11 @@ import type {
   ShellEnvStatus,
   Workspace,
   HomeSummary,
+  ClientList,
+  ClientView,
+  ImportChoice,
+  ImportPlan,
+  ImportResult,
 } from "@/lib/ipc";
 
 export { IpcError } from "@/lib/ipc-error";
@@ -196,6 +201,16 @@ export const ipc = {
   agentVersionFiles: vi.fn<(agentId: string, hash: string) => Promise<VersionFile[]>>(),
   agentLastRun: vi.fn<(projectId: string, agentId: string) => Promise<LastRun | null>>(),
   toolLibrary: vi.fn<(projectId: string) => Promise<ToolLibrary>>(),
+  listClients: vi.fn<() => Promise<ClientList>>(),
+  readClient: vi.fn<(name: string | null) => Promise<ClientView>>(),
+  saveClient:
+    vi.fn<(name: string | null, version: string, changes: EnvChange[]) => Promise<ClientView>>(),
+  newClient: vi.fn<(name: string) => Promise<ClientView>>(),
+  renameClient: vi.fn<(name: string, to: string) => Promise<ClientView>>(),
+  deleteClient: vi.fn<(name: string) => Promise<null>>(),
+  clientImportPlan: vi.fn<() => Promise<ImportPlan>>(),
+  importClients: vi.fn<(version: string, choices: ImportChoice[]) => Promise<ImportResult>>(),
+  testClientConnector: vi.fn<(name: string, service: ConnectorServiceId) => Promise<string>>(),
   connectorLibrary: vi.fn<(projectId: string) => Promise<ConnectorInfo[]>>(),
   testConnector:
     vi.fn<(projectId: string, service: ConnectorServiceId, client: string) => Promise<string>>(),
@@ -367,6 +382,19 @@ export function resetIpc() {
     .mockReset()
     .mockResolvedValue({ displayDir: "~/Workspace/oxara/DevSpace/agents/tools", tools: [] });
   ipc.saveTool.mockReset();
+  ipc.listClients.mockReset().mockResolvedValue({
+    clients: [],
+    shared: { exists: false, set: 0 },
+    displayDir: "~/Library/Application Support/DevSpace/clients",
+  });
+  ipc.readClient.mockReset();
+  ipc.saveClient.mockReset();
+  ipc.newClient.mockReset();
+  ipc.renameClient.mockReset();
+  ipc.deleteClient.mockReset().mockResolvedValue(null);
+  ipc.clientImportPlan.mockReset();
+  ipc.importClients.mockReset();
+  ipc.testClientConnector.mockReset();
   ipc.connectorLibrary.mockReset().mockResolvedValue([]);
   ipc.testConnector.mockReset();
   ipc.pluginLibrary.mockReset().mockResolvedValue({
@@ -409,7 +437,9 @@ export function resetIpc() {
     path: "/opt/homebrew/bin:/usr/bin:/bin",
     error: null,
   });
-  ipc.previewCommand.mockReset().mockResolvedValue({ argv: ["./run.sh"], env: {}, errors: {} });
+  ipc.previewCommand
+    .mockReset()
+    .mockResolvedValue({ argv: ["./run.sh"], env: {}, fromClients: [], errors: {} });
   ipc.lastInputs.mockReset().mockResolvedValue(null);
   ipc.listParamFiles.mockReset().mockResolvedValue([]);
   ipc.startRun.mockReset();

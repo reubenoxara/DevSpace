@@ -28,6 +28,11 @@ use crate::db;
 /// The first argument that switches the DevSpace binary into runner mode.
 pub const RUNNER_ARG: &str = "__run";
 
+/// Recorded with a run's environment: the names (never the values) of the
+/// variables its tool takes from DevSpace's clients (`envFromClients`),
+/// comma-separated. The runner takes it out and sets those it finds.
+pub const FROM_CLIENTS_ENV: &str = "DEVSPACE_ENV_FROM_CLIENTS";
+
 /// How long to wait for the last output after the process exits. Longer only
 /// if a background process it started keeps the terminal open.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -120,8 +125,43 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
         std::thread::sleep(QUEUE_POLL);
     }
 
+    // Variables the tool takes from DevSpace's clients, read now so a queued
+    // run gets the latest; never written anywhere but the tool's environment.
+    let mut env = spec.env.clone();
+    let from_clients: Vec<String> = env
+        .remove(FROM_CLIENTS_ENV)
+        .map(|keys| {
+            keys.split(',')
+                .filter(|k| !k.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let store = crate::clients::Store::in_data_dir(db_path.parent().unwrap_or(Path::new("/")));
+    let client_env =
+        match crate::clients::env_for_run(&store, &from_clients, spec.client.as_deref()) {
+            Ok(env) => env,
+            Err(e) => {
+                return fail(
+                    &mut log,
+                    format!("DevSpace couldn't read its clients' settings: {e}"),
+                );
+            }
+        };
+    if !client_env.is_empty() {
+        let keys: Vec<&str> = client_env.keys().map(String::as_str).collect();
+        let _ = write!(
+            log,
+            "\x1b[2mFrom DevSpace's clients: {}\x1b[0m\r\n",
+            keys.join(", ")
+        );
+    }
+
+    // Every secret in DevSpace's clients is masked in every run's output.
     let mut secrets = redact::secrets_from_env(std::env::vars());
     secrets.extend(redact::secrets_from_files(&spec.redact_files));
+    secrets.extend(redact::secrets_from_files(&store.files()));
+    secrets.extend(redact::secrets_from_env(client_env.clone()));
     let redactor = Redactor::new(secrets);
 
     let fifo_path = run_dir.join("input.fifo");
@@ -152,7 +192,7 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
     }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    for (k, v) in &spec.env {
+    for (k, v) in client_env.iter().chain(&env) {
         cmd.env(k, v);
     }
     // DevSpace's own agents keep a copy of their report with the run.
@@ -423,6 +463,63 @@ mod tests {
                 .contains(&format!("dir=[{}]", dir.display()))
         );
         assert!(fs::read_to_string(tool).unwrap().contains("dir=[]"));
+    }
+
+    #[test]
+    fn sets_only_the_keys_devspaces_clients_have_and_masks_them() {
+        let f = fixture();
+        // DevSpace's clients beside the database, as in the data folder.
+        let store = f.root.join("clients");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(
+            store.join("shared.env"),
+            "JIRA_EMAIL=me@example.com\nJIRA_API_TOKEN='tok-shared-0123456'\nFIGMA_TOKEN=\nNOT_ASKED=nope-123456\n",
+        )
+        .unwrap();
+        fs::write(
+            store.join("Acme.env"),
+            "SLACK_TOKEN='xoxb-only-in-acme-99'\n",
+        )
+        .unwrap();
+        script(
+            &f,
+            "show.sh",
+            "echo \"email=$JIRA_EMAIL token=$JIRA_API_TOKEN figma=${FIGMA_TOKEN-unset} other=${NOT_ASKED-unset} keys=${DEVSPACE_ENV_FROM_CLIENTS-gone} kept=$KEPT\"; echo xoxb-only-in-acme-99",
+        );
+        let log = create(
+            &f,
+            "r1",
+            &["./show.sh"],
+            &[
+                (FROM_CLIENTS_ENV, "JIRA_EMAIL,JIRA_API_TOKEN,FIGMA_TOKEN"),
+                ("KEPT", "yes"),
+            ],
+            &[],
+        );
+
+        assert_eq!(execute(&f.db_path, "r1").unwrap(), RunStatus::Succeeded);
+        let output = fs::read_to_string(log).unwrap();
+        assert!(
+            output.contains("From DevSpace's clients: JIRA_API_TOKEN, JIRA_EMAIL"),
+            "{output}"
+        );
+        assert!(
+            output.contains(
+                "email=me@example.com token=•••• figma=unset other=unset keys=gone kept=yes"
+            ),
+            "{output}"
+        );
+        assert!(!output.contains("tok-shared-0123456"));
+        // Every secret in DevSpace's clients is masked, asked for or not.
+        assert!(!output.contains("xoxb-only-in-acme-99"), "{output}");
+        // Only the names were recorded.
+        let conn = db::open(&f.db_path).unwrap();
+        let env: String = conn
+            .query_row("SELECT env_json FROM runs WHERE id = 'r1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(!env.contains("tok-shared") && !env.contains("me@example.com"));
     }
 
     #[test]

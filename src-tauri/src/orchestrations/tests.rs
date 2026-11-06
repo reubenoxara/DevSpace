@@ -20,6 +20,7 @@ fn tool(id: &str, publishes: bool) -> Tool {
         params: vec![param("target")],
         env: vec![],
         set_env: BTreeMap::new(),
+        env_from_clients: Vec::new(),
         interactive: false,
         confirm: None,
         publishes,

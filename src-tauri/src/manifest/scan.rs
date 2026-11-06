@@ -185,6 +185,16 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
         if root.is_dir() {
             errors.extend(validate::check_files(m, &root));
             clients = validate::resolve_clients(m, &root);
+            // Runner agents read DevSpace's clients first, so their pickers
+            // offer those too, each name once whatever its case.
+            if m.agents.is_some() {
+                for name in crate::clients::Store::user().names() {
+                    if !clients.iter().any(|c| c.eq_ignore_ascii_case(&name)) {
+                        clients.push(name);
+                    }
+                }
+                clients.sort_by_key(|c| c.to_lowercase());
+            }
         } else {
             errors.push(format!(
                 "root: folder `{}` not found",
@@ -479,6 +489,43 @@ mod tests {
         );
         assert!(p.manifest_path.ends_with("manifests/pickup.devspace.json"));
         assert_eq!(p.clients, ["fp"]);
+    }
+
+    #[test]
+    fn runner_agents_pickers_add_devspaces_clients_once_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "tools/pickup/clients/Acme.env", "");
+        write(root, "tools/pickup/clients/zeta.env", "");
+        write(root, "data/clients/ACME.env", "");
+        write(root, "data/clients/beta.env", "");
+        write(root, "data/clients/shared.env", "");
+        crate::clients::use_test_store(&root.join("data/clients"));
+        write(
+            root,
+            "manifests/agents.devspace.json",
+            r#"{"id":"agents","name":"Agents","root":"../agents","agents":"*/agent.json",
+                "clients":["../tools/pickup/clients/*.env"]}"#,
+        );
+        write(root, "agents/.keep", "");
+        write(
+            root,
+            "manifests/pickup.devspace.json",
+            r#"{"id":"pickup","name":"Pickup","root":"../tools/pickup","clients":["clients/*.env"],
+                "tools":[{"id":"run","name":"Run","kind":"script","command":["true"]}]}"#,
+        );
+        let projects = scan_all(&[workspace(1, root)]);
+        let clients = |id: &str| {
+            projects
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+                .clients
+                .clone()
+        };
+        assert_eq!(clients("agents"), ["Acme", "beta", "zeta"]);
+        // Hand-written tools read their own files only.
+        assert_eq!(clients("pickup"), ["Acme", "zeta"]);
     }
 
     #[test]

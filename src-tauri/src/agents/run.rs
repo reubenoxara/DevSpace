@@ -312,6 +312,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
                 .unwrap_or_default()
         ),
     );
+    say(out, format!("Client settings: {}", client.source));
 
     // The repository and its default branch, from the client's REPO_DIR.
     let repo = match (def.workspace, &client.repo_dir) {
@@ -1022,19 +1023,34 @@ fn keep_with_run(report: &Path, run_dir: &Path) -> Result<(), String> {
     fs::rename(&tmp, &copy).map_err(|e| e.to_string())
 }
 
-/// A client's settings: jira-pickup's `clients/<name>.env`, after the shared
-/// `env` beside its `clients` folder.
+/// A client's settings: DevSpace's own (`clients/shared.env`, then the
+/// client's file, in its data folder) when the client is there, else, until
+/// it's imported, the manifest's `clients` file (jira-pickup's
+/// `clients/<name>.env`) after the shared `env` beside its `clients` folder.
 pub struct Client {
+    /// The tool folder its Claude logins (`accounts/`) are in.
     pub home: PathBuf,
     vars: BTreeMap<String, String>,
     pub repo_dir: Option<PathBuf>,
     pub account: Option<String>,
     pub extra_tools: Vec<String>,
     pub sandbox_domains: Vec<String>,
+    /// Where the settings came from, in words, for the run's output.
+    pub source: String,
 }
 
 impl Client {
+    /// Reads DevSpace's clients first and falls back to the manifest's.
     pub fn load(m: &Manifest, root: &Path, name: &str) -> Result<Client, String> {
+        Self::load_from(&crate::clients::Store::user(), m, root, name)
+    }
+
+    pub fn load_from(
+        store: &crate::clients::Store,
+        m: &Manifest,
+        root: &Path,
+        name: &str,
+    ) -> Result<Client, String> {
         let file = m
             .clients
             .iter()
@@ -1046,14 +1062,33 @@ impl Client {
                         .and_then(|s| s.to_str())
                         .is_some_and(|s| s.eq_ignore_ascii_case(name))
             })
-            .ok_or_else(|| format!("No settings for client `{name}`."))?;
-        let file = fs::canonicalize(&file).unwrap_or(file);
-        let dir = file.parent().unwrap_or(Path::new("/"));
-        let home = if dir.file_name().is_some_and(|n| n == "clients") {
-            dir.parent().unwrap_or(dir).to_path_buf()
-        } else {
-            dir.to_path_buf()
-        };
+            .map(|f| fs::canonicalize(&f).unwrap_or(f));
+        let in_store = store
+            .values(name)
+            .map_err(|e| format!("Couldn't read {name} in DevSpace's clients: {e}"))?;
+        if let Some((found, vars)) = in_store {
+            // Claude logins stay in the tool folder the manifest names.
+            let home = file
+                .as_deref()
+                .map(tool_home)
+                .or_else(|| {
+                    m.clients.first().map(|p| {
+                        let full = normalize(&root.join(p));
+                        let full = full.to_string_lossy();
+                        tool_home_of_dir(Path::new(super::sandbox::literal_dir(&full)))
+                    })
+                })
+                .unwrap_or_else(|| store.dir.clone());
+            return Ok(Self::from_vars(
+                vars,
+                home,
+                format!("DevSpace's clients ({found})"),
+            ));
+        }
+        let file = file.ok_or_else(|| {
+            format!("No settings for client `{name}`: add it in Settings › Clients.")
+        })?;
+        let home = tool_home(&file);
         let mut vars = BTreeMap::new();
         for path in [home.join("env"), file.clone()] {
             if let Ok(text) = fs::read_to_string(&path) {
@@ -1062,6 +1097,31 @@ impl Client {
                 }
             }
         }
+        Ok(Self::from_vars(
+            vars,
+            home,
+            format!(
+                "{} (not in DevSpace's clients yet)",
+                crate::paths::tilde(&file)
+            ),
+        ))
+    }
+
+    /// A client from DevSpace's clients alone, without a manifest (the
+    /// Test buttons in Settings › Clients).
+    pub fn from_store(store: &crate::clients::Store, name: &str) -> Result<Client, String> {
+        let (found, vars) = store
+            .values(name)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("There's no {name} client in DevSpace's clients."))?;
+        Ok(Self::from_vars(
+            vars,
+            store.dir.clone(),
+            format!("DevSpace's clients ({found})"),
+        ))
+    }
+
+    fn from_vars(vars: BTreeMap<String, String>, home: PathBuf, source: String) -> Client {
         let get = |k: &str| vars.get(k).filter(|v| !v.is_empty()).cloned();
         let list = |k: &str| {
             get(k)
@@ -1073,7 +1133,7 @@ impl Client {
                 })
                 .unwrap_or_default()
         };
-        Ok(Client {
+        Client {
             repo_dir: get("REPO_DIR").map(|d| match d.strip_prefix("~/") {
                 Some(rest) => crate::paths::home_dir().join(rest),
                 None => PathBuf::from(d),
@@ -1083,7 +1143,8 @@ impl Client {
             sandbox_domains: list("SANDBOX_DOMAINS"),
             home,
             vars,
-        })
+            source,
+        }
     }
 
     pub(super) fn var(&self, key: &str) -> Result<&str, String> {
@@ -1353,9 +1414,33 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// What the agent may never read: every config file the manifest names, and
-/// beside each, its tool's `env`, `settings.json` and Claude logins
-/// (`accounts`), for a file in a `clients` folder one level up.
+/// The tool folder of a client file: the folder above `clients/`, else its own.
+fn tool_home(file: &Path) -> PathBuf {
+    tool_home_of_dir(file.parent().unwrap_or(Path::new("/")))
+}
+
+fn tool_home_of_dir(dir: &Path) -> PathBuf {
+    if dir.file_name().is_some_and(|n| n == "clients") {
+        dir.parent().unwrap_or(dir).to_path_buf()
+    } else {
+        dir.to_path_buf()
+    }
+}
+
+/// A deny entry as the path in Claude Code's `Read(…)` rule: a folder (Claude
+/// logins, DevSpace's clients) with everything in it.
+fn read_target(p: &str) -> String {
+    let store = crate::clients::Store::user().dir;
+    if p.ends_with("/accounts") || Path::new(p) == store {
+        format!("{p}/**")
+    } else {
+        p.to_string()
+    }
+}
+
+/// What the agent may never read: DevSpace's clients, every config file the
+/// manifest names, and beside each, its tool's `env`, `settings.json` and
+/// Claude logins (`accounts`), for a file in a `clients` folder one level up.
 pub fn deny_paths(m: &Manifest, root: &Path) -> Vec<String> {
     let mut paths = Vec::new();
     let mut push = |p: String| {
@@ -1363,6 +1448,12 @@ pub fn deny_paths(m: &Manifest, root: &Path) -> Vec<String> {
             paths.push(p);
         }
     };
+    push(
+        crate::clients::Store::user()
+            .dir
+            .to_string_lossy()
+            .into_owned(),
+    );
     for file in &m.config_files {
         let full = normalize(&root.join(&file.path));
         let dir = full.parent().unwrap_or(Path::new("/"));
@@ -1415,14 +1506,7 @@ pub fn settings(
     extra_domains: &[String],
     allow: &[String],
 ) -> Value {
-    let read_rule = |p: &String| {
-        let p = if p.ends_with("/accounts") {
-            format!("{p}/**")
-        } else {
-            p.clone()
-        };
-        format!("Read(/{p})")
-    };
+    let read_rule = |p: &String| format!("Read(/{})", read_target(p));
     let mut rules: Vec<String> = deny.iter().map(read_rule).collect();
     if def.workspace == Workspace::ReadOnly || def.permissions == Permissions::ReadOnly {
         let wt = cwd.to_string_lossy();
@@ -1480,12 +1564,13 @@ pub fn disallowed_tools(def: &AgentDef, deny: &[String]) -> String {
         }
     }
     for p in deny {
-        let p = if p.ends_with("/accounts") {
-            format!("{p}/**")
-        } else {
-            p.clone()
-        };
-        tools.push(format!("Read(/{p})"));
+        // `--disallowedTools` splits on spaces, so a path with one (DevSpace's
+        // own folder is in "Application Support") is held by the settings'
+        // deny rules and the sandbox alone.
+        if p.contains(char::is_whitespace) {
+            continue;
+        }
+        tools.push(format!("Read(/{})", read_target(p)));
     }
     tools.join(",")
 }
@@ -3186,5 +3271,134 @@ esac"#,
         assert!(mentions_ai("Written by Claude"));
         assert!(mentions_ai("an AI tool"));
         assert!(!mentions_ai("a chair and a rail"));
+    }
+
+    #[test]
+    fn reads_devspaces_clients_first_and_falls_back_to_the_manifests() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let pickup = root.join("pickup");
+        fs::create_dir_all(pickup.join("clients")).unwrap();
+        fs::write(pickup.join("env"), "CLAUDE_ACCOUNT=shared-acct\n").unwrap();
+        fs::write(
+            pickup.join("clients/Acme.env"),
+            "JIRA_PROJECT=OLD\nREPO_DIR=/src/old\n",
+        )
+        .unwrap();
+        let m: Manifest = serde_json::from_value(json!({
+            "id": "agents", "name": "Agents", "clients": ["pickup/clients/*.env"]
+        }))
+        .unwrap();
+        let store = crate::clients::Store::in_data_dir(&root.join("data"));
+
+        // Nothing imported yet: the tool's files, as before.
+        let c = Client::load_from(&store, &m, &root, "acme").unwrap();
+        assert_eq!(c.var("JIRA_PROJECT").unwrap(), "OLD");
+        assert_eq!(c.account.as_deref(), Some("shared-acct"));
+        assert!(
+            c.source.ends_with("(not in DevSpace's clients yet)"),
+            "{}",
+            c.source
+        );
+        assert_eq!(c.home, pickup);
+
+        // Once it's in DevSpace's clients, only those files are read.
+        fs::create_dir_all(&store.dir).unwrap();
+        fs::write(store.dir.join("shared.env"), "JIRA_EMAIL=me@example.com\n").unwrap();
+        fs::write(store.dir.join("ACME.env"), "JIRA_PROJECT=NEW\n").unwrap();
+        let c = Client::load_from(&store, &m, &root, "Acme").unwrap();
+        assert_eq!(c.var("JIRA_PROJECT").unwrap(), "NEW");
+        assert_eq!(c.var("JIRA_EMAIL").unwrap(), "me@example.com");
+        assert!(c.account.is_none(), "the tool's env isn't read");
+        assert!(c.repo_dir.is_none());
+        assert_eq!(c.source, "DevSpace's clients (ACME)");
+        assert_eq!(c.home, pickup, "Claude logins stay in the tool's folder");
+
+        // A client only in DevSpace's clients.
+        fs::write(store.dir.join("Beta.env"), "JIRA_PROJECT=BE\n").unwrap();
+        let c = Client::load_from(&store, &m, &root, "beta").unwrap();
+        assert_eq!(c.var("JIRA_PROJECT").unwrap(), "BE");
+        assert_eq!(c.home, pickup);
+        let err = Client::load_from(&store, &m, &root, "nope").err().unwrap();
+        assert!(err.contains("Settings › Clients"), "{err}");
+        let c = Client::from_store(&store, "BETA").unwrap();
+        assert_eq!(c.var("JIRA_EMAIL").unwrap(), "me@example.com");
+    }
+
+    /// DevSpace's clients are on the deny list of both harnesses, and a real
+    /// sandbox-exec profile refuses reading them.
+    #[test]
+    fn devspaces_clients_are_unreadable_inside_an_agents_sandbox() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        // With a space in it, like "Application Support".
+        let store = base.join("Application Support/DevSpace/clients");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(
+            store.join("shared.env"),
+            "JIRA_API_TOKEN=tok-in-the-store-1\n",
+        )
+        .unwrap();
+        crate::clients::use_test_store(&store);
+        let work = base.join("work");
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("a.txt"), "fine").unwrap();
+        let m: Manifest =
+            serde_json::from_value(json!({"id": "agents", "name": "Agents"})).unwrap();
+        let def: AgentDef = serde_json::from_str(r#"{"name":"T"}"#).unwrap();
+
+        let deny = deny_paths(&m, &base);
+        let dir = store.to_string_lossy().into_owned();
+        assert!(deny.contains(&dir), "{deny:?}");
+
+        // Claude Code: the settings' deny rules and its sandbox.
+        let s = settings(&def, &deny, &work, &[], &[]);
+        let rules: Vec<&str> = s["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            rules.contains(&format!("Read(/{dir}/**)").as_str()),
+            "{rules:?}"
+        );
+        assert!(
+            s["sandbox"]["filesystem"]["denyRead"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(dir))
+        );
+        // `--disallowedTools` would split the path at its space.
+        assert!(!disallowed_tools(&def, &deny).contains("Application"));
+
+        // pi: the extension's read check and the sandbox-exec profile.
+        let profile_file = base.join("profile.sb");
+        let ext =
+            crate::agents::pi::extension(&profile_file, &deny, std::slice::from_ref(&work), &work);
+        assert!(ext.contains(&format!("\"dir\":\"{dir}\"")), "{ext}");
+        let re = Regex::new(&crate::agents::sandbox::path_regex(&dir)).unwrap();
+        assert!(re.is_match(&format!("{dir}/shared.env")));
+        let profile =
+            crate::agents::sandbox::profile(&deny, std::slice::from_ref(&work), &base.join("home"));
+        assert!(
+            profile.contains(&format!("(subpath \"{dir}\")")),
+            "{profile}"
+        );
+        fs::write(&profile_file, &profile).unwrap();
+        let cat = |path: &Path| {
+            Command::new("/bin/bash")
+                .arg("-c")
+                .arg(crate::agents::sandbox::wrap(
+                    &format!("cat '{}'", path.display()),
+                    &profile_file,
+                ))
+                .output()
+                .unwrap()
+        };
+        let refused = cat(&store.join("shared.env"));
+        assert!(!refused.status.success());
+        assert!(!String::from_utf8_lossy(&refused.stdout).contains("tok-in-the-store"));
+        assert!(cat(&work.join("a.txt")).status.success());
     }
 }

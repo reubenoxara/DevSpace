@@ -682,6 +682,7 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         params,
         env,
         set_env: Default::default(),
+        env_from_clients: Vec::new(),
         interactive: false,
         confirm: None,
         publishes: false,

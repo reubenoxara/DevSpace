@@ -19,6 +19,7 @@
         "{overwrite}",
         ["--only", "{only}"]
       ],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
         {
           "name": "mode",
@@ -67,6 +68,7 @@
       "kind": "script",
       "description": "Reports on the old \"(update …)\" tickets and writes a CSV. With Apply, it also comments \"safe to cancel\" on the ones with no real change.",
       "command": ["node", "lib/audit-update-tickets.js", "{apply}"],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
         {
           "name": "apply",
@@ -95,6 +97,7 @@
         ["--max", "{max}"],
         "{overwrite}"
       ],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
         {
           "name": "only",
@@ -124,6 +127,7 @@
       "kind": "script",
       "description": "A dry run of push that writes every ticket as it would go to Jira, and the ones it would leave alone, to pipelines/out/preview.json. Shown on the pipeline run's page before push's Continue. Writes nothing to Jira.",
       "command": ["node", "pipelines/push.js", "--preview", ["--batch", "{batch}"]],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
         {
           "name": "batch",
@@ -141,6 +145,7 @@
       "description": "Creates, updates, moves and links the tickets the review approved, from the last pull. Leaves alone any ticket changed in Jira since the pull.",
       "preview": "pipelines/out/preview.json",
       "command": ["node", "pipelines/push.js", "{dryRun}", ["--batch", "{batch}"]],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
         {
           "name": "dryRun",

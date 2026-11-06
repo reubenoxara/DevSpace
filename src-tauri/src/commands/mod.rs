@@ -4,6 +4,7 @@
 pub mod agentlogs;
 pub mod agents;
 pub mod app;
+pub mod clients;
 pub mod config;
 pub mod evaluate;
 pub mod home;

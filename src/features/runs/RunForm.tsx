@@ -82,6 +82,12 @@ function Form({ project, tool, initial }: { project: Project; tool: Tool; initia
       <InputFields project={project} tool={tool} inputs={inputs} errors={errors} onChange={set} />
 
       <CommandBox command={command} />
+      {preview.data && preview.data.fromClients.length > 0 && (
+        <p className="-mt-5 text-xs text-fg-muted">
+          <span className="font-mono">{preview.data.fromClients.join(", ")}</span> from DevSpace's
+          clients, set when the run starts.
+        </p>
+      )}
 
       <div className="flex items-center gap-3">
         <Button type="submit" variant="primary" disabled={start.isPending}>

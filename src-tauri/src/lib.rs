@@ -1,5 +1,6 @@
 mod agentlogs;
 mod agents;
+mod clients;
 mod commands;
 mod config;
 mod db;
@@ -36,6 +37,15 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::remove_workspace,
             commands::list_projects,
             commands::rescan_projects,
+            commands::clients::list_clients,
+            commands::clients::read_client,
+            commands::clients::save_client,
+            commands::clients::new_client,
+            commands::clients::rename_client,
+            commands::clients::delete_client,
+            commands::clients::client_import_plan,
+            commands::clients::import_clients,
+            commands::clients::test_client_connector,
             commands::config::list_config_files,
             commands::config::read_dotenv,
             commands::config::save_dotenv,

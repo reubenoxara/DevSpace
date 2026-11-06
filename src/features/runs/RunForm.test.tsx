@@ -30,6 +30,7 @@ describe("Run form", () => {
   it("starts from the last run's inputs and shows the command Rust would run", async () => {
     ipc.lastInputs.mockResolvedValue({ params: { client: "FP_BAU" }, env: { DRY_RUN: true } });
     ipc.previewCommand.mockResolvedValue({
+      fromClients: [],
       argv: ["./agent-pickup.sh", "FP_BAU"],
       env: { DRY_RUN: "1" },
       errors: {},
@@ -63,7 +64,12 @@ describe("Run form", () => {
 
   it("shows input errors instead of starting", async () => {
     const user = userEvent.setup();
-    ipc.previewCommand.mockResolvedValue({ argv: null, env: {}, errors: { client: "Required" } });
+    ipc.previewCommand.mockResolvedValue({
+      fromClients: [],
+      argv: null,
+      env: {},
+      errors: { client: "Required" },
+    });
     renderApp("/tools/jira-pickup/pickup?tab=run");
 
     await screen.findByText("Fill in the required inputs to see the command.");
@@ -119,7 +125,12 @@ describe("Run form", () => {
     ipc.listProjects.mockResolvedValue([
       makeProject({ manifest: makeManifest({ id: "scripts", name: "Scripts", tools: [tool] }) }),
     ]);
-    ipc.previewCommand.mockResolvedValue({ argv: ["node", "jira-lookup.js"], env: {}, errors: {} });
+    ipc.previewCommand.mockResolvedValue({
+      fromClients: [],
+      argv: ["node", "jira-lookup.js"],
+      env: {},
+      errors: {},
+    });
     ipc.startRun.mockResolvedValue(makeRun({ id: "r2" }));
     ipc.getRun.mockResolvedValue(makeRun({ id: "r2" }));
     renderApp("/tools/scripts/lookup?tab=run");

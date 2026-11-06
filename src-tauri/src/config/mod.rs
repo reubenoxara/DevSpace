@@ -203,7 +203,7 @@ fn info(
 }
 
 /// `a/b/../c` as `a/c`, for display, without touching the disk.
-fn normalise(path: &Path) -> PathBuf {
+pub(crate) fn normalise(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -340,22 +340,40 @@ pub fn read_dotenv(project: &Project, manifest: &Manifest, id: &str) -> ConfigRe
 /// One entry per key, in the order keys first appear, with the value the shell
 /// ends up with (the last one).
 fn view_vars(file: &envfile::EnvFile) -> Vec<EnvVar> {
+    view_vars_with(file, |key, _| is_secret_key(key))
+}
+
+/// A secret's hint: `••••` and its last four characters when it's long enough.
+pub(crate) fn secret_hint(value: &str) -> Option<String> {
+    let chars = value.chars().count();
+    (chars >= MIN_HINT_LEN).then(|| {
+        let last: String = value.chars().skip(chars - 4).collect();
+        format!("{MASK}{last}")
+    })
+}
+
+/// One variable as the editor shows it: a secret (by `secret(key, value)`)
+/// carries at most its hint, never its value.
+pub(crate) fn env_var(key: &str, value: &str, secret: bool, comment: Option<String>) -> EnvVar {
+    EnvVar {
+        key: key.to_string(),
+        value: (!secret).then(|| value.to_string()),
+        secret,
+        hint: if secret { secret_hint(value) } else { None },
+        empty: value.is_empty(),
+        comment,
+    }
+}
+
+/// [`view_vars`] with its own idea of which variables are secret.
+pub(crate) fn view_vars_with(
+    file: &envfile::EnvFile,
+    secret: impl Fn(&str, &str) -> bool,
+) -> Vec<EnvVar> {
     let mut out: Vec<EnvVar> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for var in file.vars() {
-        let secret = is_secret_key(var.key);
-        let chars = var.value.chars().count();
-        let view = EnvVar {
-            key: var.key.to_string(),
-            value: (!secret).then(|| var.value.to_string()),
-            secret,
-            hint: (secret && chars >= MIN_HINT_LEN).then(|| {
-                let last: String = var.value.chars().skip(chars - 4).collect();
-                format!("{MASK}{last}")
-            }),
-            empty: var.value.is_empty(),
-            comment: var.comment,
-        };
+        let view = env_var(var.key, var.value, secret(var.key, var.value), var.comment);
         match index.get(var.key) {
             Some(&i) => {
                 let comment = out[i].comment.take();

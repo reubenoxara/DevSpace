@@ -81,6 +81,7 @@ export function makeTool(overrides: Partial<Tool> = {}): Tool {
     ],
     env: [makeParam({ name: "DRY_RUN", type: "boolean", label: "Dry run" })],
     setEnv: {},
+    envFromClients: [],
     interactive: false,
     confirm: null,
     publishes: false,

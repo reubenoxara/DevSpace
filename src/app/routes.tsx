@@ -21,6 +21,8 @@ import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { ServiceCrumb, ServicePage } from "@/features/services/ServicePage";
 import { SessionCrumb, SessionPage } from "@/features/agents/SessionPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
+import { ClientCrumb, ClientPage } from "@/features/settings/clients/ClientPage";
+import { ImportClientsPage } from "@/features/settings/clients/ImportClientsPage";
 
 /**
  * Each route's `handle.crumb` is shown in the top bar's breadcrumbs: a fixed
@@ -111,7 +113,20 @@ export const routes: RouteObject[] = [
         ],
       },
       { path: "schedules", element: <SchedulesPage />, handle: { crumb: "Schedules" } },
-      { path: "settings", element: <SettingsPage />, handle: { crumb: "Settings" } },
+      {
+        path: "settings",
+        handle: { crumb: "Settings" },
+        children: [
+          { index: true, element: <SettingsPage /> },
+          // `shared` is the shared settings; no client can have that name.
+          { path: "clients/:name", element: <ClientPage />, handle: { crumb: ClientCrumb } },
+          {
+            path: "import-clients",
+            element: <ImportClientsPage />,
+            handle: { crumb: "Import clients" },
+          },
+        ],
+      },
       { path: "*", element: <NotFound />, handle: { crumb: "Not found" } },
     ],
   },

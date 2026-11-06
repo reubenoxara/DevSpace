@@ -790,6 +790,7 @@ pub(crate) mod tests {
             params,
             env: vec![],
             set_env: BTreeMap::new(),
+            env_from_clients: Vec::new(),
             interactive: false,
             confirm: None,
             publishes: false,

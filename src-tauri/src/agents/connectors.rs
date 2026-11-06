@@ -160,6 +160,11 @@ fn about(service: Service) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// A service's name, e.g. `Figma`.
+pub fn service_name(service: Service) -> &'static str {
+    about(service).0
+}
+
 /// The settings a client needs for a service.
 pub fn needs(service: Service) -> &'static [&'static str] {
     match service {
@@ -242,7 +247,11 @@ pub fn library(
 
 /// Makes one harmless read for `client` and says what it found.
 pub fn test(m: &Manifest, root: &Path, service: Service, client: &str) -> Result<String, String> {
-    let client = Client::load(m, root, client)?;
+    test_client(&Client::load(m, root, client)?, service)
+}
+
+/// [`test`] with a client already loaded (from DevSpace's clients, say).
+pub fn test_client(client: &Client, service: Service) -> Result<String, String> {
     let missing: Vec<&str> = needs(service)
         .iter()
         .copied()
@@ -257,7 +266,7 @@ pub fn test(m: &Manifest, root: &Path, service: Service, client: &str) -> Result
     let setup = Setup::from_env();
     let live = Live {
         setup: &setup,
-        client: &client,
+        client,
     };
     let json = |bytes: Vec<u8>| serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
     match service {

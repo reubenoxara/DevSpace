@@ -107,6 +107,20 @@ import {
   type AccountState_Serialize,
   type ComingUp_Serialize,
   type WeekSummary_Serialize,
+  type ClientList_Serialize,
+  type ClientSummary_Serialize,
+  type ClientView_Serialize,
+  type ConnectorStatus,
+  type KeyGroup,
+  type KnownKey,
+  type ImportPlan_Serialize,
+  type ImportTarget_Serialize,
+  type ImportKey_Serialize,
+  type ImportOption_Serialize,
+  type ImportSource_Serialize,
+  type ImportChoice_Deserialize,
+  type ImportResult,
+  type KeyState,
 } from "./bindings";
 import { IpcError } from "./ipc-error";
 
@@ -156,6 +170,25 @@ export const ipc = {
     unwrap(commands.readJsonConfig(projectId, fileId)),
   saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) =>
     unwrap(commands.saveJsonConfig(projectId, fileId, version, text)),
+
+  /** DevSpace's clients: what isn't secret about each, and the shared settings. */
+  listClients: () => unwrap(commands.listClients()),
+  /** A client's settings (`null`: the shared ones); secrets as a hint at most. */
+  readClient: (name: string | null) => unwrap(commands.readClient(name)),
+  /** Fails with a `conflict` error when the file changed since `version`. */
+  saveClient: (name: string | null, version: string, changes: EnvChange[]) =>
+    unwrap(commands.saveClient(name, version, changes)),
+  newClient: (name: string) => unwrap(commands.newClient(name)),
+  renameClient: (name: string, to: string) => unwrap(commands.renameClient(name, to)),
+  /** Moves the client's file to the Trash. */
+  deleteClient: (name: string) => unwrap(commands.deleteClient(name)),
+  /** What importing from the tools' files would do; reads them, changes nothing. */
+  clientImportPlan: () => unwrap(commands.clientImportPlan()),
+  /** Picks are option ids, never values. Fails with `conflict` when a file changed. */
+  importClients: (version: string, choices: ImportChoice[]) =>
+    unwrap(commands.importClients(version, choices)),
+  testClientConnector: (name: string, service: ConnectorServiceId) =>
+    unwrap(commands.testClientConnector(name, service)),
 
   listOutputs: (projectId: string) => unwrap(commands.listOutputs(projectId)),
   readOutput: (projectId: string, id: string) => unwrap(commands.readOutput(projectId, id)),
@@ -377,6 +410,16 @@ export type ConfigEntry = ConfigEntry_Serialize;
 export type ConfigFileInfo = ConfigFileInfo_Serialize;
 export type DotenvView = DotenvView_Serialize;
 export type EnvVar = EnvVar_Serialize;
+export type ClientList = ClientList_Serialize;
+export type ClientSummary = ClientSummary_Serialize;
+export type ClientView = ClientView_Serialize;
+export type ImportPlan = ImportPlan_Serialize;
+export type ImportTarget = ImportTarget_Serialize;
+export type ImportKey = ImportKey_Serialize;
+export type ImportOption = ImportOption_Serialize;
+export type ImportSource = ImportSource_Serialize;
+export type ImportChoice = ImportChoice_Deserialize;
+export type { ConnectorStatus, KeyGroup, KnownKey, ImportResult, KeyState };
 export type JsonView = JsonView_Serialize;
 export type Outputs = Outputs_Serialize;
 export type OutputFile = OutputFile_Serialize;

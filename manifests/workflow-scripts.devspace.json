@@ -12,6 +12,7 @@
       "kind": "script",
       "description": "scripts/jira-lookup.js: finds every ticket in the chill CMS project whose summary contains \"update\", prints it and deletes it.",
       "command": ["node", "jira-lookup.js"],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "confirm": "This permanently deletes every ticket in the chill CMS project whose summary contains \"update\". It can't be undone."
     }
   ],

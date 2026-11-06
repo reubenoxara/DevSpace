@@ -16,6 +16,26 @@ export const commands = {
 	removeWorkspace: (id: number) => typedError<null, AppError>(__TAURI_INVOKE("remove_workspace", { id })),
 	listProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("list_projects")),
 	rescanProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("rescan_projects")),
+	/**  Every client with what isn't secret about it, and the shared settings. */
+	listClients: () => typedError<ClientList_Serialize, AppError>(__TAURI_INVOKE("list_clients")),
+	/**  A client's settings (`None`: the shared ones), secrets as hints only. */
+	readClient: (name: string | null) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("read_client", { name })),
+	/**  Applies changes to a client's file opened at `version`. */
+	saveClient: (name: string | null, version: string, changes: EnvChange[]) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("save_client", { name, version, changes })),
+	/**  A new client from the template. */
+	newClient: (name: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("new_client", { name })),
+	renameClient: (name: string, to: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("rename_client", { name, to })),
+	/**  Moves a client's file to the Trash. */
+	deleteClient: (name: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_client", { name })),
+	/**  What importing from the tools' files would do. Reads them, changes nothing. */
+	clientImportPlan: () => typedError<ImportPlan_Serialize, AppError>(__TAURI_INVOKE("client_import_plan")),
+	/**  Imports the chosen clients, with the sides picked where files disagree. */
+	importClients: (version: string, choices: ImportChoice_Deserialize[]) => typedError<ImportResult, AppError>(__TAURI_INVOKE("import_clients", { version, choices })),
+	/**
+	 *  The connector library's test read, with a client's settings in DevSpace's
+	 *  clients.
+	 */
+	testClientConnector: (name: string, service: ConnectorServiceId) => typedError<string, AppError>(__TAURI_INVOKE("test_client_connector", { name, service })),
 	listConfigFiles: (projectId: string) => typedError<ConfigFiles_Serialize, AppError>(__TAURI_INVOKE("list_config_files", { projectId })),
 	/**  A dotenv file's variables. Secret values are never included. */
 	readDotenv: (projectId: string, fileId: string) => typedError<DotenvView_Serialize, AppError>(__TAURI_INVOKE("read_dotenv", { projectId, fileId })),
@@ -986,12 +1006,90 @@ export type CleanupReport = {
 	foldersDeleted: number,
 };
 
+export type ClientList = ClientList_Serialize | ClientList_Deserialize;
+
+export type ClientList_Deserialize = {
+	clients: ClientSummary_Deserialize[],
+	shared: SharedSummary,
+	displayDir: string,
+};
+
+export type ClientList_Serialize = {
+	clients: ClientSummary_Serialize[],
+	shared: SharedSummary,
+	displayDir: string,
+};
+
 /**  Whether a client has what a service reads with. */
 export type ClientLogin = {
 	client: string,
 	ready: boolean,
 	/**  The settings it still needs, e.g. `FIGMA_TOKEN`. */
 	missing: string[],
+};
+
+/**  One client in the list. Only settings that aren't secret are shown. */
+export type ClientSummary = ClientSummary_Serialize | ClientSummary_Deserialize;
+
+/**  One client in the list. Only settings that aren't secret are shown. */
+export type ClientSummary_Deserialize = {
+	name: string,
+	jiraProject?: string | null,
+	/**  `REPO_DIR`, with the home folder as `~`. */
+	repo?: string | null,
+	account?: string | null,
+	connectors: ConnectorStatus[],
+};
+
+/**  One client in the list. Only settings that aren't secret are shown. */
+export type ClientSummary_Serialize = {
+	name: string,
+	jiraProject: string | null,
+	/**  `REPO_DIR`, with the home folder as `~`. */
+	repo: string | null,
+	account: string | null,
+	connectors: ConnectorStatus[],
+};
+
+/**  A client's file (or the shared settings) for its page. */
+export type ClientView = ClientView_Serialize | ClientView_Deserialize;
+
+/**  A client's file (or the shared settings) for its page. */
+export type ClientView_Deserialize = {
+	/**  `None` for the shared settings. */
+	name?: string | null,
+	version: string,
+	exists: boolean,
+	displayPath: string,
+	/**  The file's own settings, secrets as hints only. */
+	vars: EnvVar_Deserialize[],
+	/**
+	 *  Shared settings this client gets because it doesn't set them itself.
+	 *  Empty for the shared settings.
+	 */
+	inherited: EnvVar_Deserialize[],
+	groups: KeyGroup[],
+	/**  With the shared settings, for a client; the shared settings alone otherwise. */
+	connectors: ConnectorStatus[],
+};
+
+/**  A client's file (or the shared settings) for its page. */
+export type ClientView_Serialize = {
+	/**  `None` for the shared settings. */
+	name: string | null,
+	version: string,
+	exists: boolean,
+	displayPath: string,
+	/**  The file's own settings, secrets as hints only. */
+	vars: EnvVar_Serialize[],
+	/**
+	 *  Shared settings this client gets because it doesn't set them itself.
+	 *  Empty for the shared settings.
+	 */
+	inherited: EnvVar_Serialize[],
+	groups: KeyGroup[],
+	/**  With the shared settings, for a client; the shared settings alone otherwise. */
+	connectors: ConnectorStatus[],
 };
 
 /**  An enabled schedule that fires later today. */
@@ -1040,6 +1138,11 @@ export type CommandPreview_Deserialize = {
 	/**  The command that would run, or `None` while some inputs aren't valid. */
 	argv?: string[] | null,
 	env: { [key in string]: string },
+	/**
+	 *  Variables the run would take from DevSpace's clients (`envFromClients`),
+	 *  by name only: their values are read when the run starts.
+	 */
+	fromClients: string[],
 	/**  Problems keyed by input name. */
 	errors: { [key in string]: string },
 };
@@ -1048,6 +1151,11 @@ export type CommandPreview_Serialize = {
 	/**  The command that would run, or `None` while some inputs aren't valid. */
 	argv: string[] | null,
 	env: { [key in string]: string },
+	/**
+	 *  Variables the run would take from DevSpace's clients (`envFromClients`),
+	 *  by name only: their values are read when the run starts.
+	 */
+	fromClients: string[],
 	/**  Problems keyed by input name. */
 	errors: { [key in string]: string },
 };
@@ -1175,6 +1283,15 @@ export type ConnectorInfo_Serialize = {
 };
 
 export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack" | "database";
+
+/**  Whether a connector has what it reads with: booleans and key names only. */
+export type ConnectorStatus = {
+	service: ConnectorServiceId,
+	name: string,
+	ready: boolean,
+	/**  The settings it still needs, e.g. `FIGMA_TOKEN`. */
+	missing: string[],
+};
 
 /**  When a connector's read happens. */
 export type ConnectorWhen = 
@@ -1450,6 +1567,157 @@ export type HomeSummary_Serialize = {
 	setup: HomeSetup,
 };
 
+/**
+ *  What the user chose for one client (or the shared settings): the side
+ *  they picked for keys, by option id.
+ */
+export type ImportChoice = ImportChoice_Serialize | ImportChoice_Deserialize;
+
+/**
+ *  What the user chose for one client (or the shared settings): the side
+ *  they picked for keys, by option id.
+ */
+export type ImportChoice_Deserialize = {
+	name?: string | null,
+	picks?: { [key in string]: string },
+};
+
+/**
+ *  What the user chose for one client (or the shared settings): the side
+ *  they picked for keys, by option id.
+ */
+export type ImportChoice_Serialize = {
+	name: string | null,
+	picks: { [key in string]: string },
+};
+
+export type ImportKey = ImportKey_Serialize | ImportKey_Deserialize;
+
+export type ImportKey_Deserialize = {
+	key: string,
+	secret: boolean,
+	state: KeyState,
+	options: ImportOption_Deserialize[],
+	/**
+	 *  The side taken unless the user picks another: DevSpace's own value
+	 *  for a conflict, when there is one; `None` means the user must pick.
+	 */
+	defaultPick?: string | null,
+};
+
+export type ImportKey_Serialize = {
+	key: string,
+	secret: boolean,
+	state: KeyState,
+	options: ImportOption_Serialize[],
+	/**
+	 *  The side taken unless the user picks another: DevSpace's own value
+	 *  for a conflict, when there is one; `None` means the user must pick.
+	 */
+	defaultPick: string | null,
+};
+
+/**  One side of a key: a value and every file that has it. */
+export type ImportOption = ImportOption_Serialize | ImportOption_Deserialize;
+
+/**  One side of a key: a value and every file that has it. */
+export type ImportOption_Deserialize = {
+	/**  What the user picks it by: a source's id, or `devspace`. */
+	id: string,
+	/**  The files with this value (and "DevSpace's clients" for its own). */
+	from: string[],
+	/**  The value, when it isn't a secret. */
+	value?: string | null,
+	/**  For a secret: `••••` and its last four characters when it's long enough. */
+	hint?: string | null,
+	empty: boolean,
+};
+
+/**  One side of a key: a value and every file that has it. */
+export type ImportOption_Serialize = {
+	/**  What the user picks it by: a source's id, or `devspace`. */
+	id: string,
+	/**  The files with this value (and "DevSpace's clients" for its own). */
+	from: string[],
+	/**  The value, when it isn't a secret. */
+	value: string | null,
+	/**  For a secret: `••••` and its last four characters when it's long enough. */
+	hint: string | null,
+	empty: boolean,
+};
+
+export type ImportPlan = ImportPlan_Serialize | ImportPlan_Deserialize;
+
+export type ImportPlan_Deserialize = {
+	/**  Changes when any file read changes, so an import applies what was shown. */
+	version: string,
+	sources: ImportSource_Deserialize[],
+	targets: ImportTarget_Deserialize[],
+};
+
+export type ImportPlan_Serialize = {
+	/**  Changes when any file read changes, so an import applies what was shown. */
+	version: string,
+	sources: ImportSource_Serialize[],
+	targets: ImportTarget_Serialize[],
+};
+
+export type ImportResult = {
+	created: string[],
+	updated: string[],
+	shared: boolean,
+};
+
+export type ImportSource = ImportSource_Serialize | ImportSource_Deserialize;
+
+export type ImportSource_Deserialize = {
+	id: string,
+	/**  The file, with the home folder as `~`. */
+	label: string,
+	/**  The client it's for as the file spells it; `None` for shared settings. */
+	client?: string | null,
+	keys: number,
+};
+
+export type ImportSource_Serialize = {
+	id: string,
+	/**  The file, with the home folder as `~`. */
+	label: string,
+	/**  The client it's for as the file spells it; `None` for shared settings. */
+	client: string | null,
+	keys: number,
+};
+
+export type ImportTarget = ImportTarget_Serialize | ImportTarget_Deserialize;
+
+export type ImportTarget_Deserialize = {
+	/**  The client's name as it would be saved; `None` for the shared settings. */
+	name?: string | null,
+	/**  Already in DevSpace's clients. Left alone unless the user includes it. */
+	exists: boolean,
+	/**  Every spelling the files use, e.g. `Chill_FE_CMS` and `CHILL_FE_CMS`. */
+	spellings: string[],
+	/**  The source ids it's made from. */
+	sources: string[],
+	keys: ImportKey_Deserialize[],
+	/**  Why it can't be imported (a name DevSpace can't use), if it can't. */
+	problem?: string | null,
+};
+
+export type ImportTarget_Serialize = {
+	/**  The client's name as it would be saved; `None` for the shared settings. */
+	name: string | null,
+	/**  Already in DevSpace's clients. Left alone unless the user includes it. */
+	exists: boolean,
+	/**  Every spelling the files use, e.g. `Chill_FE_CMS` and `CHILL_FE_CMS`. */
+	spellings: string[],
+	/**  The source ids it's made from. */
+	sources: string[],
+	keys: ImportKey_Serialize[],
+	/**  Why it can't be imported (a name DevSpace can't use), if it can't. */
+	problem: string | null,
+};
+
 /**  One input value from the Run form. */
 export type InputValue = boolean | number | null | string | string[];
 
@@ -1520,6 +1788,26 @@ export type JsonView_Serialize = {
 	text: string | null,
 	/**  Secret-looking keys that kept the text from being sent. */
 	secretKeys: string[],
+};
+
+export type KeyGroup = {
+	id: string,
+	label: string,
+	keys: KnownKey[],
+};
+
+export type KeyState = 
+/**  Not in DevSpace's clients yet, and every file agrees: it's added. */
+"new" | 
+/**  DevSpace's clients already hold this value: nothing changes. */
+"same" | 
+/**  The files disagree, with each other or with DevSpace's clients: pick one. */
+"conflict";
+
+export type KnownKey = {
+	key: string,
+	description: string,
+	secret: boolean,
 };
 
 export type LastRun = LastRun_Serialize | LastRun_Deserialize;
@@ -3033,6 +3321,12 @@ export type Shape =
 /**  On the given days, 0 for Sunday to 6 for Saturday. */
 { kind: "days"; days: number[]; hour: number; minute: number };
 
+export type SharedSummary = {
+	exists: boolean,
+	/**  How many settings it gives every client. */
+	set: number,
+};
+
 export type ShellEnvStatus = ShellEnvStatus_Serialize | ShellEnvStatus_Deserialize;
 
 export type ShellEnvStatus_Deserialize = {
@@ -3359,6 +3653,18 @@ export type Tool_Deserialize = {
 	env?: Param_Deserialize[],
 	/**  Fixed environment variables set on every run. */
 	setEnv?: { [key in string]: string },
+	/**
+	 *  Variables to take from DevSpace's clients (Settings › Clients) at run
+	 *  time, e.g. `["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"]`: each is
+	 *  set from the shared settings, then from the run's client when the tool
+	 *  has a `client` param and that client is in DevSpace's clients. Only
+	 *  keys with a value there are set, so the tool's own `.env` still
+	 *  applies to the rest. Values are read by the runner when the run starts:
+	 *  they never reach the database, the app's window or a schedule's plist,
+	 *  and secret ones are masked in the run's output. Env inputs and
+	 *  `setEnv` win over them.
+	 */
+	envFromClients?: string[],
 	/**  The tool asks questions while it runs, so it needs the terminal. */
 	interactive?: boolean,
 	/**  When set, DevSpace shows this warning and asks before every run. */
@@ -3401,6 +3707,18 @@ export type Tool_Serialize = {
 	env: Param_Serialize[],
 	/**  Fixed environment variables set on every run. */
 	setEnv: { [key in string]: string },
+	/**
+	 *  Variables to take from DevSpace's clients (Settings › Clients) at run
+	 *  time, e.g. `["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"]`: each is
+	 *  set from the shared settings, then from the run's client when the tool
+	 *  has a `client` param and that client is in DevSpace's clients. Only
+	 *  keys with a value there are set, so the tool's own `.env` still
+	 *  applies to the rest. Values are read by the runner when the run starts:
+	 *  they never reach the database, the app's window or a schedule's plist,
+	 *  and secret ones are masked in the run's output. Env inputs and
+	 *  `setEnv` win over them.
+	 */
+	envFromClients: string[],
 	/**  The tool asks questions while it runs, so it needs the terminal. */
 	interactive: boolean,
 	/**  When set, DevSpace shows this warning and asks before every run. */

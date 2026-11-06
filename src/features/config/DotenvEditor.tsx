@@ -21,10 +21,11 @@ import { FileHeader } from "./FileHeader";
 import { useDotenv, useSaveDotenv } from "./queries";
 
 /** Matches the Rust side's idea of a secret-looking name. */
-const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|KEY/i;
+export const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|KEY|DATABASE_URL|_DSN/i;
 const VALID_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-type Edit = { kind: "set"; value: string } | { kind: "remove" };
+/** A pending change to one variable. */
+export type Edit = { kind: "set"; value: string } | { kind: "remove" };
 
 export function DotenvEditor({ projectId, fileId }: { projectId: string; fileId: string }) {
   const query = useDotenv(projectId, fileId);
@@ -266,7 +267,7 @@ function VarRow({
  * A secret is never shown, only its hint (`••••9f2c`). Replace swaps in an
  * empty password field for the new value.
  */
-function SecretValue({
+export function SecretValue({
   variable: v,
   edit,
   onEdit,
@@ -310,7 +311,7 @@ function SecretValue({
   );
 }
 
-function AddVariable({
+export function AddVariable({
   taken,
   onAdd,
 }: {

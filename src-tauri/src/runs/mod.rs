@@ -197,6 +197,8 @@ pub struct NewRun<'a> {
 pub struct RunSpec {
     pub argv: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// The run's client, from its `client` param.
+    pub client: Option<String>,
     pub cwd: PathBuf,
     pub redact_files: Vec<PathBuf>,
     pub log_path: PathBuf,
@@ -477,7 +479,7 @@ pub fn facets(conn: &Connection, project_id: Option<&str>) -> rusqlite::Result<R
 
 pub fn spec(conn: &Connection, id: &str) -> rusqlite::Result<Option<RunSpec>> {
     conn.query_row(
-        "SELECT argv_json, env_json, cwd, redact_files_json, log_path FROM runs WHERE id = ?1",
+        "SELECT argv_json, env_json, cwd, redact_files_json, log_path, client FROM runs WHERE id = ?1",
         [id],
         |row| {
             let argv: String = row.get(0)?;
@@ -489,6 +491,7 @@ pub fn spec(conn: &Connection, id: &str) -> rusqlite::Result<Option<RunSpec>> {
                 cwd: PathBuf::from(row.get::<_, String>(2)?),
                 redact_files: serde_json::from_str(&redact).unwrap_or_default(),
                 log_path: PathBuf::from(row.get::<_, String>(4)?),
+                client: row.get(5)?,
             })
         },
     )

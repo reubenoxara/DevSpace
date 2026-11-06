@@ -12,6 +12,7 @@
       "kind": "script",
       "description": "Run with a PDF when a new sprint arrives, and with Refresh during the sprint to pick up the client's status and assignee changes.",
       "command": ["node", "bau-jira-sync.js", ["--pdf", "{pdf}"], "{sync}", "{dryRun}"],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
         {
           "name": "pdf",

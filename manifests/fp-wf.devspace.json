@@ -12,6 +12,7 @@
       "kind": "script",
       "description": "Clone and sync every release with an open client ticket, or just one release.",
       "command": ["node", "wf-jira-sync.js", "{scope}", ["--release", "{release}"], "{dryRun}"],
+      "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
         {
           "name": "scope",

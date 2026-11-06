@@ -33,6 +33,9 @@ pub struct CommandPreview {
     /// The command that would run, or `None` while some inputs aren't valid.
     pub argv: Option<Vec<String>>,
     pub env: BTreeMap<String, String>,
+    /// Variables the run would take from DevSpace's clients (`envFromClients`),
+    /// by name only: their values are read when the run starts.
+    pub from_clients: Vec<String>,
     /// Problems keyed by input name.
     pub errors: BTreeMap<String, String>,
 }
@@ -50,14 +53,33 @@ pub async fn preview_command(
         app.state::<Registry>()
             .find_tool(&app.state::<Db>(), &project_id, &tool_id)?;
     Ok(match command::build(&tool, &project.clients, &inputs) {
-        Ok(built) => CommandPreview {
-            argv: Some(built.argv),
-            env: built.env,
-            errors: BTreeMap::new(),
-        },
+        Ok(built) => {
+            let client = tool
+                .params
+                .iter()
+                .find(|p| p.kind == crate::manifest::types::ParamType::Client)
+                .and_then(|p| match inputs.params.get(&p.name) {
+                    Some(command::InputValue::Text(t)) if !t.trim().is_empty() => {
+                        Some(t.trim().to_string())
+                    }
+                    _ => None,
+                });
+            let store = crate::clients::Store::in_data_dir(&app.state::<AppPaths>().data_dir);
+            CommandPreview {
+                argv: Some(built.argv),
+                from_clients: crate::clients::keys_for_run(
+                    &store,
+                    &tool.env_from_clients,
+                    client.as_deref(),
+                ),
+                env: built.env,
+                errors: BTreeMap::new(),
+            }
+        }
         Err(errors) => CommandPreview {
             argv: None,
             env: BTreeMap::new(),
+            from_clients: Vec::new(),
             errors,
         },
     })

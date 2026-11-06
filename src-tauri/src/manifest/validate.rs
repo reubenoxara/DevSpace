@@ -162,6 +162,16 @@ fn validate_tool(m: &Manifest, tool: &Tool, at: &str, issues: &mut Vec<String>) 
             issues.push(format!("{at}.setEnv: `{key}` is also an env input"));
         }
     }
+    let mut from_clients = HashSet::new();
+    for (i, key) in tool.env_from_clients.iter().enumerate() {
+        if !is_env_name(key) || key.starts_with("DEVSPACE_") {
+            issues.push(format!(
+                "{at}.envFromClients[{i}]: `{key}` isn't a valid variable name"
+            ));
+        } else if !from_clients.insert(key.as_str()) {
+            issues.push(format!("{at}.envFromClients[{i}]: `{key}` is listed twice"));
+        }
+    }
 
     validate_command(tool, at, issues);
 }
@@ -526,6 +536,29 @@ mod tests {
     #[test]
     fn accepts_a_minimal_manifest() {
         assert_eq!(issues_for(minimal()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn env_from_clients_takes_variable_names_once_each() {
+        let mut m = minimal();
+        m["tools"][0]["envFromClients"] = json!(["JIRA_EMAIL", "JIRA_API_TOKEN"]);
+        assert_eq!(issues_for(m.clone()), Vec::<String>::new());
+        m["tools"][0]["envFromClients"] = json!([
+            "jira",
+            "JIRA_EMAIL",
+            "JIRA_EMAIL",
+            "DEVSPACE_ENV_FROM_CLIENTS"
+        ]);
+        let issues = issues_for(m);
+        assert_issue(&issues, "tools[0].envFromClients[0]: `jira` isn't a valid");
+        assert_issue(
+            &issues,
+            "tools[0].envFromClients[2]: `JIRA_EMAIL` is listed twice",
+        );
+        assert_issue(
+            &issues,
+            "tools[0].envFromClients[3]: `DEVSPACE_ENV_FROM_CLIENTS`",
+        );
     }
 
     #[test]

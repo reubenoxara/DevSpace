@@ -73,6 +73,16 @@ pub fn start(
             _ => None,
         });
 
+    // Only the names of the variables to take from DevSpace's clients are
+    // recorded; the runner reads their values when the run starts.
+    let mut env = built.env.clone();
+    if !tool.env_from_clients.is_empty() {
+        env.insert(
+            super::runner::FROM_CLIENTS_ENV.into(),
+            tool.env_from_clients.join(","),
+        );
+    }
+
     let id = super::new_id();
     let run_dir = setup.runs_dir.join(&id);
     fs::create_dir_all(&run_dir)?;
@@ -91,7 +101,7 @@ pub fn start(
             inputs: &inputs,
             client: client.as_deref(),
             argv: &built.argv,
-            env: &built.env,
+            env: &env,
             cwd: &cwd,
             redact_files: &redact_files,
             interactive: tool.interactive,
