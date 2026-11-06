@@ -1,5 +1,13 @@
 import type { InputValue, Param, RunInputs } from "@/lib/ipc";
 
+/**
+ * Whether the run's report says it couldn't finish its work (its `status`
+ * field starts with `incomplete`), though the run itself may have succeeded.
+ */
+export function reportIncomplete(run: { reportStatus?: string | null }): boolean {
+  return !!run.reportStatus?.trim().toLowerCase().startsWith("incomplete");
+}
+
 /** `45s`, `2m 14s`, `1h 3m`. */
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

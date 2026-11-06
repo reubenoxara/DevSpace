@@ -141,6 +141,39 @@ pub struct Run {
     pub ended_at: Option<String>,
     /// The schedule that started it, for runs with the `schedule` trigger.
     pub schedule_id: Option<String>,
+    /// The `status` field at the top of the report a runner agent's run
+    /// kept, e.g. `complete`, or `incomplete: validators_refused`: a run can
+    /// succeed with a report that says it couldn't finish its work.
+    pub report_status: Option<String>,
+}
+
+/// Most of a kept report read for its `status` field.
+const REPORT_HEAD: u64 = 8 * 1024;
+
+/// The `status` field of the report kept beside a run's log
+/// (`runs/<id>/report.md`), never read through a symbolic link.
+pub fn report_status(log_path: &str) -> Option<String> {
+    use std::io::Read;
+    let path = Path::new(log_path)
+        .parent()?
+        .join(crate::agents::run::RUN_REPORT);
+    if !std::fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(&path)
+        .ok()?
+        .take(REPORT_HEAD)
+        .read_to_end(&mut head)
+        .ok()?;
+    crate::agents::run::report_fields(&String::from_utf8_lossy(&head))
+        .remove("status")
+        .filter(|s| !s.is_empty())
+}
+
+/// Whether a report's `status` says it couldn't finish its work.
+pub fn is_incomplete(status: &str) -> bool {
+    status.trim().to_lowercase().starts_with("incomplete")
 }
 
 /// What the app records before starting the runner.
@@ -240,6 +273,11 @@ fn row_to_run(row: &Row) -> rusqlite::Result<Run> {
         started_at: row.get(15)?,
         ended_at: row.get(16)?,
         schedule_id: row.get(17)?,
+        report_status: None,
+    })
+    .map(|mut run| {
+        run.report_status = report_status(&run.log_path);
+        run
     })
 }
 
@@ -619,6 +657,36 @@ pub fn log_paths_for_tool(
 mod tests {
     use super::*;
     use crate::db;
+
+    #[test]
+    fn reads_the_status_of_the_report_a_run_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("output.log");
+        let log = log.to_string_lossy();
+        assert_eq!(report_status(&log), None);
+        std::fs::write(
+            tmp.path().join(crate::agents::run::RUN_REPORT),
+            "status: incomplete: validators_refused\nconfirmed: 2\n\n# Audit\n",
+        )
+        .unwrap();
+        let status = report_status(&log).unwrap();
+        assert_eq!(status, "incomplete: validators_refused");
+        assert!(is_incomplete(&status));
+        assert!(!is_incomplete("complete"));
+
+        // Never through a symbolic link.
+        let other = tmp.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(
+            tmp.path().join(crate::agents::run::RUN_REPORT),
+            other.join(crate::agents::run::RUN_REPORT),
+        )
+        .unwrap();
+        assert_eq!(
+            report_status(&other.join("output.log").to_string_lossy()),
+            None
+        );
+    }
 
     pub(crate) fn new_run<'a>(
         inputs: &'a RunInputs,

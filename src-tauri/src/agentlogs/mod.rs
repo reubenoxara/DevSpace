@@ -126,12 +126,42 @@ impl ModelCall {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Refusal {
     pub tool_name: String,
     pub tool_use_id: Option<String>,
     /// The agent that made the call, when the log names it.
     pub agent: Option<usize>,
+    /// What the call was given, as far as Allow needs it (its command, path,
+    /// pattern or sub-agent type), each cut at [`INPUT_CAP`]; `null` when the
+    /// log doesn't have the call.
+    pub input: Value,
+}
+
+/// The most of a refused call's command or path kept, in bytes.
+const INPUT_CAP: usize = 4_000;
+
+/// The fields of a tool call's input a refusal keeps.
+const INPUT_FIELDS: &[&str] = &[
+    "command",
+    "file_path",
+    "path",
+    "notebook_path",
+    "pattern",
+    "subagent_type",
+    "url",
+    "query",
+];
+
+/// A tool call's input with only the fields a refusal keeps.
+fn refusal_input(input: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for key in INPUT_FIELDS {
+        if let Some(v) = input[*key].as_str() {
+            out.insert((*key).to_string(), Value::from(cap(v, INPUT_CAP)));
+        }
+    }
+    Value::Object(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +250,25 @@ pub fn estimate_errors(session: &Session, chars_per_token: f64) -> Vec<f64> {
 
 /// Reads a whole log, or as much of one as has been written. Lines that aren't
 /// JSON, and types and fields this doesn't know, are skipped.
+impl Session {
+    /// Every refused call, once each, as a run keeps them for Allow:
+    /// `{tool, input, agent}`, `agent` naming the sub-agent that made it (its
+    /// role, e.g. `devspace-agent:research`), absent for the main agent. As
+    /// many as [`Session::refusals`], so the run's numbers agree.
+    pub fn refused_calls(&self) -> Vec<Value> {
+        self.refusals
+            .iter()
+            .map(|r| {
+                let mut call = serde_json::json!({ "tool": r.tool_name, "input": r.input });
+                if let Some(a) = r.agent.filter(|a| *a > 0) {
+                    call["agent"] = Value::from(self.agents[a].role.clone());
+                }
+                call
+            })
+            .collect()
+    }
+}
+
 pub fn parse(text: &str) -> Session {
     let mut parser = Parser::new();
     for line in text.lines() {
@@ -237,6 +286,8 @@ struct Parser {
     /// Message ids already counted: each content block repeats its usage.
     seen_messages: HashSet<String>,
     seen_refusals: HashSet<String>,
+    /// Each tool call's input as a refusal keeps it, by id.
+    inputs: HashMap<String, Value>,
 }
 
 impl Parser {
@@ -261,6 +312,7 @@ impl Parser {
             tool_by_id: HashMap::new(),
             seen_messages: HashSet::new(),
             seen_refusals: HashSet::new(),
+            inputs: HashMap::new(),
         }
     }
 
@@ -311,7 +363,7 @@ impl Parser {
                 }
             }
             Some("permission_denied") => {
-                self.refusal(&v["tool_name"], &v["tool_use_id"]);
+                self.refusal(&v["tool_name"], &v["tool_use_id"], &Value::Null);
             }
             // A background agent's result arrives here, not as a tool result.
             Some("task_notification") => {
@@ -366,6 +418,7 @@ impl Parser {
                     agent.added.own += input.to_string().len();
                     agent.tool_calls += 1;
                     if let Some(id) = block["id"].as_str() {
+                        self.inputs.insert(id.to_string(), refusal_input(input));
                         agent.tools.push(ToolCall {
                             id: id.to_string(),
                             name: name.to_string(),
@@ -408,8 +461,9 @@ impl Parser {
             match block["type"].as_str() {
                 Some("text") => self.passed_in(i, block["text"].as_str().unwrap_or_default()),
                 Some("tool_result") => {
-                    if denied_agent_type(block).is_some() {
-                        self.refusal(&Value::from("Agent"), &block["tool_use_id"]);
+                    if let Some(t) = denied_agent_type(block) {
+                        let input = serde_json::json!({ "subagent_type": t });
+                        self.refusal(&Value::from("Agent"), &block["tool_use_id"], &input);
                     }
                     let n = result_chars(&block["content"]);
                     let id = block["tool_use_id"].as_str();
@@ -441,7 +495,8 @@ impl Parser {
 
     fn result(&mut self, v: &Value) {
         for denial in v["permission_denials"].as_array().into_iter().flatten() {
-            self.refusal(&denial["tool_name"], &denial["tool_use_id"]);
+            let input = refusal_input(&denial["tool_input"]);
+            self.refusal(&denial["tool_name"], &denial["tool_use_id"], &input);
         }
         self.session.result = Some(SessionResult {
             cost_usd: v["total_cost_usd"].as_f64(),
@@ -512,8 +567,9 @@ impl Parser {
     }
 
     /// Records a refusal once, though the log reports it as it happens and
-    /// again in the result.
-    fn refusal(&mut self, tool_name: &Value, tool_use_id: &Value) {
+    /// again in a result (each result lists the denials since the one
+    /// before). `input` stands in when the log doesn't have the call.
+    fn refusal(&mut self, tool_name: &Value, tool_use_id: &Value, input: &Value) {
         let tool_use_id = text(tool_use_id);
         if let Some(id) = &tool_use_id
             && !self.seen_refusals.insert(id.clone())
@@ -527,10 +583,18 @@ impl Parser {
         if let Some((a, t)) = call {
             self.session.agents[a].tools[t].refused = true;
         }
+        let kept = tool_use_id.as_ref().and_then(|id| self.inputs.get(id));
+        let input = match kept {
+            Some(v) if v.as_object().is_some_and(|o| !o.is_empty()) => v.clone(),
+            _ if input.as_object().is_some_and(|o| !o.is_empty()) => input.clone(),
+            Some(v) => v.clone(),
+            None => Value::Null,
+        };
         self.session.refusals.push(Refusal {
             tool_name: text(tool_name).unwrap_or_default(),
             tool_use_id,
             agent: call.map(|(a, _)| a),
+            input,
         });
     }
 }
@@ -633,6 +697,8 @@ mod tests {
     const SUBAGENTS: &str = include_str!("../../tests/fixtures/agentlogs/subagents.jsonl");
     const REFUSALS: &str = include_str!("../../tests/fixtures/agentlogs/refusals.jsonl");
     const CUT_OFF: &str = include_str!("../../tests/fixtures/agentlogs/cut-off.jsonl");
+    const SUBAGENT_REFUSALS: &str =
+        include_str!("../../tests/fixtures/agentlogs/subagent-refusals.jsonl");
 
     /// A round ratio for the fixture tests, so their sums are easy to follow.
     const RATIO: f64 = 2.5;
@@ -743,6 +809,37 @@ mod tests {
                 resets_at: Some(1_762_200_000),
             }]
         );
+    }
+
+    /// A sub-agent's refusals are only in the log as they happen; a result
+    /// lists each denial since the result before. Each counts once, with what
+    /// it ran and which sub-agent ran it.
+    #[test]
+    fn keeps_every_refusal_with_its_call_and_sub_agent() {
+        let s = parse(SUBAGENT_REFUSALS);
+        let calls = s.refused_calls();
+        assert_eq!(calls.len(), s.refusals.len());
+        assert_eq!(calls.len(), 5, "{calls:#?}");
+        let git = r#"git -C "/data/worktrees/audit/acme" log --oneline -5"#;
+        assert_eq!(calls[0]["tool"], "Bash");
+        assert_eq!(calls[0]["input"]["command"], git);
+        assert_eq!(calls[0]["agent"], "devspace-agent:research");
+        assert!(
+            calls[0]["input"].get("description").is_none(),
+            "only what Allow needs"
+        );
+        assert_eq!(calls[1]["agent"], "devspace-agent:research");
+        assert_eq!(
+            calls[2]["input"]["command"],
+            "node /data/out/.plugins-1/kit/skills/audit/validate.cjs findings.json"
+        );
+        assert!(calls[2].get("agent").is_none(), "the main agent's");
+        assert_eq!(calls[3]["tool"], "Agent");
+        assert_eq!(calls[3]["input"]["subagent_type"], "Explore");
+        // Only in a result: its input comes from there.
+        assert_eq!(calls[4]["tool"], "Read");
+        assert_eq!(calls[4]["input"]["file_path"], "/etc/hosts");
+        assert!(s.agents[1].tools.iter().all(|t| t.refused));
     }
 
     /// Claude Code refuses a sub-agent its rules deny with an error result,

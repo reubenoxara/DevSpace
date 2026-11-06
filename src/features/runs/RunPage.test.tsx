@@ -165,13 +165,19 @@ describe("A run of DevSpace's own agent", () => {
         {
           tool: "Bash",
           detail: "cd src; wc -l *",
+          count: 3,
+          agents: ["main", "devspace-agent:research"],
           offers: [{ rule: "Bash(wc:*)", allowed: false, caution: null }],
+          script: null,
           locked: null,
         },
         {
           tool: "Read",
           detail: "~/Agents/jira-pickup/clients/acme.env",
+          count: 1,
+          agents: ["main"],
           offers: [],
+          script: null,
           locked: "Secret files are never readable, whatever is allowed.",
         },
       ],
@@ -181,8 +187,12 @@ describe("A run of DevSpace's own agent", () => {
     ipc.saveAgentFiles.mockImplementation(async () => files);
     renderApp(`/runs/${RUN_ID}`);
 
-    await user.click(await screen.findByRole("tab", { name: /Refused/ }));
+    // The tab counts every refusal, as the session's header does.
+    await user.click(await screen.findByRole("tab", { name: "Refused 4" }));
     const list = screen.getByRole("region", { name: "Refused calls" });
+    expect(list).toHaveTextContent("4 calls were refused, 2 different ones");
+    expect(within(list).getByLabelText("Refused 3 times")).toBeInTheDocument();
+    expect(list).toHaveTextContent("By main agent, research");
     expect(list).toHaveTextContent("Secret files are never readable");
     expect(within(list).getAllByRole("button", { name: /Allow/ })).toHaveLength(1);
 
@@ -192,6 +202,50 @@ describe("A run of DevSpace's own agent", () => {
     expect([projectId, agentId]).toEqual(["agents", "bug-triage"]);
     expect(changes[0]).toMatchObject({ path: "agent.json", version: "1-100" });
     expect(JSON.parse(changes[0].text!).extraTools).toEqual(["Bash(wc:*)"]);
+  });
+
+  it("ticks a refused plugin script rather than allowing its interpreter", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    ipc.runRefusals.mockResolvedValue({
+      projectId: "agents",
+      agentId: "bug-triage",
+      agentName: "Bug triage",
+      refused: [
+        {
+          tool: "Bash",
+          detail: "node /a/out/.plugins-7/kit/skills/tdd/check.cjs out.json",
+          count: 2,
+          agents: ["main"],
+          offers: [],
+          script: { plugin: "kit", id: "skills/tdd/check.cjs", ticked: false },
+          locked: null,
+        },
+      ],
+    });
+    const files = makeAgentFiles();
+    const withKit = { ...files, def: { ...files.def!, plugins: [{ name: "kit" }] } };
+    ipc.agentFiles.mockResolvedValue(withKit);
+    ipc.saveAgentFiles.mockImplementation(async () => withKit);
+    renderApp(`/runs/${RUN_ID}`);
+
+    await user.click(await screen.findByRole("tab", { name: "Refused 2" }));
+    const list = screen.getByRole("region", { name: "Refused calls" });
+    await user.click(within(list).getByRole("button", { name: "Tick skills/tdd/check.cjs" }));
+    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
+    const changes = ipc.saveAgentFiles.mock.calls[0][2];
+    expect(JSON.parse(changes[0].text!).plugins).toEqual([
+      { name: "kit", tools: ["skills/tdd/check.cjs"] },
+    ]);
+  });
+
+  it("says when a run succeeded but its report is incomplete", async () => {
+    ipc.getRun.mockResolvedValue(
+      agentRun({ ...ended, reportStatus: "incomplete: validators_refused" }),
+    );
+    renderApp(`/runs/${RUN_ID}`);
+    const note = await screen.findByText("· report incomplete");
+    expect(note.parentElement).toHaveTextContent("Bug triageSucceeded· report incomplete");
   });
 
   it("compares the run with the last attempt on the same ticket", async () => {

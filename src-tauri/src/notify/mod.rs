@@ -104,6 +104,12 @@ pub fn message(run: &Run, schedule_name: Option<&str>) -> Message {
             Some(code) => format!("It exited with code {code}. Click to see its log."),
             None => "Click to see its log.".to_string(),
         })
+    } else if let Some(status) = run
+        .report_status
+        .as_deref()
+        .filter(|s| crate::runs::is_incomplete(s))
+    {
+        format!("Its report says {status}. Click to see what it couldn't do.")
     } else {
         "Click to see its output.".to_string()
     };
@@ -238,6 +244,7 @@ mod tests {
             started_at: None,
             ended_at: None,
             schedule_id: Some("s1".into()),
+            report_status: None,
         }
     }
 
@@ -293,6 +300,15 @@ mod tests {
         let m = message(&run(RunStatus::Succeeded, Trigger::Tray), None);
         assert_eq!(m.title, "Pick up tickets succeeded");
         assert_eq!(m.subtitle.as_deref(), Some("FP_BAU · From the menu bar"));
+        assert_eq!(m.body, "Click to see its output.");
+
+        let mut r = run(RunStatus::Succeeded, Trigger::Manual);
+        r.report_status = Some("incomplete: validators_refused".into());
+        let m = message(&r, None);
+        assert_eq!(
+            m.body,
+            "Its report says incomplete: validators_refused. Click to see what it couldn't do."
+        );
     }
 
     #[test]

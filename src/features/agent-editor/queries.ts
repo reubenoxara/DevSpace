@@ -150,6 +150,41 @@ export function useAllowTool(projectId: string, agentId: string, runId: string) 
   });
 }
 
+/**
+ * Ticks a plugin's script for an agent (its `plugins[].tools`), so its next
+ * run may run it by its exact path; against agent.json as it is now.
+ */
+export function useTickPluginScript(projectId: string, agentId: string, runId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ plugin, id }: { plugin: string; id: string }) => {
+      const files = await ipc.agentFiles(projectId, agentId);
+      const json = files.files.find((f) => f.path === "agent.json");
+      if (!files.def || !json) {
+        throw new Error("agent.json was edited outside DevSpace: tick the script there.");
+      }
+      const use = files.def.plugins.find((p) => p.name === plugin);
+      if (!use) throw new Error(`The agent doesn't use ${plugin} any more.`);
+      if (use.tools?.includes(id)) return files;
+      const plugins = files.def.plugins.map((p) =>
+        p.name === plugin ? { ...p, tools: [...(p.tools ?? []), id] } : p,
+      );
+      return ipc.saveAgentFiles(projectId, agentId, [
+        {
+          path: "agent.json",
+          version: json.version,
+          text: formatAgentJson({ ...files.def, plugins }),
+        },
+      ]);
+    },
+    onSuccess: (files) => {
+      client.setQueryData(agentFileKeys.files(projectId, agentId), files);
+      void client.invalidateQueries({ queryKey: refusalKeys.run(runId) });
+      void client.invalidateQueries({ queryKey: pluginKeys.library(projectId) });
+    },
+  });
+}
+
 export const toolKeys = {
   library: (projectId: string) => ["tools", projectId] as const,
 };

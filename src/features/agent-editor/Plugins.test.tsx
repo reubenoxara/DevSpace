@@ -91,18 +91,28 @@ describe("Plugin library", () => {
 
   it("shows what a plugin holds, what never loads, and updates it after a diff", async () => {
     const user = userEvent.setup();
-    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    const plugin = makePlugin();
+    plugin.contents!.scripts[0].tickedBy = ["bug-triage"];
+    ipc.pluginLibrary.mockResolvedValue(library([plugin]));
     ipc.checkPluginUpdate.mockResolvedValue({
       current: makePlugin().commit,
       latest: LATEST,
       commits: 2,
       diff: "diff --git a/skills/tdd/SKILL.md b/skills/tdd/SKILL.md\n--- a/skills/tdd/SKILL.md\n+++ b/skills/tdd/SKILL.md\n@@ -1 +1 @@\n-Old\n+New",
       truncated: false,
+      changedScripts: ["skills/tdd/check.cjs", "skills/tdd/check.test.cjs"],
     });
     ipc.updatePlugin.mockResolvedValue(library([makePlugin({ commit: LATEST })]));
     renderApp("/agents");
 
+    // Tests aren't counted as scripts.
+    expect(await screen.findByText("2 skills · 1 sub-agent · 1 script")).toBeInTheDocument();
     await user.click(await screen.findByRole("link", { name: /kit/ }));
+    const scripts = await screen.findByRole("region", { name: "Scripts" });
+    expect(scripts).toHaveTextContent("check.cjsnode · tdd");
+    expect(scripts).toHaveTextContent("Run `node check.cjs` on the findings.");
+    expect(scripts).toHaveTextContent("Ticked by bug-triage");
+    expect(within(scripts).getByText("Test")).toBeInTheDocument();
     const skills = await screen.findByRole("region", { name: "Skills" });
     expect(within(skills).getByText("tdd")).toBeInTheDocument();
     expect(
@@ -114,6 +124,10 @@ describe("Plugin library", () => {
     const dialog = await screen.findByRole("dialog", { name: "Updates to kit" });
     expect(dialog).toHaveTextContent("2 commits changed the plugin since 0123456");
     expect(within(dialog).getByLabelText("Diff")).toHaveTextContent("+New");
+    // Only the changed scripts an agent ticks are called out.
+    const changed = within(dialog).getByRole("alert", { name: "Ticked scripts that change" });
+    expect(changed).toHaveTextContent("skills/tdd/check.cjs ticked by bug-triage");
+    expect(changed).not.toHaveTextContent("check.test.cjs");
     await user.click(within(dialog).getByRole("button", { name: "Update to fedcba9" }));
     await waitFor(() => expect(ipc.updatePlugin).toHaveBeenCalledWith("agents", "kit", LATEST));
   });
@@ -213,6 +227,18 @@ describe("Agent tab's plugins", () => {
             ],
             agents: [],
             commands: [],
+            scripts: ["validate-findings", "validate-coverage-ledger"].flatMap((name) =>
+              [false, true].map((test) => ({
+                id: `skills/security-audit/${name}${test ? ".test" : ""}.cjs`,
+                skill: "security-audit",
+                file: `${name}${test ? ".test" : ""}.cjs`,
+                source: `skills/security-audit/${name}${test ? ".test" : ""}.cjs`,
+                interpreter: "node",
+                test,
+                mentions: [],
+                tickedBy: [],
+              })),
+            ),
             notLoaded: [],
           },
         }),
@@ -222,6 +248,7 @@ describe("Agent tab's plugins", () => {
 
     const nav = await screen.findByRole("navigation", { name: "Agent files" });
     await user.click(within(nav).getByRole("button", { name: /Plugins/ }));
+    expect(await screen.findByText("1 skill · 2 scripts · 2 roles")).toBeInTheDocument();
     const toName = await screen.findByRole("region", { name: "Sub-agents to name" });
     expect(within(toName).getByText("research")).toBeInTheDocument();
     expect(within(toName).getByText("Started by security-audit")).toBeInTheDocument();
@@ -232,6 +259,25 @@ describe("Agent tab's plugins", () => {
     const skills = within(plugin).getByRole("group", { name: "Skills" });
     await user.click(within(skills).getByRole("checkbox", { name: /security-audit/ }));
     expect(plugin).toHaveTextContent("Starts research, general, Explore (Claude Code's)");
+
+    // Its two validators, not their tests, which stay out of the way.
+    const scripts = within(plugin).getByRole("group", { name: "Scripts" });
+    expect(
+      within(scripts).queryByRole("checkbox", {
+        name: "Run skills/security-audit/validate-findings.test.cjs",
+      }),
+    ).not.toBeInTheDocument();
+    for (const name of ["validate-findings", "validate-coverage-ledger"]) {
+      await user.click(
+        within(scripts).getByRole("checkbox", { name: `Run skills/security-audit/${name}.cjs` }),
+      );
+    }
+    await user.click(within(scripts).getByRole("button", { name: /Show 2 tests/ }));
+    expect(
+      within(scripts).getByRole("checkbox", {
+        name: "Run skills/security-audit/validate-findings.test.cjs",
+      }),
+    ).not.toBeChecked();
 
     const again = screen.getByRole("region", { name: "Sub-agents to name" });
     await user.click(within(again).getByRole("button", { name: "Add 2 sub-agents" }));
@@ -249,6 +295,16 @@ describe("Agent tab's plugins", () => {
     const changes: { path: string; text: string | null }[] = ipc.saveAgentFiles.mock.calls[0][2];
     expect(JSON.parse(changes.find((c) => c.path === "agent.json")!.text!)).toMatchObject({
       onlyNamedSubagents: true,
+      plugins: [
+        {
+          name: "security-audit-skill",
+          only: ["skills/security-audit"],
+          tools: [
+            "skills/security-audit/validate-findings.cjs",
+            "skills/security-audit/validate-coverage-ledger.cjs",
+          ],
+        },
+      ],
     });
     const research = changes.find((c) => c.path === "subagents/research.md")!.text!;
     expect(research).toContain("name: research\n");

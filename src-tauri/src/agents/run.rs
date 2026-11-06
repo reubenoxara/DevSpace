@@ -58,6 +58,7 @@ pub(super) const READ_ONLY_TOOLS: &[&str] = &[
     "Bash(git blame:*)",
     "Bash(git status:*)",
     "Bash(git grep:*)",
+    "Bash(git ls-files:*)",
     "Bash(git --no-pager log:*)",
     "Bash(git --no-pager show:*)",
     "Bash(git --no-pager diff:*)",
@@ -475,13 +476,38 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     if !def.plugins.is_empty() {
         let pins = super::plugins::read_pins(&root).map_err(|e| e.to_string())?;
         let mut loaded = Vec::new();
+        let mut scripts = Vec::new();
         for usage in &def.plugins {
             let dir = library.join(&usage.name);
-            let n = super::plugins::build_for_run(&setup.plugins, &pins, usage, &dir)?;
-            loaded.push(format!("{} ({n})", usage.name));
+            let built = super::plugins::build_for_run(&setup.plugins, &pins, usage, &dir)?;
+            loaded.push(format!("{} ({})", usage.name, built.items));
+            scripts.extend(built.scripts.into_iter().map(|s| (usage.name.clone(), s)));
             plugin_dirs.push(dir);
         }
         say(out, format!("Plugins: {}", loaded.join(", ")));
+        // The scripts it ticked: allowed by this run's exact path and their
+        // interpreter, written fresh every run like the library's tools.
+        if !scripts.is_empty() {
+            let skill = plugin.join("skills").join(&agent.id).join("SKILL.md");
+            let mut text = fs::read_to_string(&skill).map_err(|e| e.to_string())?;
+            text.push_str(&super::plugins::scripts_section(&scripts));
+            fs::write(&skill, text).map_err(|e| e.to_string())?;
+            for (_, s) in &scripts {
+                allowed.push(',');
+                allowed.push_str(&s.rule());
+            }
+            say(
+                out,
+                format!(
+                    "Plugin scripts: {}",
+                    scripts
+                        .iter()
+                        .map(|(p, s)| format!("{p}/{}", s.id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
     }
     if def.only_named_subagents {
         say(
@@ -509,7 +535,15 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         );
         Some(mcp_file.as_path())
     };
-    let settings = settings(def, &deny, &cwd, &client.sandbox_domains);
+    // git reads that name the worktree (`git -C <worktree> log`), which the
+    // prefix rules above don't match: by this run's exact path, and only
+    // what's already allowed in it.
+    let git_rules = if repo.is_some() {
+        worktree_git_rules(&allowed, &cwd)
+    } else {
+        Vec::new()
+    };
+    let settings = settings(def, &deny, &cwd, &client.sandbox_domains, &git_rules);
     fs::write(
         &settings_file,
         serde_json::to_string_pretty(&settings).unwrap_or_default(),
@@ -594,6 +628,15 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             format!("  report would go to {}", crate::paths::tilde(&report)),
         );
         say(out, format!("  tools: {allowed}"));
+        if !git_rules.is_empty() {
+            say(
+                out,
+                format!(
+                    "  git in the worktree: {} rules by its path",
+                    git_rules.len()
+                ),
+            );
+        }
         drop(lock);
         return Ok(0);
     }
@@ -694,8 +737,14 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     } else {
         say(out, "\nNo report was written.".into());
     }
-    if !outcome.refusals.is_empty() {
-        let n = outcome.refusals.len();
+    // Every refusal in the session, the sub-agents' too, with which made it:
+    // the same count the run's header shows. The result's own list (the main
+    // agent's, once per call) stands in when the log can't be read.
+    let refusals = fs::read_to_string(&log)
+        .map(|text| crate::agentlogs::parse(&text).refused_calls())
+        .unwrap_or_else(|_| outcome.refusals.clone());
+    if !refusals.is_empty() {
+        let n = refusals.len();
         say(
             out,
             format!(
@@ -705,7 +754,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             ),
         );
         if let Some(dir) = &setup.run_dir {
-            let _ = keep_refusals(&outcome.refusals, dir);
+            let _ = keep_refusals(&refusals, dir);
         }
     }
     // The runner pauses the account's queued runs until it resets.
@@ -1330,8 +1379,42 @@ pub fn deny_paths(m: &Manifest, root: &Path) -> Vec<String> {
     paths
 }
 
-/// Claude Code's settings for the run.
-pub fn settings(def: &AgentDef, deny: &[String], cwd: &Path, extra_domains: &[String]) -> Value {
+/// `git -C <worktree> …` forms of the allowed git rules (`Bash(git log:*)`
+/// → `Bash(git -C "<worktree>" log:*)`), quoted and not, so an agent or
+/// sub-agent that names the folder it already works in isn't refused. They
+/// allow nothing the plain rules don't: the folder is the run's own worktree.
+pub fn worktree_git_rules(allowed: &str, wt: &Path) -> Vec<String> {
+    let wt = wt.to_string_lossy();
+    let mut rules = Vec::new();
+    for rule in allowed.split(',') {
+        let Some(rest) = rule
+            .strip_prefix("Bash(git ")
+            .and_then(|r| r.strip_suffix(":*)"))
+        else {
+            continue;
+        };
+        if rest.starts_with("-C") || rest.contains(['"', '\'', '(', ')']) {
+            continue;
+        }
+        for path in [format!("\"{wt}\""), format!("'{wt}'"), wt.to_string()] {
+            let r = format!("Bash(git -C {path} {rest}:*)");
+            if !rules.contains(&r) {
+                rules.push(r);
+            }
+        }
+    }
+    rules
+}
+
+/// Claude Code's settings for the run. `allow` adds rules that can't travel
+/// in `--allowedTools`, such as ones with quotes in them.
+pub fn settings(
+    def: &AgentDef,
+    deny: &[String],
+    cwd: &Path,
+    extra_domains: &[String],
+    allow: &[String],
+) -> Value {
     let read_rule = |p: &String| {
         let p = if p.ends_with("/accounts") {
             format!("{p}/**")
@@ -1365,7 +1448,7 @@ pub fn settings(def: &AgentDef, deny: &[String], cwd: &Path, extra_domains: &[St
             "filesystem": { "denyRead": deny, "allowWrite": ["~/.npm"] },
             "network": { "strictAllowlist": true, "allowedDomains": domains },
         },
-        "permissions": { "deny": rules },
+        "permissions": { "allow": allow, "deny": rules },
     })
 }
 
@@ -1782,13 +1865,15 @@ impl LogLines {
                 self.outcome.is_error = v["is_error"].as_bool().unwrap_or(false);
                 self.outcome.cost = v["total_cost_usd"].as_f64();
                 self.outcome.turns = v["num_turns"].as_u64();
-                self.outcome.refusals = v["permission_denials"]
+                // Each result lists the denials since the one before.
+                let denials: Vec<Value> = v["permission_denials"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .map(|d| json!({ "tool": d["tool_name"], "input": d["tool_input"] }))
                     .chain(self.refused_agents.drain(..))
                     .collect();
+                self.outcome.refusals.extend(denials);
             }
             _ => {}
         }
@@ -2416,6 +2501,49 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         assert!(out.contains("Dry run"), "{out}");
         assert!(read(&w, "claude-args").is_empty());
         assert!(w.dir.join("worktrees/triage/acme__shop-DE-1").is_dir());
+        // git reads that name the worktree: 10 read rules, each quoted three ways.
+        assert!(
+            out.contains("git in the worktree: 30 rules by its path"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn allows_git_reads_that_name_the_worktree() {
+        let wt = Path::new("/Users/me/Library/Application Support/DevSpace/worktrees/audit/acme");
+        let def: AgentDef = serde_json::from_str(
+            r#"{"name":"Audit","extraTools":["Bash(git shortlog:*)","Bash(git -C /elsewhere log:*)"]}"#,
+        )
+        .unwrap();
+        let rules = worktree_git_rules(&allowed_tools(&def, &[]), wt);
+        let p = wt.display();
+        for want in [
+            format!(r#"Bash(git -C "{p}" log:*)"#),
+            format!("Bash(git -C '{p}' show:*)"),
+            format!("Bash(git -C {p} diff:*)"),
+            format!(r#"Bash(git -C "{p}" blame:*)"#),
+            format!(r#"Bash(git -C "{p}" status:*)"#),
+            format!(r#"Bash(git -C "{p}" grep:*)"#),
+            format!(r#"Bash(git -C "{p}" ls-files:*)"#),
+            format!(r#"Bash(git -C "{p}" --no-pager log:*)"#),
+            // Allowed since a run: the worktree form comes with it.
+            format!(r#"Bash(git -C "{p}" shortlog:*)"#),
+        ] {
+            assert!(rules.contains(&want), "{want} not in {rules:#?}");
+        }
+        assert!(!rules.iter().any(|r| r.contains("elsewhere")));
+        assert!(!rules.iter().any(|r| r.contains(" commit:")), "read-only");
+        // An agent that edits gets its git writes in the worktree too, as it
+        // already has them there without naming it.
+        let edit: AgentDef =
+            serde_json::from_str(r#"{"name":"Fix","permissions":"edit"}"#).unwrap();
+        assert!(
+            worktree_git_rules(&allowed_tools(&edit, &[]), wt)
+                .contains(&format!(r#"Bash(git -C "{p}" commit:*)"#))
+        );
+        // They travel in the settings file, where quotes are safe.
+        let s = settings(&def, &[], wt, &[], &rules);
+        assert_eq!(s["permissions"]["allow"], json!(rules));
     }
 
     #[test]
@@ -2485,7 +2613,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
     #[test]
     fn loads_only_the_ticked_parts_of_a_pinned_plugin() {
         let w = world(
-            r#"{"name":"Triage","plugins":[{"name":"kit","only":["skills/tdd","agents/reviewer"]}]}"#,
+            r#"{"name":"Triage","plugins":[{"name":"kit","only":["skills/tdd","agents/reviewer"],"tools":["skills/tdd/check.cjs"]}]}"#,
         );
         let commit = "c".repeat(40);
         fs::write(
@@ -2499,7 +2627,9 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
                 ".claude-plugin/plugin.json",
                 r#"{"name":"kit","hooks":"./hooks/hooks.json"}"#,
             ),
-            ("skills/tdd/SKILL.md", "Test first."),
+            ("skills/tdd/SKILL.md", "Test first, then run check.cjs."),
+            ("skills/tdd/check.cjs", "'use strict';"),
+            ("skills/tdd/check.test.cjs", "test"),
             ("skills/babysit/SKILL.md", "Watch CI."),
             ("agents/reviewer.md", "Review."),
             ("hooks/hooks.json", "{}"),
@@ -2520,6 +2650,26 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         assert!(files.contains("./agents/reviewer.md"));
         assert!(!files.contains("babysit"));
         assert!(!files.contains("hooks"));
+
+        // Its ticked script: allowed by this run's exact path with node, and
+        // named in its skill; the test beside it isn't allowed.
+        assert!(
+            out.contains("Plugin scripts: kit/skills/tdd/check.cjs"),
+            "{out}"
+        );
+        let lines: Vec<&str> = claude.lines().collect();
+        let allowed = lines[lines.iter().position(|l| *l == "--allowedTools").unwrap() + 1];
+        let rule = allowed
+            .split(',')
+            .find(|r| r.ends_with("/kit/skills/tdd/check.cjs:*)"))
+            .expect("the script is allowed");
+        assert!(rule.starts_with("Bash(node /"), "{rule}");
+        assert!(rule.contains("/agents/triage/out/.plugins-"), "{rule}");
+        assert!(!allowed.contains("check.test.cjs"));
+        assert!(!allowed.split(',').any(|r| r == "Bash(node:*)"));
+        let skill = read(&w, "skill.md");
+        assert!(skill.contains("## Scripts from plugins"), "{skill}");
+        assert!(skill.contains("/kit/skills/tdd/check.cjs` (kit, skills/tdd/check.cjs)"));
         // The run's copy is gone afterwards; the store is untouched.
         assert!(
             !fs::read_dir(w.dir.join("agents/triage/out"))
@@ -2528,6 +2678,17 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
                 .any(|e| e.file_name().to_string_lossy().starts_with(".plugins-"))
         );
         assert!(kit.join("hooks/hooks.json").is_file());
+
+        // A script the plugin doesn't have stops the run before it starts.
+        let agent_json = w.dir.join("agents/triage/agent.json");
+        fs::write(
+            &agent_json,
+            r#"{"name":"Triage","plugins":[{"name":"kit","tools":["skills/tdd/gone.cjs"]}]}"#,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let err = run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap_err();
+        assert!(err.contains("has no script `skills/tdd/gone.cjs`"), "{err}");
 
         // A plugin that isn't in the library stops the run before it starts.
         fs::write(w.dir.join("agents/plugins.json"), r#"{"plugins":[]}"#).unwrap();

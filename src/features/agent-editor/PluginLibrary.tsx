@@ -18,7 +18,7 @@ import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast-store";
 import { DiffView } from "@/features/outputs/DiffView";
-import { ipc, type PluginItem, type Project, type SpottedRole } from "@/lib/ipc";
+import { ipc, type PluginItem, type PluginScript, type Project, type SpottedRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { pluginCounts, pluginPath, plural, shortCommit as short } from "./model";
 import {
@@ -365,6 +365,7 @@ export function PluginPage() {
               <ItemList title="Skills" items={plugin.contents.skills} />
               <ItemList title="Sub-agents" items={plugin.contents.agents} />
               <ItemList title="Commands" items={plugin.contents.commands} />
+              <ScriptList scripts={plugin.contents.scripts} />
               <section aria-label="Never loaded" className="flex flex-col gap-2">
                 <h2 className="flex items-center gap-2 text-sm font-medium text-fg">
                   <Lock className="size-3.5" strokeWidth={1.5} />
@@ -393,6 +394,10 @@ export function PluginPage() {
           </DialogHeader>
           {check.data && check.data.latest !== check.data.current && (
             <DialogBody className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto">
+              <ChangedScripts
+                changed={check.data.changedScripts}
+                scripts={plugin.contents?.scripts ?? []}
+              />
               {check.data.diff ? (
                 <DiffView diff={check.data.diff} />
               ) : (
@@ -484,6 +489,72 @@ function ItemList({ title, items }: { title: string; items: PluginItem[] }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** A plugin's scripts: what runs each, what its skill says of it, and who ticks it. */
+function ScriptList({ scripts }: { scripts: PluginScript[] }) {
+  if (scripts.length === 0) return null;
+  return (
+    <section aria-label="Scripts" className="flex flex-col gap-2">
+      <h2 className="text-sm font-medium text-fg">
+        Scripts <span className="text-fg-subtle">{scripts.length}</span>
+      </h2>
+      <p className="text-sm text-fg-muted">
+        An agent that ticks one in its Plugins may run it, by its exact path with its interpreter,
+        inside its sandbox. DevSpace never runs them.
+      </p>
+      <ul className="divide-y divide-border rounded-md border border-border bg-bg-subtle">
+        {scripts.map((s) => (
+          <li key={s.id} className="flex flex-col gap-1 px-4 py-2.5">
+            <span className="flex flex-wrap items-baseline gap-2">
+              <span className="font-mono text-[13px] text-fg">{s.file}</span>
+              <span className="font-mono text-xs text-fg-subtle">
+                {s.interpreter} · {s.skill}
+              </span>
+              {s.test && <Badge>Test</Badge>}
+            </span>
+            {s.mentions.map((m) => (
+              <span key={m} className="line-clamp-2 text-sm text-fg-muted">
+                {m}
+              </span>
+            ))}
+            {s.tickedBy.length > 0 && (
+              <span className="text-xs text-fg-muted">
+                Ticked by <span className="font-mono text-fg">{s.tickedBy.join(", ")}</span>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The ticked scripts an update changes, called out above its diff. */
+function ChangedScripts({ changed, scripts }: { changed: string[]; scripts: PluginScript[] }) {
+  const ticked = scripts.filter((s) => changed.includes(s.id) && s.tickedBy.length > 0);
+  if (ticked.length === 0) return null;
+  return (
+    <div
+      role="alert"
+      aria-label="Ticked scripts that change"
+      className="flex flex-col gap-1 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-sm"
+    >
+      <span className="flex items-center gap-2 text-fg">
+        <CircleAlert className="size-4 text-warning" strokeWidth={1.5} />
+        {ticked.length === 1 ? "A script agents run changes" : "Scripts agents run change"}: read{" "}
+        {ticked.length === 1 ? "it" : "them"} in the diff before updating.
+      </span>
+      <ul className="flex flex-col gap-0.5 pl-6 text-xs">
+        {ticked.map((s) => (
+          <li key={s.id}>
+            <span className="font-mono text-fg">{s.id}</span>{" "}
+            <span className="text-fg-muted">ticked by {s.tickedBy.join(", ")}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

@@ -15,7 +15,8 @@ use crate::agentlogs::sessions::AgentSession;
 #[serde(rename_all = "camelCase")]
 pub struct Use {
     /// What was used: `tool:Read`, `mcp:jira_issue`, `file:routes.sh` (a
-    /// custom tool), `skill:pstack:interrogate`, `subagent:devspace-agent:checker`.
+    /// custom tool), `script:kit/skills/audit/check.cjs` (a plugin's script),
+    /// `skill:pstack:interrogate`, `subagent:devspace-agent:checker`.
     pub key: String,
     pub calls: u32,
     pub refused: u32,
@@ -70,6 +71,11 @@ pub fn uses(session: &Session) -> Vec<Use> {
                 && let Some(file) = custom_tool(&t.summary)
             {
                 add(format!("file:{file}"), t.refused);
+            }
+            if t.name == "Bash"
+                && let Some((plugin, id)) = super::allow::plugin_script(&t.summary)
+            {
+                add(format!("script:{plugin}/{id}"), t.refused);
             }
             add(key, t.refused);
         }
@@ -159,6 +165,12 @@ mod tests {
             None,
         );
         log += &tool("t8", "Grep", json!({ "pattern": "total" }), Some("t7"));
+        log += &tool(
+            "t9",
+            "Bash",
+            json!({ "command": "node /x/out/.plugins-3/kit/skills/audit/check.cjs out.json" }),
+            None,
+        );
         log += &line(json!({
             "type": "result", "is_error": false, "num_turns": 4, "total_cost_usd": 0.3,
             "permission_denials": [{ "tool_name": "Bash", "tool_use_id": "t5", "tool_input": { "command": "wc -l a.ts" } }]
@@ -171,7 +183,8 @@ mod tests {
                 .map(|u| (u.calls, u.refused))
         };
         assert_eq!(get("tool:Read"), Some((2, 0)));
-        assert_eq!(get("tool:Bash"), Some((2, 1)));
+        assert_eq!(get("tool:Bash"), Some((3, 1)));
+        assert_eq!(get("script:kit/skills/audit/check.cjs"), Some((1, 0)));
         assert_eq!(get("mcp:jira_issue"), Some((1, 0)));
         assert_eq!(get("file:routes.sh"), Some((1, 0)));
         assert_eq!(get("skill:pstack:interrogate"), Some((1, 0)));

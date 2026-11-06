@@ -7,6 +7,7 @@ import type {
   PluginInfo,
   PluginUse,
   Project,
+  RunRefusals,
   SpottedRole,
   VersionFile,
   PairView,
@@ -65,7 +66,11 @@ export function formatAgentJson(def: AgentDef): string {
   if (def.plugins?.length) {
     fields.push([
       "plugins",
-      def.plugins.map((p) => (p.only ? { name: p.name, only: p.only } : { name: p.name })),
+      def.plugins.map((p) => ({
+        name: p.name,
+        ...(p.only ? { only: p.only } : {}),
+        ...(p.tools?.length ? { tools: p.tools } : {}),
+      })),
     ]);
   }
   if (def.onlyNamedSubagents) fields.push(["onlyNamedSubagents", true]);
@@ -277,6 +282,10 @@ export function withPlugin(plugins: PluginUse[], name: string, on: boolean): Plu
   return on ? [...rest, { name }] : rest;
 }
 
+/** A plugin's use with its ticked scripts kept, when it has any. */
+const withScripts = (use: PluginUse, rest: Omit<PluginUse, "tools">): PluginUse =>
+  use.tools?.length ? { ...rest, tools: use.tools } : rest;
+
 /** `plugins` with the whole of `name` used, or only what's ticked (nothing yet). */
 export function setPluginEverything(
   plugins: PluginUse[],
@@ -284,8 +293,32 @@ export function setPluginEverything(
   everything: boolean,
 ): PluginUse[] {
   return plugins.map((p) =>
-    p.name !== name ? p : everything ? { name: p.name } : { name: p.name, only: [] },
+    p.name !== name
+      ? p
+      : withScripts(p, everything ? { name: p.name } : { name: p.name, only: [] }),
   );
+}
+
+/** `plugins` with one of `plugin`'s scripts ticked or not, in the plugin's order. */
+export function togglePluginScript(
+  plugins: PluginUse[],
+  plugin: PluginInfo,
+  id: string,
+  on: boolean,
+): PluginUse[] {
+  return plugins.map((p) => {
+    if (p.name !== plugin.name) return p;
+    const now = new Set(p.tools ?? []);
+    if (on) now.add(id);
+    else now.delete(id);
+    const order = (plugin.contents?.scripts ?? []).map((s) => s.id);
+    const tools = [
+      ...order.filter((i) => now.has(i)),
+      ...[...now].filter((i) => !order.includes(i)),
+    ];
+    const rest: PluginUse = p.only ? { name: p.name, only: p.only } : { name: p.name };
+    return tools.length ? { ...rest, tools } : rest;
+  });
 }
 
 /** `plugins` with one item of `name` ticked or not, in the plugin's order. */
@@ -301,7 +334,7 @@ export function togglePluginItem(
     const now = new Set(p.only ?? all);
     if (on) now.add(id);
     else now.delete(id);
-    return { name: p.name, only: all.filter((i) => now.has(i)) };
+    return withScripts(p, { name: p.name, only: all.filter((i) => now.has(i)) });
   });
 }
 
@@ -531,17 +564,63 @@ export const shortCommit = (commit: string) => commit.slice(0, 7);
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "12 skills · 2 sub-agents · 1 command". */
+/**
+ * The sub-agent roles a plugin's items start that it doesn't define itself
+ * and Claude Code doesn't have: ones for the agent to fill. Each once.
+ */
+export function pluginRoles(plugin: PluginInfo): SpottedRole[] {
+  const c = plugin.contents;
+  if (!c) return [];
+  const out: SpottedRole[] = [];
+  for (const item of [...c.skills, ...c.agents, ...c.commands]) {
+    for (const role of item.roles) {
+      const file = roleFileName(role.name);
+      if (role.kind !== "unnamed" || !file) continue;
+      if (!out.some((r) => roleFileName(r.name) === file)) out.push(role);
+    }
+  }
+  return out;
+}
+
+/** "1 skill · 2 scripts · 2 roles": tests aren't counted as scripts. */
 export function pluginCounts(plugin: PluginInfo): string {
   const c = plugin.contents;
   if (!c) return "";
+  const scripts = c.scripts.filter((s) => !s.test).length;
+  const roles = pluginRoles(plugin).length;
   return [
     c.skills.length && plural(c.skills.length, "skill", "skills"),
     c.agents.length && plural(c.agents.length, "sub-agent", "sub-agents"),
     c.commands.length && plural(c.commands.length, "command", "commands"),
+    scripts && plural(scripts, "script", "scripts"),
+    roles && plural(roles, "role", "roles"),
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * Each role the agent's plugins start, with the agent's sub-agent that fills
+ * it (by file name), or `null` when none does yet.
+ */
+export function pluginRoleSlots(
+  plugin: PluginInfo | undefined,
+  use: PluginUse,
+  subagents: string[],
+): { role: SpottedRole; item: string; filledBy: string | null }[] {
+  const c = plugin?.contents;
+  if (!c) return [];
+  const out: { role: SpottedRole; item: string; filledBy: string | null }[] = [];
+  for (const item of [...c.skills, ...c.agents, ...c.commands]) {
+    if (use.only && !use.only.includes(item.id)) continue;
+    for (const role of item.roles) {
+      const file = roleFileName(role.name);
+      if (role.kind !== "unnamed" || !file) continue;
+      if (out.some((r) => roleFileName(r.role.name) === file)) continue;
+      out.push({ role, item: item.name, filledBy: subagents.includes(file) ? file : null });
+    }
+  }
+  return out;
 }
 
 /** The agent's own files, which a version can put back. */
@@ -669,3 +748,8 @@ export function blindOrder<T extends { agentId: string }>(seed: string, items: T
 
 export const evaluationPath = (projectId: string, id: string) =>
   `/agents/${encodeURIComponent(projectId)}/evaluations/${encodeURIComponent(id)}`;
+
+/** How many calls a run had refused, counting each time a command was tried. */
+export function refusedCount(refusals: RunRefusals | null | undefined): number {
+  return (refusals?.refused ?? []).reduce((n, r) => n + r.count, 0);
+}

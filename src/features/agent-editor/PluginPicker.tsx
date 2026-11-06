@@ -1,18 +1,21 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
 import { CircleAlert, Lock } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import type { PluginInfo, PluginItem, PluginUse, SpottedRole } from "@/lib/ipc";
+import type { PluginInfo, PluginItem, PluginScript, PluginUse, SpottedRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
   pluginCounts,
   pluginPath,
+  plural,
   rolesToName,
   setPluginEverything,
   togglePluginItem,
+  togglePluginScript,
   withPlugin,
 } from "./model";
 import { ItemRoles, ItemWarnings } from "./PluginLibrary";
@@ -43,8 +46,8 @@ export function PluginPicker({
     <section aria-label="Plugins" className="flex max-w-[720px] flex-col gap-4">
       <p className="text-sm text-fg-muted">
         Plugins from the library on the <Link to="/agents">Agents</Link> page. A run gets only the
-        skills, sub-agents and commands ticked here, from the pinned version; hooks and MCP servers
-        never load.
+        skills, sub-agents and commands ticked here, from the pinned version, and may run only the
+        scripts ticked here; hooks and MCP servers never load.
       </p>
       {roles.length > 0 && <RolesToName roles={roles} onName={onNameRoles} />}
       {library.isPending ? (
@@ -65,6 +68,7 @@ export function PluginPicker({
             onUse={(on) => onChange(withPlugin(value, plugin.name, on))}
             onEverything={(all) => onChange(setPluginEverything(value, plugin.name, all))}
             onItem={(id, on) => onChange(togglePluginItem(value, plugin, id, on))}
+            onScript={(id, on) => onChange(togglePluginScript(value, plugin, id, on))}
           />
         ))
       )}
@@ -94,6 +98,7 @@ function PluginChoice({
   onUse,
   onEverything,
   onItem,
+  onScript,
 }: {
   projectId: string;
   plugin: PluginInfo;
@@ -101,6 +106,7 @@ function PluginChoice({
   onUse: (on: boolean) => void;
   onEverything: (all: boolean) => void;
   onItem: (id: string, on: boolean) => void;
+  onScript: (id: string, on: boolean) => void;
 }) {
   const useId_ = useId();
   const allId = useId();
@@ -166,6 +172,7 @@ function PluginChoice({
               <ItemGroup title="Commands" items={c.commands} usage={usage} onItem={onItem} />
             </>
           )}
+          <ScriptGroup scripts={c.scripts} usage={usage} onScript={onScript} />
           {c.notLoaded.length > 0 && (
             <p className="flex items-center gap-1.5 text-xs text-fg-subtle">
               <Lock className="size-3" strokeWidth={1.5} />
@@ -174,6 +181,108 @@ function PluginChoice({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A plugin's scripts the agent may run, each allowed by its exact path in the
+ * run's copy. Tests are listed only when asked for, and never ticked for you.
+ */
+function ScriptGroup({
+  scripts,
+  usage,
+  onScript,
+}: {
+  scripts: PluginScript[];
+  usage: PluginUse;
+  onScript: (id: string, on: boolean) => void;
+}) {
+  const ticked = usage.tools ?? [];
+  const [showTests, setShowTests] = useState(() =>
+    scripts.some((s) => s.test && ticked.includes(s.id)),
+  );
+  const missing = ticked.filter((id) => !scripts.some((s) => s.id === id));
+  const tests = scripts.filter((s) => s.test);
+  const shown = scripts.filter((s) => !s.test || showTests);
+  if (scripts.length === 0 && missing.length === 0) return null;
+  return (
+    <div role="group" aria-label="Scripts" className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-fg-subtle">Scripts</span>
+      <span className="text-xs text-fg-muted">
+        Ticked scripts run inside the agent's sandbox, allowed by their exact path with their
+        interpreter. DevSpace never runs them itself.
+      </span>
+      {shown.map((script) => (
+        <ScriptChoice
+          key={script.id}
+          script={script}
+          checked={ticked.includes(script.id)}
+          onChange={(on) => onScript(script.id, on)}
+        />
+      ))}
+      {tests.length > 0 && !showTests && (
+        <button
+          type="button"
+          onClick={() => setShowTests(true)}
+          className="focus-ring self-start rounded-sm text-xs text-fg-muted hover:text-fg"
+        >
+          Show {plural(tests.length, "test", "tests")}, not offered by default
+        </button>
+      )}
+      {missing.map((id) => (
+        <div
+          key={id}
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-sm border border-warning/40 bg-warning/5 px-3 py-2 text-xs"
+        >
+          <span className="flex items-center gap-2">
+            <CircleAlert className="size-3.5 text-warning" strokeWidth={1.5} />
+            <span className="font-mono">{id}</span> isn't in this plugin any more, so runs won't
+            start.
+          </span>
+          <Button size="sm" onClick={() => onScript(id, false)}>
+            Untick it
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ScriptChoice({
+  script,
+  checked,
+  onChange,
+}: {
+  script: PluginScript;
+  checked: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <Checkbox
+        id={id}
+        checked={checked}
+        onCheckedChange={(on) => onChange(on === true)}
+        className="mt-0.5"
+        aria-label={`Run ${script.id}`}
+      />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <label htmlFor={id} className="flex items-baseline gap-2">
+          <span className="font-mono text-[13px] text-fg">{script.file}</span>
+          <span className="font-mono text-xs text-fg-subtle">
+            {script.interpreter} · {script.skill}
+          </span>
+          {script.test && <Badge>Test</Badge>}
+        </label>
+        {script.mentions[0] && (
+          <span className="truncate text-xs text-fg-muted" title={script.mentions.join("\n")}>
+            {script.mentions[0]}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

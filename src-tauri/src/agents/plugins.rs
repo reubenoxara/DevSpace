@@ -13,10 +13,14 @@
 //!   and commands the agent ticked, with a plugin.json of its own. A plugin's
 //!   hooks, MCP and LSP servers are never copied, so they never load. Symbolic
 //!   links are never followed or copied.
+//! - Scripts in a skill's folder (`validate-findings.cjs`) are listed; the ones
+//!   an agent ticks (`plugins[].tools`) are allowed in its runs by the run
+//!   copy's exact path and their interpreter, and run inside the agent's
+//!   sandbox. DevSpace itself never runs them.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -88,6 +92,11 @@ pub struct PluginUse {
     /// `agents/code-reviewer`; the whole plugin when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Vec<String>>,
+    /// Scripts in its skills' folders the agent may run, by their path in the
+    /// plugin as a run gets it, e.g. `skills/security-audit/validate-findings.cjs`.
+    /// Each is allowed by that run's exact path with its interpreter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
 }
 
 /// A plugin as the library shows it.
@@ -109,8 +118,36 @@ pub struct PluginContents {
     pub skills: Vec<PluginItem>,
     pub agents: Vec<PluginItem>,
     pub commands: Vec<PluginItem>,
+    /// Scripts in its skills' folders, which agents can tick to run.
+    pub scripts: Vec<PluginScript>,
     /// What the plugin has that never loads: hooks, MCP servers…
     pub not_loaded: Vec<String>,
+}
+
+/// A script in a skill's folder, e.g. the security-audit skill's
+/// `validate-findings.cjs`. Never run by DevSpace: an agent that ticks it runs
+/// it inside its own sandbox.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginScript {
+    /// Its path in the plugin as a run gets it, which `agent.json` names:
+    /// `skills/security-audit/validate-findings.cjs`.
+    pub id: String,
+    /// The skill whose folder holds it.
+    pub skill: String,
+    /// Its path in the skill's folder: `validate-findings.cjs`, `scripts/check.py`.
+    pub file: String,
+    /// Its path in the plugin's own folder, to match it in an update's diff.
+    pub source: String,
+    /// What runs it, from its `#!` line or its extension: `node`, `python3`, `bash`…
+    pub interpreter: String,
+    /// A test (`*.test.*`, `*.spec.*`, in a `tests` folder): listed, but not
+    /// offered by default.
+    pub test: bool,
+    /// The lines of its skill's text that name it, so it's clear what it's for.
+    pub mentions: Vec<String>,
+    /// The agents that tick it (filled in by the library command).
+    pub ticked_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -175,6 +212,8 @@ pub struct PluginUpdate {
     /// What changed in the plugin's folder, as a unified diff.
     pub diff: String,
     pub truncated: bool,
+    /// Scripts (by id) whose file the update changes.
+    pub changed_scripts: Vec<String>,
 }
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -771,12 +810,39 @@ pub fn check_update(root: &Path, git: &Git, name: &str) -> PluginResult<PluginUp
         }
         diff.truncate(end);
     }
+    let changed = git.in_cache(
+        &cache,
+        &["diff", "--name-only", &pin.commit, &latest, "--", path],
+    )?;
+    let changed: BTreeSet<String> = String::from_utf8_lossy(&changed)
+        .lines()
+        .map(String::from)
+        .collect();
+    let dir = store_dir(&git.store, pin);
+    let changed_scripts = if dir.is_dir() {
+        contents(&dir, is_skills_repo(pin, &dir))
+            .scripts
+            .into_iter()
+            .filter(|s| {
+                let in_repo = if pin.path == "." {
+                    s.source.clone()
+                } else {
+                    format!("{}/{}", pin.path, s.source)
+                };
+                changed.contains(&in_repo)
+            })
+            .map(|s| s.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
     Ok(PluginUpdate {
         current: pin.commit.clone(),
         commits: String::from_utf8_lossy(&count).trim().parse().unwrap_or(0),
         latest,
         diff,
         truncated,
+        changed_scripts,
     })
 }
 
@@ -1115,6 +1181,164 @@ fn item(kind: &str, name: &str, file: &Path) -> PluginItem {
     }
 }
 
+/// Deepest a script can be in its skill's folder (`scripts/lib/x.py`), and
+/// most listed from one skill.
+const SCRIPT_DEPTH: usize = 3;
+const MAX_SCRIPTS: usize = 60;
+
+/// Interpreters a script can name in its `#!` line.
+const INTERPRETERS: &[&str] = &["node", "python3", "bash", "sh", "zsh", "ruby", "perl"];
+
+/// What runs a script: its `#!` line's program when it's one DevSpace knows
+/// (`#!/usr/bin/env node`, `#!/bin/bash`), else its extension's.
+pub fn interpreter(file: &str, first_line: &str) -> Option<String> {
+    if let Some(shebang) = first_line.strip_prefix("#!") {
+        let mut words = shebang.split_whitespace();
+        let mut program = words.next().unwrap_or_default().rsplit('/').next();
+        if program == Some("env") {
+            program = words.find(|w| !w.starts_with('-'));
+        }
+        let program = match program {
+            Some("python") => Some("python3"),
+            p => p,
+        };
+        if let Some(p) = program.filter(|p| INTERPRETERS.contains(p)) {
+            return Some(p.to_string());
+        }
+    }
+    let ext = file.rsplit_once('.').map(|(_, e)| e)?;
+    let program = match ext {
+        "js" | "mjs" | "cjs" => "node",
+        "py" => "python3",
+        "sh" => "sh",
+        "bash" => "bash",
+        "zsh" => "zsh",
+        "rb" => "ruby",
+        "pl" => "perl",
+        _ => return None,
+    };
+    Some(program.to_string())
+}
+
+/// Whether a script is a test: `*.test.*`, `*.spec.*`, `test_*.py`, or in a
+/// `test`, `tests` or `__tests__` folder.
+pub fn is_test_script(file: &str) -> bool {
+    let (folders, name) = file.rsplit_once('/').unwrap_or(("", file));
+    name.contains(".test.")
+        || name.contains(".spec.")
+        || name.starts_with("test_")
+        || folders
+            .split('/')
+            .any(|f| matches!(f, "test" | "tests" | "__tests__"))
+}
+
+/// The scripts in a skill's folder (`dir`, inside the plugin's `root`): real
+/// files with a tool library extension, never through a symbolic link, a
+/// hidden folder or `node_modules`, with what the skill's text says of them.
+fn skill_scripts(root: &Path, skill: &str, dir: &Path) -> Vec<PluginScript> {
+    fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path())))
+            .filter(|(name, _)| !name.starts_with('.') && name != "node_modules")
+            .collect();
+        paths.sort();
+        for (name, path) in paths {
+            if out.len() >= MAX_SCRIPTS {
+                return;
+            }
+            let file = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            let ext = name.rsplit_once('.').map(|(_, e)| e);
+            if is_real_file(&path) && ext.is_some_and(|e| super::tools::EXTENSIONS.contains(&e)) {
+                out.push((file, path));
+            } else if depth < SCRIPT_DEPTH && is_real_dir(&path) {
+                walk(&path, &file, depth + 1, out);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dir, "", 1, &mut files);
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let texts = skill_texts(dir);
+    let in_plugin = dir
+        .strip_prefix(root)
+        .ok()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| format!("{}/", p.to_string_lossy()))
+        .unwrap_or_default();
+    files
+        .into_iter()
+        .filter_map(|(file, path)| {
+            let mut head = String::new();
+            let _ = fs::File::open(&path).and_then(|f| f.take(512).read_to_string(&mut head));
+            let first = head.lines().next().unwrap_or_default();
+            let interpreter = interpreter(&file, first)?;
+            Some(PluginScript {
+                id: format!("skills/{skill}/{file}"),
+                skill: skill.to_string(),
+                source: format!("{in_plugin}{file}"),
+                interpreter,
+                test: is_test_script(&file),
+                mentions: mentions(&texts, &file),
+                ticked_by: Vec::new(),
+                file,
+            })
+        })
+        .collect()
+}
+
+/// Up to three lines of `texts` naming `file` (by its file name), tidied.
+fn mentions(texts: &[String], file: &str) -> Vec<String> {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let mut found: Vec<String> = Vec::new();
+    for line in texts.iter().flat_map(|t| t.lines()) {
+        if !line.contains(name) {
+            continue;
+        }
+        let tidy: String = line
+            .trim()
+            .trim_start_matches(['-', '*', '#', '>', ' '])
+            .chars()
+            .take(200)
+            .collect();
+        if !tidy.is_empty() && !found.contains(&tidy) {
+            found.push(tidy);
+        }
+        if found.len() == 3 {
+            break;
+        }
+    }
+    found
+}
+
+/// Marks each script with the agents that tick it.
+pub fn mark_ticked(plugins: &mut [PluginInfo], agents: &[super::Found]) {
+    for p in plugins {
+        let Some(c) = &mut p.contents else { continue };
+        for s in &mut c.scripts {
+            s.ticked_by = agents
+                .iter()
+                .filter(|a| {
+                    a.def
+                        .plugins
+                        .iter()
+                        .any(|u| u.name == p.pin.name && u.tools.contains(&s.id))
+                })
+                .map(|a| a.id.clone())
+                .collect();
+        }
+    }
+}
+
 /// What a downloaded plugin holds, and what of it never loads. `skills_repo`:
 /// a repository of plain skills (`is_skills_repo`).
 pub fn contents(dir: &Path, skills_repo: bool) -> PluginContents {
@@ -1132,8 +1356,13 @@ pub fn contents(dir: &Path, skills_repo: bool) -> PluginContents {
     if !manifest["outputStyles"].is_null() || dir.join("output-styles").exists() {
         not_loaded.push("Output styles".to_string());
     }
+    let skills = skill_dirs(dir, &manifest, skills_repo);
     PluginContents {
-        skills: skill_dirs(dir, &manifest, skills_repo)
+        scripts: skills
+            .iter()
+            .flat_map(|(n, d)| skill_scripts(dir, n, d))
+            .collect(),
+        skills: skills
             .iter()
             .map(|(n, d)| item("skills", n, &d.join("SKILL.md")))
             .collect(),
@@ -1192,14 +1421,46 @@ fn copy_tree(from: &Path, to: &Path, depth: usize) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A plugin's script as a run gets it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunScript {
+    /// `skills/security-audit/validate-findings.cjs`.
+    pub id: String,
+    /// Its absolute path in the run's copy: the only way it's allowed.
+    pub path: PathBuf,
+    pub interpreter: String,
+}
+
+impl RunScript {
+    /// The Bash rule that allows exactly this script with its interpreter.
+    pub fn rule(&self) -> String {
+        format!("Bash({} {}:*)", self.interpreter, self.path.display())
+    }
+
+    /// How the agent runs it.
+    pub fn command(&self) -> String {
+        format!("{} {}", self.interpreter, self.path.display())
+    }
+}
+
+/// What a run's copy of a plugin holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Built {
+    /// Skills, sub-agents and commands.
+    pub items: usize,
+    /// The scripts the agent ticked.
+    pub scripts: Vec<RunScript>,
+}
+
 /// Builds the copy a run loads: the ticked skills, sub-agents and commands of
-/// a pinned plugin, with a plugin.json naming nothing else.
+/// a pinned plugin, with a plugin.json naming nothing else, and the ticked
+/// scripts (copied on their own when their skill isn't loaded).
 pub fn build_for_run(
     store: &Path,
     pins: &[Pin],
     usage: &PluginUse,
     dest: &Path,
-) -> Result<usize, String> {
+) -> Result<Built, String> {
     let pin = pins
         .iter()
         .find(|p| p.name == usage.name)
@@ -1226,6 +1487,30 @@ pub fn build_for_run(
             if !known {
                 return Err(format!("Plugin `{}` has no `{id}`.", pin.name));
             }
+        }
+    }
+    let scripts: Vec<(PluginScript, PathBuf)> = if usage.tools.is_empty() {
+        Vec::new()
+    } else {
+        skills
+            .iter()
+            .flat_map(|(n, d)| {
+                skill_scripts(&src, n, d)
+                    .into_iter()
+                    .map(|s| {
+                        let from = d.join(&s.file);
+                        (s, from)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    for id in &usage.tools {
+        if !scripts.iter().any(|(s, _)| s.id == *id) {
+            return Err(format!(
+                "Plugin `{}` has no script `{id}`: untick it in the agent's Plugins.",
+                pin.name
+            ));
         }
     }
     let wanted = |id: String| usage.only.as_ref().is_none_or(|o| o.contains(&id));
@@ -1258,7 +1543,41 @@ pub fn build_for_run(
             }
         }
     }
-    Ok(n)
+    let mut ticked = Vec::new();
+    for (script, from) in scripts {
+        if !usage.tools.contains(&script.id) {
+            continue;
+        }
+        let path = dest.join(&script.id);
+        if !is_real_file(&path) {
+            fs::create_dir_all(path.parent().unwrap_or(dest)).map_err(io)?;
+            fs::copy(&from, &path).map_err(io)?;
+        }
+        ticked.push(RunScript {
+            id: script.id,
+            path,
+            interpreter: script.interpreter,
+        });
+    }
+    Ok(Built {
+        items: n,
+        scripts: ticked,
+    })
+}
+
+/// The part of the agent's skill that names the plugins' scripts it may run.
+pub fn scripts_section(scripts: &[(String, RunScript)]) -> String {
+    let mut s = String::from(
+        "\n\n## Scripts from plugins\n\nThese scripts from your plugins' skills are allowed. Run each with Bash exactly as written here, by its full path and with this interpreter (not after `cd`, and not through another program); other ways of running them are refused.\n\n",
+    );
+    for (plugin, script) in scripts {
+        s.push_str(&format!(
+            "- `{}` ({plugin}, {})\n",
+            script.command(),
+            script.id
+        ));
+    }
+    s
 }
 
 #[cfg(test)]
@@ -1294,6 +1613,7 @@ mod tests {
             "---\nname: tdd\ndescription: Test first.\n---\nWrite a test.\n",
         );
         write(&dir.join("skills/tdd/refs/notes.md"), "notes");
+        write(&dir.join("skills/tdd/check.js"), "console.log(1);\n");
         write(
             &dir.join("skills/babysit/SKILL.md"),
             "---\ndescription: Watch CI.\n---\nRun `gh pr checks` then ScheduleWakeup.\n",
@@ -1343,9 +1663,12 @@ mod tests {
         let all = PluginUse {
             name: "kit".into(),
             only: None,
+            tools: Vec::new(),
         };
         assert_eq!(
-            build_for_run(&store, std::slice::from_ref(&pin), &all, &dest).unwrap(),
+            build_for_run(&store, std::slice::from_ref(&pin), &all, &dest)
+                .unwrap()
+                .items,
             5
         );
         let manifest: Value = serde_json::from_str(
@@ -1365,9 +1688,12 @@ mod tests {
         let some = PluginUse {
             name: "kit".into(),
             only: Some(vec!["skills/tdd".into(), "agents/reviewer".into()]),
+            tools: Vec::new(),
         };
         assert_eq!(
-            build_for_run(&store, std::slice::from_ref(&pin), &some, &dest).unwrap(),
+            build_for_run(&store, std::slice::from_ref(&pin), &some, &dest)
+                .unwrap()
+                .items,
             2
         );
         assert!(!dest.join("skills/babysit").exists());
@@ -1376,11 +1702,13 @@ mod tests {
         let unknown = PluginUse {
             name: "kit".into(),
             only: Some(vec!["skills/nope".into()]),
+            tools: Vec::new(),
         };
         assert!(build_for_run(&store, std::slice::from_ref(&pin), &unknown, &dest).is_err());
         let missing = PluginUse {
             name: "other".into(),
             only: None,
+            tools: Vec::new(),
         };
         assert!(build_for_run(&store, &[pin], &missing, &dest).is_err());
     }
@@ -1497,9 +1825,14 @@ mod tests {
             &origin.join("plugins/kit/skills/tdd/SKILL.md"),
             "Changed.\n",
         );
+        write(
+            &origin.join("plugins/kit/skills/tdd/check.js"),
+            "console.log(2);\n",
+        );
         git(&origin, &["commit", "-qam", "two"]);
         let up = check_update(&root, &g, "kit").unwrap();
         assert_eq!(up.commits, 1);
+        assert_eq!(up.changed_scripts, ["skills/tdd/check.js"]);
         assert!(up.diff.contains("+Changed."));
         assert_ne!(up.latest, pin.commit);
         let moved = update(&root, &g, "kit", &up.latest).unwrap();
@@ -1714,8 +2047,12 @@ mod tests {
         let some = PluginUse {
             name: pin.name.clone(),
             only: Some(vec!["skills/security-audit".into()]),
+            tools: Vec::new(),
         };
-        assert_eq!(build_for_run(&store, &[pin], &some, &dest).unwrap(), 1);
+        assert_eq!(
+            build_for_run(&store, &[pin], &some, &dest).unwrap().items,
+            1
+        );
         assert!(dest.join("skills/security-audit/HUNTING.md").is_file());
         assert!(dest.join("skills/security-audit/check.cjs").is_file());
         assert!(!dest.join("README.md").exists());
@@ -1725,6 +2062,197 @@ mod tests {
         git(&origin, &["commit", "-qm", "two"]);
         let err = g.candidates("acme/security-audit-skill").unwrap_err();
         assert!(err.to_string().contains("no Claude Code plugin or skills"));
+    }
+
+    #[test]
+    fn knows_what_runs_a_script() {
+        assert_eq!(
+            interpreter("a.cjs", "'use strict';").as_deref(),
+            Some("node")
+        );
+        assert_eq!(interpreter("a.py", "").as_deref(), Some("python3"));
+        assert_eq!(
+            interpreter("a.js", "#!/usr/bin/env -S node --no-warnings").as_deref(),
+            Some("node")
+        );
+        assert_eq!(
+            interpreter("a", "#!/usr/bin/python").as_deref(),
+            Some("python3")
+        );
+        assert_eq!(interpreter("a.sh", "#!/bin/bash").as_deref(), Some("bash"));
+        // A program DevSpace doesn't know falls back to the extension.
+        assert_eq!(
+            interpreter("a.sh", "#!/usr/local/bin/fish").as_deref(),
+            Some("sh")
+        );
+        assert_eq!(interpreter("a.json", ""), None);
+        for test in [
+            "a.test.cjs",
+            "a.spec.js",
+            "test_a.py",
+            "tests/a.sh",
+            "x/__tests__/a.js",
+        ] {
+            assert!(is_test_script(test), "{test}");
+        }
+        assert!(!is_test_script("validate-findings.cjs"));
+        assert!(!is_test_script("attest.js"));
+    }
+
+    #[test]
+    fn lists_the_scripts_in_a_skills_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write(
+            &dir.join("skills/audit/SKILL.md"),
+            "---\nname: audit\n---\n- Check the findings with `node validate-findings.cjs out.json`.\nThen run validate-coverage.py on the ledger.\n",
+        );
+        write(
+            &dir.join("skills/audit/validate-findings.cjs"),
+            "'use strict';\n",
+        );
+        write(
+            &dir.join("skills/audit/validate-findings.test.cjs"),
+            "test\n",
+        );
+        write(
+            &dir.join("skills/audit/validate-coverage.py"),
+            "#!/usr/bin/env python3\n",
+        );
+        write(
+            &dir.join("skills/audit/scripts/check.sh"),
+            "#!/usr/bin/env bash\n",
+        );
+        write(&dir.join("skills/audit/scripts/run"), "#!/bin/sh\n");
+        write(&dir.join("skills/audit/report-schema.json"), "{}");
+        write(&dir.join("skills/audit/node_modules/x/index.js"), "");
+        write(&dir.join("skills/audit/.cache/x.js"), "");
+        symlink("/etc/hosts", dir.join("skills/audit/linked.js")).unwrap();
+        symlink(
+            dir.join("skills/audit/scripts"),
+            dir.join("skills/audit/more"),
+        )
+        .unwrap();
+
+        let c = contents(dir, false);
+        let got: Vec<(&str, &str, bool)> = c
+            .scripts
+            .iter()
+            .map(|s| (s.id.as_str(), s.interpreter.as_str(), s.test))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("skills/audit/scripts/check.sh", "bash", false),
+                ("skills/audit/validate-coverage.py", "python3", false),
+                ("skills/audit/validate-findings.cjs", "node", false),
+                ("skills/audit/validate-findings.test.cjs", "node", true),
+            ]
+        );
+        let findings = &c.scripts[2];
+        assert_eq!(findings.skill, "audit");
+        assert_eq!(findings.file, "validate-findings.cjs");
+        assert_eq!(findings.source, "skills/audit/validate-findings.cjs");
+        assert_eq!(
+            findings.mentions,
+            ["Check the findings with `node validate-findings.cjs out.json`."]
+        );
+        assert_eq!(
+            c.scripts[1].mentions,
+            ["Then run validate-coverage.py on the ledger."]
+        );
+        assert!(c.scripts[3].mentions.is_empty());
+    }
+
+    #[test]
+    fn a_run_gets_the_ticked_scripts_by_their_exact_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("store");
+        let pin = Pin {
+            name: "kit".into(),
+            repo: "acme/kit".into(),
+            path: ".".into(),
+            commit: "a".repeat(40),
+        };
+        let src = store_dir(&store, &pin);
+        plugin(&src);
+        write(
+            &src.join("skills/babysit/poll.py"),
+            "#!/usr/bin/env python3\n",
+        );
+        let dest = tmp.path().join("run/kit");
+
+        // Its skill isn't loaded: the script is copied on its own.
+        let usage = PluginUse {
+            name: "kit".into(),
+            only: Some(vec!["skills/tdd".into()]),
+            tools: vec![
+                "skills/tdd/check.js".into(),
+                "skills/babysit/poll.py".into(),
+            ],
+        };
+        let built = build_for_run(&store, std::slice::from_ref(&pin), &usage, &dest).unwrap();
+        assert_eq!(built.items, 1);
+        assert!(!dest.join("skills/babysit/SKILL.md").exists());
+        let rules: Vec<String> = built.scripts.iter().map(RunScript::rule).collect();
+        assert_eq!(
+            rules,
+            [
+                format!(
+                    "Bash(python3 {}:*)",
+                    dest.join("skills/babysit/poll.py").display()
+                ),
+                format!(
+                    "Bash(node {}:*)",
+                    dest.join("skills/tdd/check.js").display()
+                ),
+            ]
+        );
+        assert!(dest.join("skills/babysit/poll.py").is_file());
+        let section = scripts_section(&[("kit".into(), built.scripts[1].clone())]);
+        assert!(section.contains(&format!(
+            "`node {}`",
+            dest.join("skills/tdd/check.js").display()
+        )));
+
+        let unknown = PluginUse {
+            name: "kit".into(),
+            only: None,
+            tools: vec!["skills/tdd/../../evil.js".into()],
+        };
+        let err = build_for_run(&store, &[pin], &unknown, &dest).unwrap_err();
+        assert!(err.contains("has no script"), "{err}");
+    }
+
+    #[test]
+    fn marks_the_scripts_agents_tick() {
+        let tmp = tempfile::tempdir().unwrap();
+        plugin(tmp.path());
+        let mut lib = vec![PluginInfo {
+            pin: Pin {
+                name: "kit".into(),
+                repo: "acme/kit".into(),
+                path: ".".into(),
+                commit: "a".repeat(40),
+            },
+            downloaded: true,
+            version: None,
+            description: None,
+            contents: Some(contents(tmp.path(), false)),
+        }];
+        let def: super::super::AgentDef = serde_json::from_str(
+            r#"{"name":"A","plugins":[{"name":"kit","tools":["skills/tdd/check.js"]}]}"#,
+        )
+        .unwrap();
+        let agent = super::super::Found {
+            id: "audit".into(),
+            dir: tmp.path().join("audit"),
+            def,
+        };
+        mark_ticked(&mut lib, &[agent]);
+        let s = &lib[0].contents.as_ref().unwrap().scripts[0];
+        assert_eq!(s.id, "skills/tdd/check.js");
+        assert_eq!(s.ticked_by, ["audit"]);
     }
 
     /// The three plugins the plan names, from GitHub into a temporary store:
@@ -1773,8 +2301,11 @@ mod tests {
             let all = PluginUse {
                 name: pin.name.clone(),
                 only: None,
+                tools: Vec::new(),
             };
-            let n = build_for_run(&g.store, &read_pins(&root).unwrap(), &all, &dest).unwrap();
+            let n = build_for_run(&g.store, &read_pins(&root).unwrap(), &all, &dest)
+                .unwrap()
+                .items;
             assert_eq!(n, c.skills.len() + c.agents.len() + c.commands.len());
             assert!(!dest.join("hooks").exists() && !dest.join(".mcp.json").exists());
         }

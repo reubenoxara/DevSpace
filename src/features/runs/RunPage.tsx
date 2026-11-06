@@ -17,6 +17,7 @@ import {
 import { RunSessions } from "@/features/agents/RunSessions";
 import { AttemptCompare } from "@/features/agent-editor/Attempts";
 import { RefusalsView } from "@/features/agent-editor/Refusals";
+import { refusedCount } from "@/features/agent-editor/model";
 import { useRunRefusals } from "@/features/agent-editor/queries";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,7 +42,14 @@ import { ipc, type Run, type RunReport } from "@/lib/ipc";
 import { useTool } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { ConfirmRunDialog } from "./ConfirmRunDialog";
-import { formatArgv, formatDateTime, formatRelative, isAgentRun, runDuration } from "./format";
+import {
+  formatArgv,
+  formatDateTime,
+  formatRelative,
+  isAgentRun,
+  reportIncomplete,
+  runDuration,
+} from "./format";
 import { isActive, runKeys, useDeleteRun, useStartRun, useStopRun } from "./queries";
 import { Terminal, type TerminalHandle } from "./Terminal";
 import { useNow } from "./useNow";
@@ -171,7 +179,8 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
     queryFn: () => ipc.compareWithLastAttempt(run.id),
     enabled: finished,
   });
-  const refused = refusals.data?.refused.length ?? 0;
+  // Every refusal, counted as the session header counts them.
+  const refused = refusedCount(refusals.data);
   const [picked, setPicked] = useState<string | null>(null);
   const tab = picked ?? (report.data ? "report" : "output");
 
@@ -302,6 +311,7 @@ function RunHeader({ run, now }: { run: Run; now: number }) {
               )}
             </h1>
             <StatusDot status={run.status} />
+            {reportIncomplete(run) && <ReportIncomplete status={run.reportStatus ?? ""} />}
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-muted">
             {run.client && <Badge className="font-mono">{run.client}</Badge>}
@@ -382,6 +392,15 @@ function RunHeader({ run, now }: { run: Run; now: number }) {
         />
       )}
     </header>
+  );
+}
+
+/** "· report incomplete" beside a run's status, with the report's own words on hover. */
+export function ReportIncomplete({ status }: { status: string }) {
+  return (
+    <Tooltip content={`The report says status: ${status}`}>
+      <span className="text-sm text-warning">· report incomplete</span>
+    </Tooltip>
   );
 }
 

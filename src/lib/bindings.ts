@@ -1963,6 +1963,8 @@ export type PluginContents_Deserialize = {
 	skills: PluginItem_Deserialize[],
 	agents: PluginItem_Deserialize[],
 	commands: PluginItem_Deserialize[],
+	/**  Scripts in its skills' folders, which agents can tick to run. */
+	scripts: PluginScript[],
 	/**  What the plugin has that never loads: hooks, MCP servers… */
 	notLoaded: string[],
 };
@@ -1971,6 +1973,8 @@ export type PluginContents_Serialize = {
 	skills: PluginItem_Serialize[],
 	agents: PluginItem_Serialize[],
 	commands: PluginItem_Serialize[],
+	/**  Scripts in its skills' folders, which agents can tick to run. */
+	scripts: PluginScript[],
 	/**  What the plugin has that never loads: hooks, MCP servers… */
 	notLoaded: string[],
 };
@@ -2045,6 +2049,36 @@ export type PluginLibrary_Serialize = {
 	plugins: PluginInfo_Serialize[],
 };
 
+/**
+ *  A script in a skill's folder, e.g. the security-audit skill's
+ *  `validate-findings.cjs`. Never run by DevSpace: an agent that ticks it runs
+ *  it inside its own sandbox.
+ */
+export type PluginScript = {
+	/**
+	 *  Its path in the plugin as a run gets it, which `agent.json` names:
+	 *  `skills/security-audit/validate-findings.cjs`.
+	 */
+	id: string,
+	/**  The skill whose folder holds it. */
+	skill: string,
+	/**  Its path in the skill's folder: `validate-findings.cjs`, `scripts/check.py`. */
+	file: string,
+	/**  Its path in the plugin's own folder, to match it in an update's diff. */
+	source: string,
+	/**  What runs it, from its `#!` line or its extension: `node`, `python3`, `bash`… */
+	interpreter: string,
+	/**
+	 *  A test (`*.test.*`, `*.spec.*`, in a `tests` folder): listed, but not
+	 *  offered by default.
+	 */
+	test: boolean,
+	/**  The lines of its skill's text that name it, so it's clear what it's for. */
+	mentions: string[],
+	/**  The agents that tick it (filled in by the library command). */
+	tickedBy: string[],
+};
+
 export type PluginUpdate = {
 	current: string,
 	latest: string,
@@ -2053,6 +2087,8 @@ export type PluginUpdate = {
 	/**  What changed in the plugin's folder, as a unified diff. */
 	diff: string,
 	truncated: boolean,
+	/**  Scripts (by id) whose file the update changes. */
+	changedScripts: string[],
 };
 
 /**  How an agent uses a plugin (`agent.json`'s `plugins`). */
@@ -2066,6 +2102,12 @@ export type PluginUse_Deserialize = {
 	 *  `agents/code-reviewer`; the whole plugin when left out.
 	 */
 	only?: string[] | null,
+	/**
+	 *  Scripts in its skills' folders the agent may run, by their path in the
+	 *  plugin as a run gets it, e.g. `skills/security-audit/validate-findings.cjs`.
+	 *  Each is allowed by that run's exact path with its interpreter.
+	 */
+	tools?: string[],
 };
 
 /**  How an agent uses a plugin (`agent.json`'s `plugins`). */
@@ -2076,6 +2118,12 @@ export type PluginUse_Serialize = {
 	 *  `agents/code-reviewer`; the whole plugin when left out.
 	 */
 	only?: string[],
+	/**
+	 *  Scripts in its skills' folders the agent may run, by their path in the
+	 *  plugin as a run gets it, e.g. `skills/security-audit/validate-findings.cjs`.
+	 *  Each is allowed by that run's exact path with its interpreter.
+	 */
+	tools?: string[],
 };
 
 export type Preview = Preview_Serialize | Preview_Deserialize;
@@ -2279,13 +2327,31 @@ export type RefusalView_Serialize = {
 /**  A refused call of a run, with what Allow offers for it. */
 export type Refused = Refused_Serialize | Refused_Deserialize;
 
+/**  A plugin script a refused call ran. */
+export type RefusedScript = {
+	plugin: string,
+	/**  `skills/security-audit/validate-findings.cjs`. */
+	id: string,
+	/**  Already ticked in the agent's Plugins (allowed since the run). */
+	ticked: boolean,
+};
+
 /**  A refused call of a run, with what Allow offers for it. */
 export type Refused_Deserialize = {
 	tool: string,
 	/**  The command or path it was refused, shortened. */
 	detail?: string | null,
+	/**  How many times it was refused in the run. */
+	count: number,
+	/**
+	 *  Which agents made it: `main`, or a sub-agent's role
+	 *  (`devspace-agent:research`), each once.
+	 */
+	agents: string[],
 	/**  Rules Allow would add to the agent's extra tools. */
 	offers: Offer_Deserialize[],
+	/**  A plugin's script it ran, which ticking in Plugins allows by its path. */
+	script?: RefusedScript | null,
 	/**  Why it stays refused, when nothing can be offered. */
 	locked?: string | null,
 };
@@ -2295,8 +2361,17 @@ export type Refused_Serialize = {
 	tool: string,
 	/**  The command or path it was refused, shortened. */
 	detail: string | null,
+	/**  How many times it was refused in the run. */
+	count: number,
+	/**
+	 *  Which agents made it: `main`, or a sub-agent's role
+	 *  (`devspace-agent:research`), each once.
+	 */
+	agents: string[],
 	/**  Rules Allow would add to the agent's extra tools. */
 	offers: Offer_Serialize[],
+	/**  A plugin's script it ran, which ticking in Plugins allows by its path. */
+	script: RefusedScript | null,
 	/**  Why it stays refused, when nothing can be offered. */
 	locked: string | null,
 };
@@ -2461,6 +2536,12 @@ export type Run_Deserialize = {
 	endedAt?: string | null,
 	/**  The schedule that started it, for runs with the `schedule` trigger. */
 	scheduleId?: string | null,
+	/**
+	 *  The `status` field at the top of the report a runner agent's run
+	 *  kept, e.g. `complete`, or `incomplete: validators_refused`: a run can
+	 *  succeed with a report that says it couldn't finish its work.
+	 */
+	reportStatus?: string | null,
 };
 
 export type Run_Serialize = {
@@ -2485,6 +2566,12 @@ export type Run_Serialize = {
 	endedAt: string | null,
 	/**  The schedule that started it, for runs with the `schedule` trigger. */
 	scheduleId: string | null,
+	/**
+	 *  The `status` field at the top of the report a runner agent's run
+	 *  kept, e.g. `complete`, or `incomplete: validators_refused`: a run can
+	 *  succeed with a report that says it couldn't finish its work.
+	 */
+	reportStatus: string | null,
 };
 
 export type Scalar = boolean | number | null | string;
@@ -3106,7 +3193,8 @@ export type Trigger = "manual" | "schedule" | "tray";
 export type Use = {
 	/**
 	 *  What was used: `tool:Read`, `mcp:jira_issue`, `file:routes.sh` (a
-	 *  custom tool), `skill:pstack:interrogate`, `subagent:devspace-agent:checker`.
+	 *  custom tool), `script:kit/skills/audit/check.cjs` (a plugin's script),
+	 *  `skill:pstack:interrogate`, `subagent:devspace-agent:checker`.
 	 */
 	key: string,
 	calls: number,

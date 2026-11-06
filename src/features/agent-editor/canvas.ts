@@ -1,5 +1,5 @@
-import type { AgentDef, LastRun, PluginInfo, ToolInfo } from "@/lib/ipc";
-import { CONNECTOR_GROUPS, duringReads, pluginItemIds } from "./model";
+import type { AgentDef, LastRun, PluginInfo, SpottedRole, ToolInfo } from "@/lib/ipc";
+import { CONNECTOR_GROUPS, duringReads, pluginItemIds, pluginRoleSlots } from "./model";
 
 /** What a box opens in the side panel: a panel name or a file path. */
 export type CanvasTarget =
@@ -16,6 +16,8 @@ export type BoxKind =
   | "subagent"
   | "extraSkill"
   | "plugin"
+  | "pluginScript"
+  | "role"
   | "customTool"
   | "tools"
   | "report"
@@ -37,9 +39,17 @@ export type Box = {
   chips?: string[];
   /** A place for something the agent doesn't have yet, drawn dashed. */
   empty?: boolean;
+  /** Drawn indented under the part it belongs to (a plugin's scripts and roles). */
+  child?: boolean;
+  /** A role no sub-agent fills yet, which Add sub-agent fills. */
+  role?: { role: SpottedRole; item: string };
 };
 
-export type Link = { from: string; to: string; kind: "in" | "part" | "out" };
+/**
+ * `in`: into the agent; `part`: the agent (or a plugin) to a part; `out`: out
+ * of the agent; `fills`: a plugin's role to the sub-agent that fills it.
+ */
+export type Link = { from: string; to: string; kind: "in" | "part" | "out" | "fills" };
 
 export type CanvasLayout = {
   boxes: Box[];
@@ -58,6 +68,10 @@ const PART_X = AGENT_X + 28;
 const PART_W = BOX_W - 28;
 const OUT_X = 600;
 const TOP = 44;
+/** How far a plugin's scripts and roles sit in from it. */
+const CHILD_INDENT = 20;
+/** Room under a role no sub-agent fills, for its Add sub-agent button. */
+const ROLE_ACTION = 28;
 
 /** A chip's width in the Tools box: 11 px mono text, padding and border. */
 const chipWidth = (tool: string) => tool.replace("mcp__devspace__", "").length * 6.7 + 14;
@@ -244,7 +258,7 @@ export function canvasLayout(
     x: AGENT_X,
     y: TOP,
   });
-  const parts: Omit<Box, "x" | "y" | "w" | "h">[] = [
+  const parts: (Omit<Box, "x" | "y" | "w" | "h"> & { parent?: string })[] = [
     { key: "SKILL.md", kind: "skill", label: "Skill", detail: "SKILL.md", target: "SKILL.md" },
   ];
   for (const path of paths.filter((p) => p.startsWith("subagents/")).sort()) {
@@ -277,15 +291,56 @@ export function canvasLayout(
       target: "tools",
     });
   }
+  const subagentNames = paths
+    .filter((p) => p.startsWith("subagents/"))
+    .map((p) => p.slice("subagents/".length, -".md".length));
+  // Under each plugin: the scripts it ticked, then the roles its skills start,
+  // each joined to the sub-agent that fills it.
+  const fills: Link[] = [];
   for (const use of def.plugins) {
     const plugin = library.find((p) => p.name === use.name);
+    const key = `plugin-${use.name}`;
     parts.push({
-      key: `plugin-${use.name}`,
+      key,
       kind: "plugin",
       label: use.name,
       detail: pluginDetail(def, use.name, plugin),
       target: "plugins",
     });
+    for (const id of use.tools ?? []) {
+      const script = plugin?.contents?.scripts.find((s) => s.id === id);
+      parts.push({
+        key: `script-${use.name}/${id}`,
+        kind: "pluginScript",
+        label: id.split("/").pop() ?? id,
+        detail: script
+          ? `${script.interpreter} · ${script.skill}`
+          : plugin?.contents
+            ? "Not in the plugin any more"
+            : "Script",
+        target: "plugins",
+        child: true,
+        parent: key,
+      });
+    }
+    for (const slot of pluginRoleSlots(plugin, use, subagentNames)) {
+      const roleKey = `role-${use.name}/${slot.role.name}`;
+      parts.push({
+        key: roleKey,
+        kind: "role",
+        label: slot.role.name,
+        detail: slot.filledBy
+          ? `Filled by subagents/${slot.filledBy}.md`
+          : "No sub-agent fills it yet",
+        target: slot.filledBy ? `subagents/${slot.filledBy}.md` : "plugins",
+        child: true,
+        parent: key,
+        ...(slot.filledBy ? {} : { empty: true, role: { role: slot.role, item: slot.item } }),
+      });
+      if (slot.filledBy) {
+        fills.push({ from: roleKey, to: `subagents/${slot.filledBy}.md`, kind: "fills" });
+      }
+    }
   }
   const extra = def.extraTools.length;
   parts.push({
@@ -297,12 +352,18 @@ export function canvasLayout(
     chips: draggableTools(def),
   });
   let y = TOP + BOX_H + 24;
-  for (const p of parts) {
-    const h = p.chips ? BOX_H + 4 + chipRows(p.chips, PART_W) * CHIP_ROW : BOX_H;
-    box({ ...p, x: PART_X, y, w: PART_W, h });
-    links.push({ from: "agent", to: p.key, kind: "part" });
+  for (const { parent, ...p } of parts) {
+    const h = p.chips
+      ? BOX_H + 4 + chipRows(p.chips, PART_W) * CHIP_ROW
+      : p.role
+        ? BOX_H + ROLE_ACTION
+        : BOX_H;
+    const indent = p.child ? CHILD_INDENT : 0;
+    box({ ...p, x: PART_X + indent, y, w: PART_W - indent, h });
+    links.push({ from: parent ?? "agent", to: p.key, kind: "part" });
     y += h + 12;
   }
+  links.push(...fills);
   const frame = { x: AGENT_X - 20, y: 8, w: BOX_W + 40, h: y - 8 + 8 };
 
   // What comes out.
@@ -357,6 +418,8 @@ export function boxUse(box: Box, run: LastRun): BoxUse | null {
       return sum((k) => BASE_TOOL_NAMES.some((t) => k === `tool:${t}`));
     case "customTool":
       return sum((k) => k === `file:${box.label}`);
+    case "pluginScript":
+      return sum((k) => k === `script:${box.key.slice("script-".length)}`);
     case "subagent":
       return sum((k) => k === `subagent:devspace-agent:${box.label}`);
     case "extraSkill":

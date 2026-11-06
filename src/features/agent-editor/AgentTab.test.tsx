@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import {
   makeAgentFiles,
   makeManifest,
+  makePlugin,
   makeProject,
   makeRun,
   makeScheduleView,
@@ -165,6 +166,47 @@ describe("Agent tab", () => {
     await user.click(screen.getByRole("button", { name: "Review and save" }));
     const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
     expect(within(dialog).getByLabelText("Diff")).toHaveTextContent("+tools: Read, Grep");
+  });
+
+  it("draws a plugin's scripts and roles, and adds a sub-agent for an empty role", async () => {
+    const user = userEvent.setup();
+    const files = makeAgentFiles();
+    ipc.agentFiles.mockResolvedValue({
+      ...files,
+      def: { ...files.def!, plugins: [{ name: "kit", tools: ["skills/tdd/check.cjs"] }] },
+    });
+    const kit = makePlugin();
+    kit.contents!.skills[0].roles = [
+      { name: "checker", description: null, kind: "unnamed" },
+      { name: "research", description: "Explores the source", kind: "unnamed" },
+    ];
+    ipc.pluginLibrary.mockResolvedValue({ displayFile: "plugins.json", plugins: [kit] });
+    renderApp(PAGE);
+
+    const canvas = await screen.findByRole("group", { name: "Agent canvas" });
+    expect(
+      await within(canvas).findByRole("button", { name: "check.cjs: node · tdd" }),
+    ).toBeVisible();
+    // checker is the agent's own sub-agent; research has none yet.
+    expect(
+      within(canvas).getByRole("button", { name: "checker: Filled by subagents/checker.md" }),
+    ).toBeVisible();
+    expect(
+      within(canvas).getByRole("button", { name: "research: No sub-agent fills it yet" }),
+    ).toBeVisible();
+    await user.click(within(canvas).getByRole("button", { name: "Add sub-agent for research" }));
+    expect(
+      await within(canvas).findByRole("button", {
+        name: "research: Filled by subagents/research.md",
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent(
+      "+description: Explores the source",
+    );
   });
 
   it("shows what the last run used on the canvas, and hides it on request", async () => {

@@ -13,6 +13,8 @@ import {
   Puzzle,
   SquareTerminal,
   Ticket,
+  UserPlus,
+  UserRound,
   Users,
   Wrench,
   type LucideIcon,
@@ -20,7 +22,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { sessionPath } from "@/features/agents/format";
 import { formatRelative } from "@/features/runs/format";
-import type { AgentDef, LastRun } from "@/lib/ipc";
+import type { AgentDef, LastRun, SpottedRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import {
   boxUse,
@@ -43,6 +45,8 @@ const ICONS: Record<BoxKind, LucideIcon> = {
   subagent: Users,
   extraSkill: BookOpen,
   plugin: Puzzle,
+  pluginScript: SquareTerminal,
+  role: UserRound,
   customTool: SquareTerminal,
   tools: Wrench,
   report: FileText,
@@ -55,7 +59,8 @@ const TOOL_TYPE = "application/x-devspace-tool";
  * The Agent tab's overview: what goes in, the agent and its parts inside
  * the guardrails, and what comes out, drawn from the agent's own files.
  * Clicking a box opens its editor; dragging a tool onto a sub-agent gives it
- * that tool.
+ * that tool. A plugin's ticked scripts and the roles its skills start sit
+ * under it, each role joined to the sub-agent that fills it.
  */
 export function AgentCanvas({
   projectId,
@@ -67,6 +72,7 @@ export function AgentCanvas({
   current,
   onOpen,
   onAddTool,
+  onAddRole,
 }: {
   projectId: string;
   agentId: string;
@@ -78,6 +84,8 @@ export function AgentCanvas({
   current: string | null;
   onOpen: (key: string, target: CanvasTarget) => void;
   onAddTool: (path: string, tool: string) => void;
+  /** Adds a sub-agent for a role no sub-agent fills, from its description. */
+  onAddRole: (role: { role: SpottedRole; item: string }) => void;
 }) {
   const library = usePluginLibrary(projectId);
   const tools = useToolLibrary(projectId);
@@ -130,7 +138,8 @@ export function AgentCanvas({
                     key={`${link.from}-${link.to}`}
                     d={linkPath(link.kind, a, b)}
                     fill="none"
-                    stroke="var(--border-strong)"
+                    stroke={link.kind === "fills" ? "var(--fg-subtle)" : "var(--border-strong)"}
+                    strokeDasharray={link.kind === "fills" ? "3 3" : undefined}
                     strokeWidth={1}
                   />
                 );
@@ -165,6 +174,7 @@ export function AgentCanvas({
                 onOpen={() => onOpen(b.key, b.target)}
                 use={run ? boxUse(b, run) : null}
                 onAddTool={onAddTool}
+                onAddRole={onAddRole}
               />
             ))}
           </div>
@@ -222,7 +232,16 @@ function LastRunStrip({
   );
 }
 
-function linkPath(kind: "in" | "part" | "out", a: Box, b: Box): string {
+function linkPath(kind: "in" | "part" | "out" | "fills", a: Box, b: Box): string {
+  if (kind === "fills") {
+    // Out of the role's right edge and into the sub-agent's, inside the frame.
+    const x1 = a.x + a.w;
+    const x2 = b.x + b.w;
+    const y1 = a.y + a.h / 2;
+    const y2 = b.y + b.h / 2;
+    const out = Math.max(x1, x2) + 14;
+    return `M ${x1} ${y1} C ${out} ${y1}, ${out} ${y2}, ${x2} ${y2}`;
+  }
   if (kind === "part") {
     // From the agent's left edge down to the part.
     const x = a.x + 12;
@@ -244,6 +263,7 @@ function CanvasBox({
   use,
   onOpen,
   onAddTool,
+  onAddRole,
 }: {
   box: Box;
   current: boolean;
@@ -252,6 +272,7 @@ function CanvasBox({
   use: BoxUse | null;
   onOpen: () => void;
   onAddTool: (path: string, tool: string) => void;
+  onAddRole: (role: { role: SpottedRole; item: string }) => void;
 }) {
   const [over, setOver] = useState(false);
   const Icon = ICONS[box.kind];
@@ -279,6 +300,7 @@ function CanvasBox({
         "absolute flex flex-col rounded-md border bg-bg-subtle transition-colors",
         box.kind === "agent" ? "border-border-strong" : "border-border",
         box.empty && "border-dashed bg-transparent text-fg-muted",
+        box.role && "border-warning/60",
         current && "border-fg",
         over && "border-accent bg-accent/10",
         use?.calls === 0 && "opacity-50",
@@ -331,6 +353,19 @@ function CanvasBox({
           </span>
         )}
       </button>
+      {box.role && (
+        <div className="flex px-3 pb-2">
+          <button
+            type="button"
+            onClick={() => box.role && onAddRole(box.role)}
+            className="focus-ring flex h-6 items-center gap-1 rounded-sm border border-border bg-bg px-2 text-xs text-fg transition-colors hover:border-border-strong hover:bg-bg-hover"
+            aria-label={`Add sub-agent for ${box.label}`}
+          >
+            <UserPlus className="size-3.5" strokeWidth={1.5} />
+            Add sub-agent
+          </button>
+        </div>
+      )}
       {box.chips && (
         <div className="flex flex-wrap gap-1 px-3 pb-2">
           {box.chips.map((tool) => (

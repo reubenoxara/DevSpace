@@ -59,10 +59,19 @@ fn git(app: &AppHandle) -> Git {
     }
 }
 
-fn library(app: &AppHandle, root: &std::path::Path) -> AppResult<PluginLibrary> {
+/// The library, with the agents that tick each plugin script.
+fn library(app: &AppHandle, project_id: &str, root: &std::path::Path) -> AppResult<PluginLibrary> {
+    let mut list = plugins::library(root, &store(app))?;
+    let (_, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), project_id)?;
+    if let Some(pattern) = manifest.agents.as_deref() {
+        let (agents, _) = crate::agents::find(root, pattern);
+        plugins::mark_ticked(&mut list, &agents);
+    }
     Ok(PluginLibrary {
         display_file: crate::paths::tilde(&root.join(plugins::PINS_FILE)),
-        plugins: plugins::library(root, &store(app))?,
+        plugins: list,
     })
 }
 
@@ -70,7 +79,7 @@ fn library(app: &AppHandle, root: &std::path::Path) -> AppResult<PluginLibrary> 
 #[specta::specta]
 pub async fn plugin_library(app: AppHandle, project_id: String) -> AppResult<PluginLibrary> {
     let root = root(&app, &project_id)?;
-    library(&app, &root)
+    library(&app, &project_id, &root)
 }
 
 /// Downloads `repo` and lists the plugins it offers, without adding any.
@@ -92,7 +101,7 @@ pub async fn add_plugin(
 ) -> AppResult<PluginLibrary> {
     let root = root(&app, &project_id)?;
     plugins::add(&root, &git(&app), &repo_from_input(&repo)?, &name)?;
-    library(&app, &root)
+    library(&app, &project_id, &root)
 }
 
 #[tauri::command]
@@ -104,7 +113,7 @@ pub async fn download_plugin(
 ) -> AppResult<PluginLibrary> {
     let root = root(&app, &project_id)?;
     plugins::download(&root, &git(&app), &name)?;
-    library(&app, &root)
+    library(&app, &project_id, &root)
 }
 
 /// What changed since the pin, to review before updating.
@@ -129,7 +138,7 @@ pub async fn update_plugin(
 ) -> AppResult<PluginLibrary> {
     let root = root(&app, &project_id)?;
     plugins::update(&root, &git(&app), &name, &commit)?;
-    library(&app, &root)
+    library(&app, &project_id, &root)
 }
 
 #[tauri::command]
@@ -141,5 +150,5 @@ pub async fn remove_plugin(
 ) -> AppResult<PluginLibrary> {
     let root = root(&app, &project_id)?;
     plugins::remove(&root, &name)?;
-    library(&app, &root)
+    library(&app, &project_id, &root)
 }

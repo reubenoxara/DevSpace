@@ -35,6 +35,7 @@ export function makeRun(overrides: Partial<Run> = {}): Run {
     startedAt: new Date(Date.now() - 64_000).toISOString(),
     endedAt: null,
     scheduleId: null,
+    reportStatus: null,
     ...overrides,
   };
 }
@@ -351,6 +352,28 @@ export function makePlugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
         { id: "agents/reviewer", name: "reviewer", description: null, warnings: [], roles: [] },
       ],
       commands: [],
+      scripts: [
+        {
+          id: "skills/tdd/check.cjs",
+          skill: "tdd",
+          file: "check.cjs",
+          source: "skills/tdd/check.cjs",
+          interpreter: "node",
+          test: false,
+          mentions: ["Run `node check.cjs` on the findings."],
+          tickedBy: [],
+        },
+        {
+          id: "skills/tdd/check.test.cjs",
+          skill: "tdd",
+          file: "check.test.cjs",
+          source: "skills/tdd/check.test.cjs",
+          interpreter: "node",
+          test: true,
+          mentions: [],
+          tickedBy: [],
+        },
+      ],
       notLoaded: ["Hooks"],
     },
     ...overrides,

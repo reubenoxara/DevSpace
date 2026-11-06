@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/table";
 import { formatCost, plural } from "@/features/agents/format";
 import type { AgentSession, Run } from "@/lib/ipc";
-import { formatDateTime, formatRelative, runDuration } from "./format";
+import { formatDateTime, formatRelative, reportIncomplete, runDuration } from "./format";
 import { isActive } from "./queries";
 import { useNow } from "./useNow";
 
@@ -63,10 +63,18 @@ export function RunsTable({
               <Link
                 to={`/runs/${run.id}`}
                 onClick={(e) => e.stopPropagation()}
-                aria-label={`${run.toolName}, ${run.status}, ${formatRelative(run.createdAt, now)}`}
-                className="focus-ring rounded-sm"
+                aria-label={`${run.toolName}, ${run.status}${reportIncomplete(run) ? ", report incomplete" : ""}, ${formatRelative(run.createdAt, now)}`}
+                className="focus-ring flex items-center gap-1.5 rounded-sm"
               >
                 <StatusDot status={run.status} />
+                {reportIncomplete(run) && (
+                  <span
+                    className="text-xs whitespace-nowrap text-warning"
+                    title={`The report says status: ${run.reportStatus}`}
+                  >
+                    · report incomplete
+                  </span>
+                )}
               </Link>
             </TableCell>
             {showTool && (

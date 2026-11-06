@@ -36,6 +36,23 @@ describe("Run history filters", () => {
     ]);
   });
 
+  it("says which succeeded runs' reports are incomplete", async () => {
+    ipc.listRuns.mockResolvedValue([
+      makeRun({
+        id: "c",
+        status: "succeeded",
+        reportStatus: "incomplete: validators_refused",
+        ...ended,
+      }),
+      makeRun({ id: "d", status: "succeeded", reportStatus: "complete", ...ended }),
+    ]);
+    renderApp("/runs");
+    expect(
+      await screen.findByRole("link", { name: /Pick up tickets, succeeded, report incomplete/ }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("· report incomplete")).toHaveLength(1);
+  });
+
   it("narrows to failed fp-bau runs in two clicks", async () => {
     const user = userEvent.setup();
     const { router } = renderApp("/runs");

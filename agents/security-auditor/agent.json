@@ -5,7 +5,7 @@
   "context": { "ticket": false, "images": false },
   "inputs": [{ "name": "profile", "label": "Profile", "kind": "choice", "description": "quick: one hunter wave, for a first look. standard: the workflow as written. deep: for large or high-stakes code.", "options": ["quick", "standard", "deep"], "default": "quick" }, { "name": "budget", "label": "Budget", "kind": "text", "description": "Most sub-agents to start across the whole audit. Each one costs a model session of its own.", "default": "20" }, { "name": "scope", "label": "Scope", "kind": "longText", "description": "Paths to audit, one per line. Empty audits the whole repository." }],
   "permissions": "readOnly",
-  "plugins": [{ "name": "security-audit-skill" }],
+  "plugins": [{ "name": "security-audit-skill", "tools": ["skills/security-audit/validate-findings.cjs", "skills/security-audit/validate-coverage-ledger.cjs"] }],
   "onlyNamedSubagents": true,
   "maxTurns": 250,
   "reportFields": ["status", "confirmed", "needs_validation"]

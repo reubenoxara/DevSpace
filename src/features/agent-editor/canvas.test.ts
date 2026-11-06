@@ -77,6 +77,100 @@ describe("canvas layout", () => {
   });
 });
 
+describe("a plugin's scripts and roles", () => {
+  const plugin = makePlugin({
+    name: "security-audit-skill",
+    contents: {
+      ...makePlugin().contents!,
+      skills: [
+        {
+          id: "skills/tdd",
+          name: "tdd",
+          description: null,
+          warnings: [],
+          roles: [
+            { name: "research", description: "Explores the source", kind: "unnamed" },
+            { name: "general", description: null, kind: "unnamed" },
+            { name: "Explore", description: null, kind: "builtIn" },
+          ],
+        },
+      ],
+    },
+  });
+
+  it("draws ticked scripts as tools under the plugin, and joins each role to its sub-agent", () => {
+    const layout = canvasLayout(
+      {
+        ...def,
+        plugins: [{ name: "security-audit-skill", tools: ["skills/tdd/check.cjs"] }],
+      },
+      ["SKILL.md", "subagents/research.md"],
+      () => "",
+      [plugin],
+    );
+    const box = (key: string) => layout.boxes.find((b) => b.key === key);
+    const pluginBox = box("plugin-security-audit-skill")!;
+    const script = box("script-security-audit-skill/skills/tdd/check.cjs")!;
+    expect(script).toMatchObject({ kind: "pluginScript", label: "check.cjs", child: true });
+    expect(script.detail).toBe("node · tdd");
+    expect(script.x).toBeGreaterThan(pluginBox.x);
+    expect(script.y).toBeGreaterThan(pluginBox.y);
+    expect(layout.links).toContainEqual({
+      from: "plugin-security-audit-skill",
+      to: "script-security-audit-skill/skills/tdd/check.cjs",
+      kind: "part",
+    });
+
+    // research is filled by the agent's own sub-agent; general isn't yet;
+    // Claude Code's Explore isn't a slot.
+    const research = box("role-security-audit-skill/research")!;
+    expect(research.detail).toBe("Filled by subagents/research.md");
+    expect(research.target).toBe("subagents/research.md");
+    expect(research.empty).toBeUndefined();
+    expect(layout.links).toContainEqual({
+      from: "role-security-audit-skill/research",
+      to: "subagents/research.md",
+      kind: "fills",
+    });
+    const general = box("role-security-audit-skill/general")!;
+    expect(general).toMatchObject({ empty: true, detail: "No sub-agent fills it yet" });
+    expect(general.role).toEqual({
+      role: { name: "general", description: null, kind: "unnamed" },
+      item: "tdd",
+    });
+    expect(general.h).toBeGreaterThan(research.h);
+    expect(box("role-security-audit-skill/Explore")).toBeUndefined();
+    // Still inside the guardrails.
+    for (const b of [script, research, general]) {
+      expect(b.y + b.h).toBeLessThanOrEqual(layout.frame.y + layout.frame.h);
+    }
+
+    const use = boxUse(script, {
+      sessionId: "s",
+      runId: null,
+      startedAt: null,
+      finished: true,
+      isError: false,
+      costUsd: null,
+      turns: null,
+      uses: [{ key: "script:security-audit-skill/skills/tdd/check.cjs", calls: 2, refused: 0 }],
+    });
+    expect(use).toEqual({ calls: 2, refused: 0 });
+  });
+
+  it("flags a ticked script the plugin no longer has", () => {
+    const layout = canvasLayout(
+      { ...def, plugins: [{ name: "security-audit-skill", tools: ["skills/tdd/gone.cjs"] }] },
+      ["SKILL.md"],
+      () => "",
+      [plugin],
+    );
+    expect(
+      layout.boxes.find((b) => b.key === "script-security-audit-skill/skills/tdd/gone.cjs")?.detail,
+    ).toBe("Not in the plugin any more");
+  });
+});
+
 describe("the Tools box", () => {
   it("grows to fit its chips, so they never spill onto other boxes", () => {
     expect(chipRows(["Read", "Grep", "Glob", "Bash"], 192)).toBe(2);

@@ -534,7 +534,13 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
                 deny.join(", ")
             ),
         ),
-        g("Tools", tools.join(", ")),
+        g(
+            "Tools",
+            format!(
+                "{}; and the git reads among them naming its worktree (`git -C <worktree> log`), by that run's exact path.",
+                tools.join(", ")
+            ),
+        ),
         g("Never allowed", DENIED_TOOLS.join(", ")),
         g(
             "Connectors only",
@@ -546,7 +552,7 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
         ),
         g(
             "Plugins",
-            "Only the skills, sub-agents and commands ticked in Plugins, from the pinned version. A plugin's hooks, MCP and LSP servers never load, and nothing in a plugin can lift these guardrails.".into(),
+            "Only the skills, sub-agents and commands ticked in Plugins, from the pinned version, and the scripts ticked there, each allowed by its exact path in the run's copy with its interpreter. They run in the sandbox like any command; DevSpace never runs them. A plugin's hooks, MCP and LSP servers never load, and nothing in a plugin can lift these guardrails.".into(),
         ),
         g(
             "Sub-agents",

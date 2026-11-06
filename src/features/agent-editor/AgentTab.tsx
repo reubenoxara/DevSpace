@@ -555,6 +555,7 @@ function AgentEditor({
                   setCanvasOpen((open) => (open?.key === key ? null : { key, target }))
                 }
                 onAddTool={addSubagentTool}
+                onAddRole={(role) => nameRoles([role])}
               />
               {canvasOpen ? (
                 <section
@@ -574,7 +575,7 @@ function AgentEditor({
               ) : (
                 <p className="text-xs text-fg-subtle">
                   Click a box to edit it here. Drag a tool from Tools onto a sub-agent to give it
-                  that tool.
+                  that tool. A plugin's roles join the sub-agents that fill them.
                 </p>
               )}
             </div>

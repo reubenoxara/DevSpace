@@ -61,10 +61,28 @@ pub struct Refused {
     pub tool: String,
     /// The command or path it was refused, shortened.
     pub detail: Option<String>,
+    /// How many times it was refused in the run.
+    pub count: u32,
+    /// Which agents made it: `main`, or a sub-agent's role
+    /// (`devspace-agent:research`), each once.
+    pub agents: Vec<String>,
     /// Rules Allow would add to the agent's extra tools.
     pub offers: Vec<Offer>,
+    /// A plugin's script it ran, which ticking in Plugins allows by its path.
+    pub script: Option<RefusedScript>,
     /// Why it stays refused, when nothing can be offered.
     pub locked: Option<String>,
+}
+
+/// A plugin script a refused call ran.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedScript {
+    pub plugin: String,
+    /// `skills/security-audit/validate-findings.cjs`.
+    pub id: String,
+    /// Already ticked in the agent's Plugins (allowed since the run).
+    pub ticked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -125,28 +143,32 @@ pub fn programs(command: &str) -> Vec<String> {
     let assign =
         ASSIGN.get_or_init(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*=").expect("valid regex"));
     let mut found: Vec<String> = Vec::new();
+    let tidy = |w: &str| {
+        w.trim_start_matches(['(', '{', '!'])
+            .trim_matches(['"', '\''])
+            .to_string()
+    };
     for part in split.split(command) {
         let mut words = part
             .split_whitespace()
-            .map(|w| {
-                w.trim_start_matches(['(', '{', '!'])
-                    .trim_matches(['"', '\''])
-            })
-            .filter(|w| !w.is_empty())
-            .skip_while(|w| assign.is_match(w) || ["time", "env", "nohup"].contains(w));
-        let Some(program) = words.next() else {
+            .filter(|w| !tidy(w).is_empty())
+            .skip_while(|w| {
+                let w = tidy(w);
+                assign.is_match(&w) || ["time", "env", "nohup"].contains(&w.as_str())
+            });
+        let Some(program) = words.next().map(tidy) else {
             continue;
         };
-        if program == "cd" || !name.is_match(program) {
+        if program == "cd" || !name.is_match(&program) {
             continue;
         }
         let program = if program == "git" {
-            match words.find(|w| !w.starts_with('-')) {
-                Some(sub) if name.is_match(sub) => format!("git {sub}"),
+            match git_command(words) {
+                Some(sub) if name.is_match(&sub) => format!("git {sub}"),
                 _ => continue,
             }
         } else {
-            program.to_string()
+            program
         };
         if !found.contains(&program) {
             found.push(program);
@@ -155,8 +177,58 @@ pub fn programs(command: &str) -> Vec<String> {
     found
 }
 
+/// git's command among its words, past its own options: `-C <folder>` and
+/// `-c <key=value>` take a value, which may be quoted with spaces in it
+/// (`git -C "/a b/wt" log` → `log`).
+fn git_command<'a>(words: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut value = false;
+    let mut quote: Option<char> = None;
+    for w in words {
+        if let Some(q) = quote {
+            if w.ends_with(q) {
+                quote = None;
+            }
+            continue;
+        }
+        if value {
+            value = false;
+            if let Some(q) = w.chars().next().filter(|c| matches!(c, '"' | '\''))
+                && (w.len() == 1 || !w.ends_with(q))
+            {
+                quote = Some(q);
+            }
+            continue;
+        }
+        if w == "-C" || w == "-c" {
+            value = true;
+        } else if !w.starts_with('-') {
+            return Some(w.trim_matches(['"', '\'']).to_string());
+        }
+    }
+    None
+}
+
+/// A plugin script a command runs from a run's copy of its plugin
+/// (`…/out/.plugins-<pid>/<plugin>/skills/x/check.cjs`), as (plugin, id).
+pub(super) fn plugin_script(command: &str) -> Option<(String, String)> {
+    let at = command.find("/.plugins-")?;
+    let rest = &command[at + "/.plugins-".len()..];
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = rest.strip_prefix('/')?;
+    let path = rest
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ';' | '|' | '&'))
+        .next()?;
+    let (plugin, id) = path.split_once('/')?;
+    let ext = id.rsplit_once('.').map(|(_, e)| e)?;
+    let ok = id.starts_with("skills/")
+        && !id.split('/').any(|p| p.is_empty() || p == ".." || p == ".")
+        && super::tools::EXTENSIONS.contains(&ext);
+    ok.then(|| (plugin.to_string(), id.to_string()))
+}
+
 /// What Allow offers for each refused call, given the agent's settings and
-/// the files it may never read.
+/// the files it may never read. Calls with the same command are one entry,
+/// with how often they were refused and which agents made them.
 pub fn offers(def: &AgentDef, refusals: &[Value], deny: &[String]) -> Vec<Refused> {
     let mut base: Vec<&str> = READ_ONLY_TOOLS.to_vec();
     if def.permissions == Permissions::Edit {
@@ -174,6 +246,7 @@ pub fn offers(def: &AgentDef, refusals: &[Value], deny: &[String]) -> Vec<Refuse
             .as_str()
             .or_else(|| input["path"].as_str())
             .or_else(|| input["notebook_path"].as_str());
+        let agent = r["agent"].as_str().unwrap_or("main").to_string();
         let mut item = Refused {
             tool: tool.clone(),
             detail: input["command"]
@@ -181,7 +254,10 @@ pub fn offers(def: &AgentDef, refusals: &[Value], deny: &[String]) -> Vec<Refuse
                 .or(path)
                 .or_else(|| input["pattern"].as_str())
                 .map(shorten),
+            count: 1,
+            agents: vec![agent],
             offers: Vec::new(),
+            script: None,
             locked: None,
         };
         match tool.as_str() {
@@ -190,10 +266,25 @@ pub fn offers(def: &AgentDef, refusals: &[Value], deny: &[String]) -> Vec<Refuse
             }
             "Bash" => {
                 let command = input["command"].as_str().unwrap_or_default();
+                // A plugin's script: ticked in Plugins, it's allowed by its
+                // path in every run, so nothing broader is offered for it.
+                if let Some((plugin, id)) = plugin_script(command)
+                    && def.plugins.iter().any(|u| u.name == plugin)
+                {
+                    let ticked = def
+                        .plugins
+                        .iter()
+                        .any(|u| u.name == plugin && u.tools.contains(&id));
+                    item.script = Some(RefusedScript { plugin, id, ticked });
+                    push(&mut out, item);
+                    continue;
+                }
                 let mut never = Vec::new();
+                let mut already = Vec::new();
                 for p in programs(command) {
                     let rule = format!("Bash({p}:*)");
                     if base.contains(&rule.as_str()) {
+                        already.push(p);
                         continue;
                     }
                     let first = p.split(' ').next().unwrap_or_default();
@@ -211,13 +302,23 @@ pub fn offers(def: &AgentDef, refusals: &[Value], deny: &[String]) -> Vec<Refuse
                     });
                 }
                 if item.offers.is_empty() {
-                    item.locked = Some(if never.is_empty() {
-                        "Nothing in it can be allowed on its own: try telling the skill to use Read, Grep or Glob.".into()
-                    } else {
+                    item.locked = Some(if !never.is_empty() {
                         format!(
                             "{} deletes, escalates or reaches the network, so it's never allowed.",
                             never.join(", ")
                         )
+                    } else if !already.is_empty() && command.contains("git -C") {
+                        format!(
+                            "{} is allowed; naming the worktree with `git -C` is too, from the next run.",
+                            already.join(", ")
+                        )
+                    } else if !already.is_empty() {
+                        format!(
+                            "{} is already allowed: it was refused for something else in the command, e.g. a folder outside the worktree.",
+                            already.join(", ")
+                        )
+                    } else {
+                        "Nothing in it can be allowed on its own: try telling the skill to use Read, Grep or Glob.".into()
                     });
                 }
             }
@@ -269,15 +370,28 @@ pub fn offers(def: &AgentDef, refusals: &[Value], deny: &[String]) -> Vec<Refuse
                 caution: None,
             }),
         }
-        // One entry per command or tool, however often it was tried.
-        if !out
-            .iter()
-            .any(|o| o.tool == item.tool && o.detail == item.detail)
-        {
-            out.push(item);
-        }
+        push(&mut out, item);
     }
     out
+}
+
+/// Adds a refused call, or counts it with the entry for the same command or
+/// tool, however often it was tried and by whichever agents.
+fn push(out: &mut Vec<Refused>, item: Refused) {
+    match out
+        .iter_mut()
+        .find(|o| o.tool == item.tool && o.detail == item.detail)
+    {
+        Some(o) => {
+            o.count += 1;
+            for a in item.agents {
+                if !o.agents.contains(&a) {
+                    o.agents.push(a);
+                }
+            }
+        }
+        None => out.push(item),
+    }
 }
 
 #[cfg(test)]
@@ -380,6 +494,79 @@ mod tests {
                 .contains("never allowed")
         );
         assert!(refused[6].locked.as_deref().unwrap().contains("Connectors"));
+    }
+
+    #[test]
+    fn finds_git_s_command_past_a_quoted_folder() {
+        assert_eq!(
+            programs(r#"git -C "/Users/me/Library/Application Support/wt" log --oneline -5"#),
+            ["git log"]
+        );
+        assert_eq!(
+            programs("git -C '/a b/c d' --no-pager show HEAD"),
+            ["git show"]
+        );
+        assert_eq!(
+            programs("git -C /wt -c core.pager=cat ls-files"),
+            ["git ls-files"]
+        );
+    }
+
+    #[test]
+    fn counts_each_command_once_with_the_agents_that_made_it() {
+        let d = def(
+            r#"{"name":"Audit","plugins":[{"name":"kit","tools":["skills/audit/ledger.cjs"]}]}"#,
+        );
+        let git = r#"git -C "/data/wt" show --stat HEAD"#;
+        let node = "node /a/out/.plugins-42/kit/skills/audit/validate.cjs out.json";
+        let refused = offers(
+            &d,
+            &[
+                json!({ "tool": "Bash", "input": { "command": git }, "agent": "devspace-agent:research" }),
+                json!({ "tool": "Bash", "input": { "command": git }, "agent": "devspace-agent:general" }),
+                json!({ "tool": "Bash", "input": { "command": git }, "agent": "devspace-agent:research" }),
+                json!({ "tool": "Bash", "input": { "command": node } }),
+                json!({ "tool": "Bash", "input": { "command": node } }),
+                json!({ "tool": "Bash", "input": { "command": "node /a/out/.plugins-7/kit/skills/audit/ledger.cjs" } }),
+                json!({ "tool": "Bash", "input": { "command": "node /a/out/.plugins-7/other/skills/x/y.cjs" } }),
+            ],
+            &[],
+        );
+        assert_eq!(refused.len(), 4);
+        assert_eq!(refused.iter().map(|r| r.count).sum::<u32>(), 7);
+
+        // A sub-agent's git read naming the worktree: allowed from now on.
+        assert_eq!(refused[0].count, 3);
+        assert_eq!(
+            refused[0].agents,
+            ["devspace-agent:research", "devspace-agent:general"]
+        );
+        assert!(refused[0].offers.is_empty());
+        assert!(refused[0].locked.as_deref().unwrap().contains("git -C"));
+
+        // A plugin's script: tick it, rather than allowing all of node.
+        assert_eq!(refused[1].count, 2);
+        assert_eq!(refused[1].agents, ["main"]);
+        assert_eq!(
+            refused[1].script,
+            Some(RefusedScript {
+                plugin: "kit".into(),
+                id: "skills/audit/validate.cjs".into(),
+                ticked: false,
+            })
+        );
+        assert!(refused[1].offers.is_empty() && refused[1].locked.is_none());
+        assert!(
+            refused[2].script.as_ref().unwrap().ticked,
+            "ticked since the run"
+        );
+        // Not one of the agent's plugins: node itself, with its caution.
+        assert!(refused[3].script.is_none());
+        assert_eq!(refused[3].offers[0].rule, "Bash(node:*)");
+        assert_eq!(
+            plugin_script("node /x/.plugins-1/kit/skills/../../../etc/x.js"),
+            None
+        );
     }
 
     #[test]
