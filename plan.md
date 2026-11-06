@@ -556,7 +556,7 @@ Tasks:
 - [x] **Settings › Clients**: the list (name, Jira project, repo, account, which connectors are set), a client's page with the groups above, secrets replaceable but never shown, the shared settings as their own entry, a Test button per connector (the connector library's test read), and New client
 - [x] **The runner reads the store**: `agents.devspace.json`'s `clients` names DevSpace's store instead of jira-pickup's files, `agents::run::Client::load` reads `shared.env` then the client's file, and the store's folder joins the sandbox's deny list (Claude Code's and pi's) and the secrets the runner masks
 - [x] **Scripts get the shared logins at run time**: a manifest tool can name keys to take from the store (e.g. `JIRA_EMAIL`, `JIRA_API_TOKEN`, `FIGMA_TOKEN`), set in the run's environment and masked in its output. Node's `process.loadEnvFile`, which the Workflows scripts use, keeps a variable already in the environment, so the values DevSpace sets win over `Workflows/.env`; that file then only needs to exist, and emptying it is the user's change in that repo
-- [ ] **jira-pickup and code-review as runner agents** (their own phase, after this one): `agents/jira-pickup` and `agents/code-review` doing what the scripts do, compared against them with Evaluate on the same tickets before the old manifests are retired. Once they are, the old `clients/*.env` files aren't read by anything, and removing them is the user's call
+- [ ] **jira-pickup and code-review as runner agents** (Phases 20 and 21): `agents/jira-pickup` and `agents/code-review` doing what the scripts do, compared against them with Evaluate on the same tickets before the old manifests are retired. Once they are, the old `clients/*.env` files aren't read by anything, and removing them is the user's call
 - [x] `AGENTS.md`: the Config and secrets section and the rules name the store
 
 **Done when:** every client is in Settings › Clients, imported from the tools without losing a value, a runner agent and a Workflows script run on the store's settings, and the store is unreadable inside an agent's sandbox.
@@ -641,7 +641,284 @@ Built (2026-11-05, on the `phases-16-18` branch, while the user was away; Securi
 - **Refusals that add up**: the runner now writes `refusals.json` from the session log, parsed by `agentlogs` as the run's header counts it: every `permission_denied` event (sub-agents' included), every result's `permission_denials` (Claude Code writes one result per background round, each listing the denials since the one before; the runner used to keep only the last) and refused built-in sub-agents, once each by tool call id, each with its command or path and, for a sub-agent, its role. The Refused tab groups them by command with a count and who made them ("By main agent, research"), and its number is the sum, which matches the header. Allow works as before (rules are the agent's, so they reach its sub-agents); a `git -C` refusal of a read that's now allowed says so instead of offering anything; a refused plugin script offers **Tick it** (adds it to `plugins[].tools`) rather than `Bash(node:*)`.
 - **A report that says incomplete**: `Run.reportStatus` is the `status` field of the report kept in the run's folder (first 8 KB, never through a symbolic link), filled whenever a run is read. The run page shows "Succeeded · report incomplete" (the report's own words on hover), the Runs page's list shows it beside the status, and a succeeded run's notification says what its report says. Home doesn't exist yet; it can use `reportStatus` when it does.
 - Tests: Rust for the interpreter and test guesses, listing a skill's scripts (symbolic links, hidden folders and `node_modules` skipped), a run's copy with ticked scripts and their rules, unknown scripts refused, changed scripts in an update, ticked-by marking, the `git -C` rules and the settings file, a run that ticks a plugin script (allowed with `node`, named in the skill, its test not allowed), refusals from a hand-written log with a sub-agent's and a main agent's refusals across two results, grouping and Tick in Allow, and the report status; Vitest for the picker, the library row and page, the update call-out, the canvas's scripts and role slots with Add sub-agent, the Refused tab's counts and Tick it, and "report incomplete" on the run page and the Runs page.
-- Not built or not checked: the real re-run of Security Auditor on CHILL_WP_CMS (`quick`); whether Claude Code's prefix matching takes the double-quoted `git -C "<path with a space>"` form as the sub-agents write it (the three quoting forms are there for that, but it hasn't been seen to work); the main agent's `python3 -I -c …` stays refused (Allow still offers `Bash(python3:*)` with its caution). Older runs keep the `refusals.json` they wrote, so their tab still lists only the main agent's.
+- **Checked (2026-11-06)** by the user's re-run of Security Auditor on CHILL_WP_CMS (`quick`, run `1a1aefb6acc-aa55`):
+  - Both validators ran and passed: `validate-findings.cjs` checked 11 findings and `validate-coverage-ledger.cjs` 18 units.
+  - The report says `complete`.
+  - No `git -C` read was refused, so Claude Code takes the quoted form.
+  - Short of the done-when: 3 calls were still refused, all one-line inline scripts (one `node -e` and two `python3 -c`). They're outside this phase, and the agent worked around them.
+  - Not looked at: the canvas after the run, which should show the plugin's two scripts and the roles filled by `research` and `general`.
+  - As before, older runs keep the `refusals.json` they wrote.
+  - The report's "Not available in this environment" lines come from the skill: it won't run the target's code without a sandbox with resource limits. See "Later, maybe: running target code in a container sandbox" below.
+
+### Phase 19: Clients with repos, connectors in Settings, Claude accounts
+
+Not started. Asked for by the user (2026-11-06) after Phase 16, whose store is flat and repeats itself:
+
+- **One client, several repos.** Chill has two setups (`CHILL_WP_CMS`, `CHILL_FE_CMS`) and Funky Pigeon has two (`FP_BAU`, `FP_1P`). Today each setup is its own client file with the same Jira site, email and token. A client should hold what its repos share once, and each repo only what's its own.
+- **Claude accounts owned by DevSpace.** They shouldn't be found in jira-pickup's `accounts/` or made with its `login.sh` (an old tool's script). The user can have several accounts, swap between them, and set the model and effort.
+- **No catch-all shared settings.** `shared.env` is confusing. What's really shared is the user's own logins to services (Jira, Figma, Slack, Confluence), so share those and nothing else.
+- **Connectors belong in Settings, not on the Agents page.** A connector's login and test read are about the user's accounts, not about any one agent.
+
+Agreed with the user (2026-11-06):
+
+- One Jira login for every client.
+- Claude accounts use long-lived tokens from `claude setup-token`.
+- A client has no default model or effort.
+- Moving runs to another account on a rate limit is wanted, behind a toggle.
+- The connector library moves to Settings.
+
+Shape:
+
+- **Client › repos.**
+  - A client (`Chill`, `Funky Pigeon`) holds:
+    - its Jira site (`JIRA_URL`) and Confluence URL
+    - its default Claude account
+    - anything its repos share
+  - Each repo under it holds its own `JIRA_PROJECT`, `REPO_DIR`, `GIT_SSH_KEY`, `EXTRA_TOOLS`, `SANDBOX_DOMAINS` and `DATABASE_URL`, and can override any client setting.
+  - A repo's value wins over its client's, and an empty value never hides the client's, as in Phase 16.
+- **Runs keep the names they use today.** What a run, schedule, pipeline or test set picks stays the repo's name (`CHILL_WP_CMS`), unique across clients, so nothing already saved has to change. Pickers group repos under their client ("Chill › CHILL_WP_CMS").
+- **Store layout.**
+  - Files: `clients/<Client>/client.env` and `clients/<Client>/<REPO>.env` in the data folder.
+  - As before: folder `700`, files `600`, written by `envfile`, on every agent's deny list and masked in every run.
+  - Phase 16's flat files move across automatically on first start.
+  - The user groups repos into clients in a one-off step, which suggests groups from the names (`CHILL_*`, `FP_*`).
+  - Values that every repo of a client shares are kept once, on the client.
+- **Settings › Connectors**, replacing both the shared settings and the connector library on the Agents page (`/agents/<project>/connectors/<service>` moves to `/settings/connectors/<service>`).
+  - Each service (Jira, Figma, Slack, Confluence, database) has a page with:
+    - its login, as the user's own credentials: one Jira login (email and API token, used on every client's site), and the Figma, Slack and Confluence tokens
+    - the reads it offers
+    - which clients use it, and what each client sets for it
+    - a Test read per client
+  - A client can still set its own token for a service. GitHub stays on the user's `gh` login.
+  - Agents keep only what's theirs: the picker for which reads an agent may use, and the connectors on its canvas.
+  - Whatever else is in `shared.env` today moves onto the clients that use it, after the user confirms.
+- **Claude accounts** (Settings › Claude accounts).
+  - Each account has:
+    - a name
+    - the token from `claude setup-token`, a long-lived (one-year) token for the user's Claude subscription
+    - a default model and a default effort
+    - the date it was added
+  - Add account tells the user to run `claude setup-token` in their own terminal and paste the token into a secret field. DevSpace doesn't run it in its own terminal, because the run's `output.log` would keep the token.
+  - The token is stored like every other secret: `claude-accounts.env` in the data folder, `600`, masked as a hint, on the deny list, and masked in every run.
+  - A run sets it as `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, with a config folder per account that DevSpace makes and that holds no credentials.
+  - When a token is close to a year old, the account's row warns, and so does Home.
+  - Remove deletes the token and moves the config folder to the Trash.
+  - **Check first:** can an agent's commands read `CLAUDE_CODE_OAUTH_TOKEN` from their environment? Check this for Claude Code's Bash tool and for pi's extension.
+    - If they can, the runner strips it from what commands inherit. pi's commands go through DevSpace's own `sandbox-exec` wrapper, so DevSpace sets their environment.
+    - If Claude Code's Bash can't be stripped, accounts fall back to a config folder per account logged in with Claude Code's own login, kept private like `accounts/`.
+    - Decide before building the rest.
+- **Choosing an account, model and effort.**
+  - A client has a default account and no default model or effort.
+  - Model and effort come from, in order (each one wins over the next):
+    1. the Run form, which can change the account, model and effort for one run
+    2. a schedule or pipeline step that saved them
+    3. the runner agent's `model` and `effort`
+    4. the account's defaults
+  - Slots, rate-limit pauses and Home's accounts card stay keyed by account name, as today.
+- **Swapping and fail-over.**
+  - Switching a client's account is one change on the client's page.
+  - Fail-over has a toggle in Settings › Claude accounts, off by default: when a run's account is paused after a rate limit, a queued run moves to another account that has room.
+  - Each account has its own "Use for fail-over" switch, since accounts may belong to different plans.
+  - The run's output and its page say which account it ended up on.
+  - A run that has already started is never moved.
+
+Tasks:
+
+- [ ] Check whether an agent's commands can see `CLAUDE_CODE_OAUTH_TOKEN` (Claude Code and pi) and decide between tokens and config folders
+- [ ] Store: clients with repos; the move from Phase 16's layout and grouping repos into clients; `Client::load` and `envFromClients` reading the repo, then the client, then the connector's login
+- [ ] Settings › Connectors: the library moved from the Agents page, each service's login, the clients using it and a test read; the shared settings removed
+- [ ] Settings › Clients: a client's page with its repos, which values a repo overrides, and New repo
+- [ ] Claude accounts: the store, Add account with a pasted token, default model and effort, the expiry warning, remove; runner agents and pi use them; the deny list and masking cover them
+- [ ] Account, model and effort on the Run form, schedules and pipeline steps; the client's default account
+- [ ] Fail-over: the toggle, the per-account switch, moving queued runs in `runs::slots`, and saying where a run went
+- [ ] `AGENTS.md`: Config and secrets, the connectors' new home, Claude accounts, and the Claude logins risk below
+
+**Done when:**
+
+- Chill and Funky Pigeon are each one client with two repos.
+- The Jira login is typed once, in Settings › Connectors.
+- A runner agent runs on a Claude account added with a `setup-token` token, using the model and effort the user chose.
+- With fail-over on, a queued run moves off a rate-limited account.
+- Nothing reads `login.sh`'s `accounts/`.
+- Every saved run, schedule and pipeline still finds its repo by its old name.
+
+### Phase 20 (draft): jira-pickup as a runner agent
+
+**Draft:** the open questions below are waiting for the user's answers. Don't build any of it until they're answered and this note is removed.
+
+Not started. This comes after Phase 19, because it needs Phase 19's client repos and Claude accounts. Agreed with the user (2026-11-06) as the first of the two migrations Phase 16 left for later.
+
+Today `agent-pickup.sh` (in `../Agents/jira-pickup`, about 700 lines of Bash):
+
+- picks the user's To Do tickets from a JQL query (`MAX` 2 by default), or the tickets it's given
+- with `pr<n>`, fixes the review comments and failing checks on an existing PR
+- implements each ticket test-first in a worktree, with Matt Pocock's skills (`plugin/`)
+- has the agent commit locally and write the PR's title and body to `prs/`
+- strips attribution lines, checks the commits, PR text and added code for mentions of Claude, Anthropic, AI or LLM, and only then pushes and opens a **draft PR**
+
+It also holds a lock per ticket, plus one per repo for a pickup from the query, records attempted tickets in `state/`, takes a `NOTE` for one run, and reads sticky files from `tickets/<KEY>/` and repo notes from `clients/<owner>__<repo>.md`.
+
+A runner agent can't push or open PRs (AGENTS.md), so the migration splits it in two, joined by a pipeline:
+
+- **`agents/jira-pickup`**, a runner agent:
+  - **What it reads:** the ticket, its images and, for `pr<n>`, the PR's threads and checks, all through the runner's existing reads. It also reads the repo's notes from Phase 19's repo settings.
+  - **What it does:** works test-first in its worktree and commits locally on its own branch.
+  - **What it writes:** the PR's title and body, and a report with `status`, `branch`, `commits` and `prTitle`.
+  - **Its inputs:** the client repo, tickets or a PR, and the note.
+  - **Its skills:** Pocock's, pinned in the plugin library.
+  - **Its sub-agents:** named, not `general-purpose`.
+- **A publish tool, kept in jira-pickup's repo** and changed there under its own `CLAUDE.md`. It does the attribution strip and check, the push and `gh pr create --draft` for one branch in one worktree, and nothing else. Its manifest says `publishes: true`, with a `preview` of the PR title, body and commit list, so it always waits for Continue on the pipeline run's page.
+- **The pipeline "Pick up a ticket":** pickup, then publish. The publish step takes the worktree and branch from the pickup step's report. A ticket whose agent found nothing to do, or whose report says `incomplete`, never reaches publish.
+- **Picking from the query:** a small read-only step before the agent, or the runner's own Jira read. It turns the JQL and `MAX` into a list of tickets and skips tickets already attempted (`state/` moves to DevSpace's database) and tickets with an open PR.
+- **Locks become concurrency keys** (Phase 13's open task, built here): `{repo}/{ticket}` for named tickets and `{repo}@pickup` for the query. A run with a key that's already held waits or is skipped, as the scripts do now.
+- **The weekday cron** becomes a DevSpace schedule of the pipeline.
+- **`agent-ticket.sh` stays a wrapped interactive tool.** It writes to Jira and runs in the PTY with the user answering, which is already how DevSpace runs it.
+
+Open questions for the user:
+
+- Does the publish tool live in `jira-pickup`, or in a small repo of its own that both migrations share? code-review's push of a draft review is the same kind of step.
+- Should a pickup from the query run as one pipeline run per ticket, or as one run that handles up to `MAX` tickets? The proposal is one per ticket, so each ticket has its own Continue.
+
+Tasks:
+
+- [ ] Concurrency keys in manifests and runner agents (Phase 13's task)
+- [ ] `agents/jira-pickup`: `agent.json`, `SKILL.md` from the `pickup-ticket` skill, named sub-agents, Pocock's skills in the plugin library, and its report fields
+- [ ] The publish tool in jira-pickup's repo (its own change and tests there), with its manifest entry, `publishes` and `preview`
+- [ ] The query step and DevSpace's record of attempted tickets
+- [ ] The "Pick up a ticket" pipeline and a weekday schedule
+- [ ] Evaluate: the runner agent against `agent-pickup.sh` on the same tickets, with the scores the user chooses
+- [ ] Once the user is happy: jira-pickup's old tools retired from its manifest, and `AGENTS.md` updated
+
+**Done when:**
+
+- A ticket picked from the query and a named `pr<n>` each go through the pipeline to a draft PR after Continue.
+- The attribution check still stops a PR that mentions Claude.
+- Two runs on the same ticket never overlap.
+- Evaluate shows the runner agent at least as good as the script on the user's test tickets.
+
+### Phase 21 (draft): code-review as a runner agent, with its UI kept for reviewing
+
+**Draft:** the open questions below are waiting for the user's answers. Don't build any of it until they're answered and this note is removed.
+
+Not started. This comes after Phase 20 and reuses its publish pattern and concurrency keys.
+
+Agreed with the user (2026-11-06): DevSpace takes over what it already does, and code-review's UI (`../Agents/code-review/ui`, about 2,900 lines of TypeScript) keeps what DevSpace doesn't do.
+
+| Part                                                                                                      | Owner after this phase                                                              |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Starting reviews: Review, Re-review, Revise                                                               | DevSpace: a runner agent, with slots, rate-limit pauses, history, Refused and Spend |
+| Model, effort and Claude account (the UI's Settings tab)                                                  | DevSpace (Phase 19)                                                                 |
+| "Waiting on you": PRs waiting for the user's review                                                       | DevSpace's Home                                                                     |
+| The report page: suggested comments on the diff, approve, edit or skip, questions into `discussed/` notes | The UI                                                                              |
+| Create draft review, which pushes the approved comments to GitHub                                         | The UI (a GitHub write that DevSpace never makes)                                   |
+
+Shape:
+
+- **`agents/code-review`**, a runner agent with three modes:
+  - **full review**
+  - **follow-up review:** round N against the commits since the last round, kept as `roundN`
+  - **revise:** reads the `discussed/` notes and updates the report without reviewing again
+- **Its inputs:** the client repo, a ticket key or `pr<n>`, the mode and `FULL`.
+- **Its skills and sub-agents:** the `review-ticket`, Pocock and Osmani skills come from the plugin library, and `standards-reviewer` and `spec-reviewer` are named sub-agents. It's read-only, as code-review is today.
+- **Reports keep the UI's format** (`reports/<owner>__<repo>-<KEY>-pr<n>.md`, its `.ui.json`, `pulls/`, `.roundN` files), so the UI's report page opens them unchanged. The change in code-review's own repo is that the UI reads them from the runner agent's `out/` folder, not from its own folders.
+- **The UI gets smaller.** That change is made in code-review's repo, under its own `CLAUDE.md`:
+  - its job runner (Review, Re-review, Revise and `logs/jobs/`) and its Settings tab go
+  - those buttons become links that open DevSpace on the run form, with the client and PR filled in
+  - DevSpace's run page gets **Open in review UI** for a finished review
+  - `review-ui.sh` stays a DevSpace service, as now
+- **Home's "Waiting on your review"** lists open PRs in each client repo where the user's review is requested or that are assigned to them, using `gh`. This is a new read made by the app, not by a run, so AGENTS.md's no-network rule needs an exception. The proposal: a read every few minutes at most, cached, reading only the client repos, and never with the window open as the only reason.
+- **Locks** become the concurrency key `{repo}/{ticket}`.
+
+Open questions for the user:
+
+- Should "Waiting on your review" be read by the app on a timer, or by a scheduled script that writes a file for Home to read? The script keeps the no-network rule as it is.
+- Should DevSpace have a deep link (`devspace://run/…`) so the UI's buttons open DevSpace directly? Without one, the UI says "Start this from DevSpace" and names the tool.
+
+Tasks:
+
+- [ ] `agents/code-review` with its three modes, its skills and named sub-agents, and reports in the UI's format
+- [ ] The UI reading the runner agent's reports, its job runner and Settings tab removed, and its buttons pointing at DevSpace (code-review's repo)
+- [ ] **Open in review UI** on the run page; a deep link if wanted
+- [ ] "Waiting on your review" on Home, and the AGENTS.md rule change it needs
+- [ ] Evaluate: the runner agent against `agent-review.sh` on the same PRs
+- [ ] Once the user is happy:
+  - `agent-review.sh` retired from its manifest
+  - both tools' `login.sh` and `accounts/` read by nothing; removing them is the user's call
+  - `AGENTS.md` updated
+
+**Done when:**
+
+- A review, a follow-up review and a revise each run from DevSpace on the user's Claude account.
+- Each one's report opens in the UI's report page, and a draft review is pushed from it.
+- Home lists the PRs waiting on the user.
+- Evaluate shows the runner agent at least as good as the script.
+
+### Later, maybe: running target code in a container sandbox
+
+Parked by the user (2026-11-06), so it is not a numbered phase. It is a lot to build and keep up: an image per client repo with its dependencies, and for WordPress also MySQL and licensed plugins. It also pays off only on occasional audits, and only for the few needs_validation items a local test can settle. The repo's own `docker-compose.yml` and the steps in `NEEDS-VALIDATION.md` already let the user check those by hand. Revisit if agents that edit code need to run the project's tests or the app against a real stack, such as jira-pickup checking a fix against WordPress and MySQL. The container would then pay off on every ticket, and security validation would come with it.
+
+Asked for by the user (2026-11-06) after Security Auditor's rerun on CHILL_WP_CMS. That run reported `complete`, with 0 confirmed and 9 needs_validation, because Cloudflare's security-audit skill won't run the target's code without an OS-enforced sandbox with all four of these controls:
+
+- no external network, with only an isolated loopback for local client/server checks
+- an empty environment built from an allowlist
+- a read-only target, with writes only to the sub-agent's own `scratch/`
+- limits on CPU, memory, processes, file size, disk and wall-clock time
+
+It also wants trusted parent-side code to promote result files from `scratch/` into `artifacts/`, with checks, before they count as evidence. Claude Code's macOS sandbox has no resource limits, and macOS has no clean way to add them, so this phase runs target code in a Docker container instead. Docker Desktop is installed (Engine 25, arm64).
+
+Some needs_validation items will stay open whatever this phase builds, because they depend on facts outside the repo: the installed Composer package, Docker Desktop's published address, real user roles. The aim is to confirm or reject the ones a local test can settle.
+
+Shape:
+
+- **The agent never touches Docker.** Access to the Docker socket is as good as root on the host, so it stays outside every agent's sandbox and on the deny list. An agent with `execution` in `agent.json` gets one more tool, `sandbox_run`, from a DevSpace MCP process like the connectors' (`DevSpace __exec`). DevSpace checks each request and runs the container itself.
+- **A request** names:
+  - an image from the agent's allowlist
+  - the command as an argv array
+  - the working folder
+  - the limits, which are capped by the agent's maximums
+  - the files to promote afterwards, each as a path relative to `scratch/` with a byte limit, plus a total limit
+- **The container**, built by `docker run` with fixed flags that no request can change:
+  - `--network none`, or for a check that needs a server and a database, an `--internal` network of its own with the containers the request names
+  - `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges` and a non-root user
+  - `--pids-limit`, `--memory` and `--cpus`, `--ulimit fsize`, a disk-limited `tmpfs` for `/tmp` and `HOME`, and a wall-clock timeout that kills the container
+  - the run's worktree mounted read-only at `/src`, and the sub-agent's `scratch/` read-write. Nothing else is mounted: never the home folder, the Docker socket, DevSpace's data folder, clients, Claude accounts, SSH keys or `artifacts/`.
+  - an environment set from the request's allowlist only, never inherited
+- **Promotion**: after the container has exited and been removed, DevSpace copies each listed file from `scratch/` to `artifacts/`, following the skill's procedure. Each file is opened separately without following symbolic links (not even in parent folders), must be a regular file with one link that doesn't change while it's read and fits its byte limit, and is written with exclusive create. Anything else is skipped, with the reason given back to the agent. Only DevSpace writes `artifacts/`.
+- **What comes back to the agent**: the exit code, the output (cut to a limit, secrets masked), whether a limit was hit, and the promoted files.
+- **Each run is recorded** in the agent run's folder (`executions.json`: image, command, limits, exit code, duration, promoted files) and shown on the run page beside the Refused tab.
+- **The agent and the skill are told.** The run's prompt says which controls DevSpace's sandbox enforces, so the skill can decide for itself that execution is allowed. `run-metadata.json`'s `execution_policy` stays the skill's to write.
+- **Images.** The agent's `execution.images` lists local image references, pinned by digest. DevSpace never pulls during a run, since that would break the no-network rule. The user pulls or builds images from Settings, an explicit network call made on their request, which joins the exceptions in AGENTS.md. The skill forbids fetching dependencies, so a target whose dependencies come from Composer or npm needs an image that already has them, built by the user.
+- **Caps**: most executions per run, total container time per run, and the largest limits a request may ask for. A request past a cap is refused, and the refusal shows in the Refused tab.
+- **Without Docker** (not installed or not running), `sandbox_run` isn't offered, and the run says so, as today.
+
+Open questions for the user:
+
+- Should each execution wait for Approve, as an orchestration request does, or run within the caps without asking? The proposal is to run within the caps, with a per-agent switch to ask first.
+- How should images with the target's dependencies be made? One option is a Dockerfile per client repo, kept in DevSpace's data folder and built from Settings. The other is that the user builds images however they like and DevSpace only lists local images.
+- Is the multi-container `--internal` network (for example WordPress with MySQL) needed in the first cut, or is one container enough to start with?
+
+Tasks:
+
+- [ ] `execution` in `agent.json` (images by digest, maximum limits, caps, ask first), validated with the rest of `agent.json`, and shown in the settings form and on the canvas
+- [ ] `DevSpace __exec`: the MCP tool, checking requests, building the `docker run` command from fixed flags, the timeout and kill, and cleaning up containers and networks, including after a crash, as services do
+- [ ] Promotion as above, with tests for symbolic links (in the file and in its parents), hard links, FIFOs, folders, files that change while being read, and size limits
+- [ ] The run's prompt describing the sandbox's controls; `executions.json`; the run page's Executions tab
+- [ ] Settings › Images: local images, pull or build on request, digests
+- [ ] Tests:
+  - a real container can't reach the network, the home folder or the Docker socket
+  - it can't write outside `scratch/`
+  - it's killed at its memory, process and time limits
+  - its output masks a secret
+  - requests outside the caps are refused
+  - all of these are ignored by default when Docker isn't running
+- [ ] `AGENTS.md`: the Docker exception to the no-network rule (pulls on request only), the Docker socket on the deny list, and the execution sandbox
+
+**Done when:**
+
+- Security Auditor reruns on CHILL_WP_CMS with execution on.
+- At least one needs_validation item is confirmed or rejected by a sandboxed local test, with its evidence promoted to `artifacts/`.
+- The run's Executions tab lists every container it ran.
+- Tests show a container can't reach the network, the host's files or the Docker socket.
 
 ## Risks and open questions
 
@@ -657,4 +934,4 @@ Built (2026-11-05, on the `phases-16-18` branch, while the user was away; Securi
 - **Runaway orchestrators.** An agent choosing its own steps can spend without limit; Phase 15's depth, spawn and cost caps are required, not optional.
 - **Rate limits.** The five-hour limit was already hit running one agent at a time; parallel runs on one account will hit it sooner, which is why Phase 14 caps runs per account.
 - **Gates need structured outputs.** Conditions only work on fields a tool declares; reports written for people stay Markdown, and a missing field fails the gate rather than passing it.
-- **Later, maybe:** command palette (⌘K), rebuilding the code-review UI natively, Keychain-backed secrets, moving jira-pickup and code-review onto the shared runner.
+- **Later, maybe:** command palette (⌘K), rebuilding the code-review UI natively, Keychain-backed secrets, a container sandbox for running target code (written up above, under "Later, maybe").

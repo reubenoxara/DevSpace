@@ -11,6 +11,18 @@
       "repo": "cloudflare/security-audit-skill",
       "path": ".",
       "commit": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
+    },
+    {
+      "name": "untangle-codebase",
+      "repo": "caldoai/skills",
+      "path": ".",
+      "commit": "f3cf47774975a7d9fca45730babf4ff7ad765ada"
+    },
+    {
+      "name": "mattpocock-skills",
+      "repo": "mattpocock/skills",
+      "path": ".",
+      "commit": "4ae2317ddb22b046e26455e4f9c9b3aaaf62212d"
     }
   ]
 }
