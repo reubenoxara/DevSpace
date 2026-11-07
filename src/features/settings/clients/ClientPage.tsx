@@ -17,6 +17,7 @@ import {
 import { toast } from "@/components/ui/toast-store";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ClientView, RepoSummary } from "@/lib/ipc";
+import { ClientConnectors } from "./ClientConnectors";
 import { ConfirmDialog, NameDialog } from "./dialogs";
 import { clientPath, repoPath, sameName } from "./names";
 import { useClientView, useClients, useDeleteClient, useNewRepo, useRenameClient } from "./queries";
@@ -150,6 +151,8 @@ function ClientBody({ view, onReload }: { view: ClientView; onReload: () => void
             />
           )}
         </section>
+
+        <ClientConnectors view={view} />
 
         {/* A new version (after a save or a reload) starts a fresh draft. */}
         <SettingsForm key={view.version} view={view} onReload={onReload} />

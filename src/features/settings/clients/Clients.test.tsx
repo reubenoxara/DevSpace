@@ -156,6 +156,7 @@ function repoView(overrides: Partial<ClientView> = {}): ClientView {
       from(v("JIRA_URL", "https://chill.atlassian.net"), "client", "Chill"),
       from(v("JIRA_API_TOKEN", null, { secret: true, hint: "••••a1b2" }), "logins"),
       from(v("REPO_DIR", "~/src/chill"), "client", "Chill"),
+      from(v("CLAUDE_ACCOUNT", "work"), "client", "Chill"),
     ],
     groups: repoGroups,
     connectors: connectors(["jira", "github"]),
@@ -269,14 +270,40 @@ describe("A client's page", () => {
       "/settings/clients/Chill/Chill_Backend",
     );
     expect(ipc.readClient).toHaveBeenCalledWith("Chill");
-    expect(screen.getByRole("textbox", { name: "JIRA_URL" })).toHaveValue(
-      "https://chill.atlassian.net",
-    );
     expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
-    // What it gets from your logins, marked as such.
-    const inherited = screen.getByRole("table", { name: "Inherited settings" });
-    expect(inherited).toHaveTextContent("JIRA_EMAIL");
-    expect(inherited).toHaveTextContent("From Logins");
+    // Its own settings, but not its connectors' or your logins.
+    expect(screen.getByRole("table", { name: "Claude settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "JIRA_URL" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Inherited settings" })).not.toBeInTheDocument();
+    expect(screen.queryByText("JIRA_EMAIL")).not.toBeInTheDocument();
+  });
+
+  it("shows the connectors its repos use, with the settings they share", async () => {
+    const user = userEvent.setup();
+    ipc.readClient.mockResolvedValue(clientView());
+    ipc.saveClient.mockResolvedValue(clientView({ version: "c2" }));
+    renderApp("/settings/clients/Chill");
+
+    const section = await screen.findByRole("region", { name: "Connectors" });
+    const jira = within(section).getByRole("listitem", { name: "Jira" });
+    expect(within(jira).getByRole("link", { name: "Chill_Backend" })).toHaveAttribute(
+      "href",
+      "/settings/clients/Chill/Chill_Backend",
+    );
+    expect(jira).toHaveTextContent("JIRA_URLhttps://chill.atlassian.net");
+    expect(within(section).getByRole("listitem", { name: "GitHub" })).toBeInTheDocument();
+    // Nothing of Chill's is connected to Sigrid.
+    expect(within(section).queryByRole("listitem", { name: "Sigrid" })).not.toBeInTheDocument();
+
+    await user.click(within(jira).getByRole("button", { name: "Edit Jira" }));
+    const dialog = await screen.findByRole("dialog", { name: "Jira for Chill" });
+    const site = within(dialog).getByLabelText("JIRA_URL");
+    await user.clear(site);
+    await user.type(site, "https://chill2.atlassian.net");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(ipc.saveClient).toHaveBeenCalledWith("Chill", "c1", [
+      { kind: "set", key: "JIRA_URL", value: "https://chill2.atlassian.net" },
+    ]);
   });
 
   it("adds a repo under it and opens the repo's page", async () => {
@@ -332,14 +359,15 @@ describe("A repo's page", () => {
     // Its own secret: a hint, never a value.
     expect(within(repository).getByLabelText("DATABASE_URL is set")).toHaveTextContent("••••db42");
 
-    // Keys of other levels it gets from elsewhere.
+    // Keys of other levels it gets from elsewhere, but not its connectors'
+    // settings or your logins: those are with the connectors.
     const inherited = screen.getByRole("table", { name: "Inherited settings" });
     const rows = within(inherited).getAllByRole("row");
-    expect(rows[0]).toHaveTextContent("JIRA_URL");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("CLAUDE_ACCOUNT");
     expect(rows[0]).toHaveTextContent("From Chill");
-    expect(rows[1]).toHaveTextContent("JIRA_API_TOKEN");
-    expect(rows[1]).toHaveTextContent("••••a1b2");
-    expect(rows[1]).toHaveTextContent("From Logins");
+    expect(inherited).not.toHaveTextContent("JIRA_URL");
+    expect(inherited).not.toHaveTextContent("JIRA_API_TOKEN");
   });
 
   it("replaces a secret from an empty password field", async () => {
@@ -366,11 +394,11 @@ describe("A repo's page", () => {
     ipc.saveRepo.mockResolvedValue(repoView({ version: "v2" }));
     renderApp("/settings/clients/Chill/Chill_Backend");
 
-    await user.click(await screen.findByRole("button", { name: "Override JIRA_URL" }));
-    await user.type(screen.getByRole("textbox", { name: "JIRA_URL" }), "https://other.net");
+    await user.click(await screen.findByRole("button", { name: "Override CLAUDE_ACCOUNT" }));
+    await user.type(screen.getByRole("textbox", { name: "CLAUDE_ACCOUNT" }), "personal");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(ipc.saveRepo).toHaveBeenCalledWith("Chill_Backend", "v1", [
-      { kind: "set", key: "JIRA_URL", value: "https://other.net" },
+      { kind: "set", key: "CLAUDE_ACCOUNT", value: "personal" },
     ]);
   });
 

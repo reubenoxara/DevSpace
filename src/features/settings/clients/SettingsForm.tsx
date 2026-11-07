@@ -42,9 +42,19 @@ export function SettingsForm({ view, onReload }: { view: ClientView; onReload: (
   const known = new Set(view.groups.flatMap((g) => g.keys.map((k) => k.key)));
   const others = view.vars.filter((v) => !known.has(v.key));
   const addedKeys = new Set(added.map((a) => a.key));
+  // A client's or repo's connector settings and your logins live with the
+  // connectors (this page's Connectors section and Settings › Connectors).
+  const withConnectors = view.kind === "repo" || view.kind === "client";
+  const connectorKeys = new Set(
+    view.connectors.flatMap((c) => [...c.repoKeys, ...c.clientKeys].map((k) => k.key)),
+  );
   // Inherited values that no row above shows: override one to set it here.
   const elsewhere = view.inherited.filter(
-    (v) => !known.has(v.key) && !vars.has(v.key) && !addedKeys.has(v.key),
+    (v) =>
+      !known.has(v.key) &&
+      !vars.has(v.key) &&
+      !addedKeys.has(v.key) &&
+      !(withConnectors && (v.from === "logins" || connectorKeys.has(v.key))),
   );
 
   const setEdit = (key: string, edit: Edit | null) =>
@@ -94,9 +104,8 @@ export function SettingsForm({ view, onReload }: { view: ClientView; onReload: (
     <div className="flex flex-col gap-6">
       {conflict && <ConflictBanner name={label} onReload={onReload} />}
 
-      {/* A repo's connector settings are in its Connectors section. */}
       {view.groups
-        .filter((group) => !(view.kind === "repo" && group.service))
+        .filter((group) => !(withConnectors && group.service))
         .map((group) => (
           <div key={group.id} className="flex flex-col gap-2">
             <h2 className="text-base font-semibold tracking-tight">{group.label}</h2>
