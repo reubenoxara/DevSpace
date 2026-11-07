@@ -333,6 +333,9 @@ export const ipc = {
   resumeAccount: (account: string) => unwrap(commands.resumeAccount(account)),
   listPipelineRuns: (pipelineId: string | null) => unwrap(commands.listPipelineRuns(pipelineId)),
   pipelineRunView: (id: string) => unwrap(commands.pipelineRunView(id)),
+  /** Runs one step on its own, with its earlier steps' last outputs. */
+  startPipelineStep: (id: string, stepId: string, inputs: Record<string, string>) =>
+    unwrap(commands.startPipelineStep(id, stepId, inputs)),
   continuePipelineStep: (runId: string, stepId: string) =>
     unwrap(commands.continuePipelineStep(runId, stepId)),
   /** Approve, or Request changes with feedback, on a step waiting for review. */

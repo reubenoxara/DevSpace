@@ -206,6 +206,8 @@ export const ipc = {
   listPipelineRuns: vi.fn<(pipelineId: string | null) => Promise<PipelineRun[]>>(),
   pipelineRunView: vi.fn<(id: string) => Promise<PipelineRunView>>(),
   continuePipelineStep: vi.fn<(runId: string, stepId: string) => Promise<null>>(),
+  startPipelineStep:
+    vi.fn<(id: string, stepId: string, inputs: Record<string, string>) => Promise<PipelineRun>>(),
   runReads: vi.fn<(id: string) => Promise<RunReads | null>>(),
   agentConnectorLines:
     vi.fn<(projectId: string, agentId: string, client: string) => Promise<ConnectorLine[]>>(),
@@ -472,6 +474,7 @@ export function resetIpc() {
   ipc.listPipelineRuns.mockReset().mockResolvedValue([]);
   ipc.pipelineRunView.mockReset();
   ipc.continuePipelineStep.mockReset().mockResolvedValue(null);
+  ipc.startPipelineStep.mockReset();
   ipc.runReads.mockReset().mockResolvedValue(null);
   ipc.agentConnectorLines.mockReset().mockResolvedValue([]);
   ipc.decidePipelineStep.mockReset().mockResolvedValue(null);

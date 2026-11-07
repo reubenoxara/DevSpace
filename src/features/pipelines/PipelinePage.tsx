@@ -48,6 +48,7 @@ import {
   stepsBefore,
 } from "./model";
 import { PipelineSchedules } from "./PipelineSchedules";
+import { StepSubagents } from "./StepSubagents";
 import { usePipeline, usePipelineRuns, useSavePipeline } from "./queries";
 
 export function PipelineCrumb() {
@@ -100,6 +101,7 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
   const [def, setDef] = useState<PipelineDef>(saved.def);
   const [selected, setSelected] = useState<string | null>(saved.def.steps[0]?.id ?? null);
   const [running, setRunning] = useState(false);
+  const [runningStep, setRunningStep] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const save = useSavePipeline();
   const tools = useStepTools();
@@ -205,6 +207,14 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
               selected={selected}
               onSelect={setSelected}
               problems={(id) => (dirty ? 0 : problemsFor(problems, id).length)}
+              onWire={(from, to) => {
+                const target = def.steps.find((s) => s.id === to);
+                // Never a loop: a step can't come after one that comes after it.
+                if (!target || target.after.includes(from)) return;
+                if (stepsBefore(def.steps, from).includes(to)) return;
+                setStep(to, { after: [...target.after, from] });
+                setSelected(to);
+              }}
             />
             {step ? (
               <StepInspector
@@ -222,6 +232,9 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
                   setDef((d) => removeStep(d, step.id));
                   setSelected(null);
                 }}
+                onRunOnly={
+                  dirty || problems.length > 0 ? undefined : () => setRunningStep(step.id)
+                }
               />
             ) : (
               <p className="text-sm text-fg-muted">Pick a step to edit it.</p>
@@ -254,6 +267,19 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
         pipeline={saved}
         onStarted={(runId) => navigate(`/pipelines/runs/${runId}`)}
       />
+      {runningStep && (
+        <RunPipelineDialog
+          open
+          onOpenChange={(o) => !o && setRunningStep(null)}
+          pipeline={saved}
+          stepOnly={{
+            id: runningStep,
+            publishes: !!tools.find(saved.def.steps.find((s) => s.id === runningStep)!)?.tool
+              .publishes,
+          }}
+          onStarted={(runId) => navigate(`/pipelines/runs/${runId}`)}
+        />
+      )}
       <Dialog open={deleting} onOpenChange={setDeleting}>
         <DialogContent>
           <DialogHeader>
@@ -369,6 +395,7 @@ function StepInspector({
   onChange,
   onRename,
   onRemove,
+  onRunOnly,
 }: {
   def: PipelineDef;
   step: PipelineStep;
@@ -377,6 +404,8 @@ function StepInspector({
   onChange: (patch: Partial<PipelineStep>) => void;
   onRename: (to: string) => void;
   onRemove: () => void;
+  /** Runs this step alone; missing while it can't (unsaved, or problems). */
+  onRunOnly?: () => void;
 }) {
   // The inspector is keyed by the step's id, so a rename starts it afresh.
   const [name, setName] = useState(step.id);
@@ -628,6 +657,18 @@ function StepInspector({
           ))}
         </ul>
       )}
+      {chosen && canResume(chosen.tool) && (
+        <StepSubagents projectId={chosen.project.id} agentId={chosen.tool.id} />
+      )}
+      <Button
+        size="sm"
+        className="self-start"
+        disabled={!onRunOnly}
+        title={onRunOnly ? undefined : "Save the pipeline and fix its problems first."}
+        onClick={onRunOnly}
+      >
+        Run this step only
+      </Button>
       <Button variant="destructive-ghost" size="sm" className="self-start" onClick={onRemove}>
         Remove step
       </Button>
@@ -641,11 +682,14 @@ function RunPipelineDialog({
   open,
   onOpenChange,
   pipeline,
+  stepOnly,
   onStarted,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   pipeline: PipelineView;
+  /** Run only this step, with its earlier steps' last outputs. */
+  stepOnly?: { id: string; publishes: boolean };
   onStarted: (runId: string) => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
@@ -662,7 +706,9 @@ function RunPipelineDialog({
     setBusy(true);
     setError(null);
     try {
-      const run = await ipc.startPipeline(pipeline.id, values, lanes === "none" ? null : lanes);
+      const run = stepOnly
+        ? await ipc.startPipelineStep(pipeline.id, stepOnly.id, values)
+        : await ipc.startPipeline(pipeline.id, values, lanes === "none" ? null : lanes);
       onStarted(run.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -674,7 +720,9 @@ function RunPipelineDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Run {pipeline.def.name}</DialogTitle>
+          <DialogTitle>
+            {stepOnly ? `Run ${stepOnly.id} only` : `Run ${pipeline.def.name}`}
+          </DialogTitle>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
           {pipeline.def.inputs.map((i) => (
@@ -711,7 +759,19 @@ function RunPipelineDialog({
               )}
             </div>
           ))}
-          {pipeline.def.inputs.length > 0 && (
+          {stepOnly && (
+            <p className="text-xs text-fg-muted">
+              Earlier steps don&apos;t run: their fields come from their last successful runs in
+              this pipeline.
+            </p>
+          )}
+          {stepOnly?.publishes && (
+            <p className="flex items-start gap-2 text-xs text-warning">
+              <Lock className="mt-0.5 size-3.5 shrink-0" strokeWidth={1.5} />
+              This step publishes. It still waits for Continue on the pipeline run&apos;s page.
+            </p>
+          )}
+          {!stepOnly && pipeline.def.inputs.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="run-lanes">Lanes</Label>
               <Select

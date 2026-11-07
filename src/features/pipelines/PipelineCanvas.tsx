@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { GitFork, Hand, Lock, TriangleAlert } from "lucide-react";
+import { useMemo, useRef, useState, type PointerEvent } from "react";
+import { GitFork, Hand, Lock, TriangleAlert, UserCheck } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { PipelineStep, StepStatus } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,7 @@ export function PipelineCanvas({
   onSelect,
   statuses,
   problems,
+  onWire,
 }: {
   steps: PipelineStep[];
   toolName: (step: PipelineStep) => string;
@@ -26,9 +27,21 @@ export function PipelineCanvas({
   onSelect?: (id: string) => void;
   statuses?: Record<string, StepStatus>;
   problems?: (id: string) => number;
+  /** Drag from a step's port onto another to make it come after the first. */
+  onWire?: (from: string, to: string) => void;
 }) {
   const layout = useMemo(() => layoutSteps(steps), [steps]);
   const byId = new Map(layout.placed.map((p) => [p.step.id, p]));
+  const area = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ from: string; x: number; y: number } | null>(null);
+  const point = (e: PointerEvent) => {
+    const r = area.current?.getBoundingClientRect();
+    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+  };
+  const stepAt = (x: number, y: number) =>
+    layout.placed.find((p) => x >= p.x && x <= p.x + BOX_W && y >= p.y && y <= p.y + BOX_H)?.step
+      .id;
+  const dragFrom = drag ? byId.get(drag.from) : undefined;
   if (!steps.length) {
     return (
       <div className="flex h-40 items-center justify-center rounded-md border border-dashed border-border text-sm text-fg-muted">
@@ -39,10 +52,20 @@ export function PipelineCanvas({
   return (
     <div className="overflow-auto rounded-md border border-border bg-bg p-6">
       <div
+        ref={area}
         role="group"
         aria-label="Pipeline canvas"
         className="relative"
         style={{ width: layout.width, height: layout.height }}
+        onPointerMove={(e) => drag && setDrag({ ...drag, ...point(e) })}
+        onPointerUp={(e) => {
+          if (!drag) return;
+          const { x, y } = point(e);
+          const to = stepAt(x, y);
+          if (to && to !== drag.from) onWire?.(drag.from, to);
+          setDrag(null);
+        }}
+        onPointerLeave={() => setDrag(null)}
       >
         <svg width={layout.width} height={layout.height} className="absolute inset-0" aria-hidden>
           {layout.placed.flatMap((b) =>
@@ -59,6 +82,15 @@ export function PipelineCanvas({
                 />
               );
             }),
+          )}
+          {drag && dragFrom && (
+            <path
+              d={`M ${dragFrom.x + BOX_W} ${dragFrom.y + BOX_H / 2} L ${drag.x} ${drag.y}`}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth={1.5}
+              strokeDasharray="4 3"
+            />
           )}
         </svg>
         {layout.placed.map(({ step, x, y }) => {
@@ -84,6 +116,13 @@ export function PipelineCanvas({
               <span className="flex items-center gap-1.5">
                 <span className="truncate font-mono text-[13px]">{step.id}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1 text-fg-muted">
+                  {step.gate.review && (
+                    <UserCheck
+                      className="size-3.5"
+                      strokeWidth={1.5}
+                      aria-label="Waits for your review"
+                    />
+                  )}
                   {step.gate.condition && (
                     <GitFork className="size-3.5" strokeWidth={1.5} aria-label="Has a condition" />
                   )}
@@ -123,6 +162,23 @@ export function PipelineCanvas({
             </button>
           );
         })}
+        {onWire &&
+          layout.placed.map(({ step, x, y }) => (
+            <span
+              key={`port-${step.id}`}
+              role="button"
+              tabIndex={-1}
+              aria-label={`Drag from ${step.id} to a step that comes after it`}
+              title="Drag onto a step to make it come after this one"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setDrag({ from: step.id, ...point(e) });
+              }}
+              className="absolute size-3 cursor-crosshair rounded-full border border-border-strong bg-bg transition-colors hover:border-accent hover:bg-accent"
+              style={{ left: x + BOX_W - 6, top: y + BOX_H / 2 - 6 }}
+            />
+          ))}
       </div>
     </div>
   );

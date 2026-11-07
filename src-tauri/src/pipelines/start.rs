@@ -165,3 +165,147 @@ pub fn schedule_last_run(
         None => Ok(None),
     }
 }
+
+/// The fields of the step's latest successful run in this pipeline.
+fn last_fields(
+    conn: &Connection,
+    pipeline_id: &str,
+    step_id: &str,
+) -> rusqlite::Result<Option<super::Fields>> {
+    use rusqlite::OptionalExtension;
+    let run_id: Option<String> = conn
+        .query_row(
+            "SELECT s.run_id FROM pipeline_steps s JOIN pipeline_runs r ON r.id = s.pipeline_run_id
+             WHERE r.pipeline_id = ?1 AND s.step_id = ?2 AND s.status = 'succeeded' AND s.run_id IS NOT NULL
+             ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
+            params![pipeline_id, step_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(run_id
+        .and_then(|id| crate::runs::get(conn, &id).ok().flatten())
+        .map(|run| super::fields_of(&run)))
+}
+
+/// `text` with every earlier step's `{<step>.<field>}` filled in from
+/// `fields`, leaving `{inputs.<name>}` for the run.
+fn fill_earlier(text: &str, fields: &BTreeMap<String, super::Fields>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            out.push_str(&rest[open..]);
+            return Ok(out);
+        };
+        let inner = &after[..close];
+        match inner.split_once('.') {
+            Some((step, field)) if step != "inputs" && !inner.contains(char::is_whitespace) => {
+                let value = fields.get(step).and_then(|f| f.get(field)).ok_or_else(|| {
+                    format!("{{{inner}}} has no earlier value: run the whole pipeline once first.")
+                })?;
+                out.push_str(value);
+            }
+            _ => {
+                out.push('{');
+                out.push_str(inner);
+                out.push('}');
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Starts one step on its own, as a pipeline run of just that step: its
+/// earlier steps' fields come from their latest successful runs in this
+/// pipeline, and a condition on them is checked against those. A step that
+/// publishes still waits for Continue on the pipeline run's page.
+pub fn start_step_only(
+    conn: &Connection,
+    projects: &[Project],
+    id: &str,
+    step_id: &str,
+    inputs: &BTreeMap<String, String>,
+) -> Result<String, AppError> {
+    let p = pipeline(projects, id)?;
+    if let Some(first) = problems(projects, &p).first() {
+        return Err(AppError::Invalid(format!("Fix this first: {first}")));
+    }
+    let step = p
+        .def
+        .steps
+        .iter()
+        .find(|s| s.id == step_id)
+        .ok_or_else(|| AppError::NotFound(format!("step {step_id}")))?;
+    let mut fields = BTreeMap::new();
+    for earlier in super::ancestors(&p.def, step_id) {
+        if let Some(f) = last_fields(conn, id, earlier)? {
+            fields.insert(earlier.to_string(), f);
+        }
+    }
+    let mut only = step.clone();
+    only.after = Vec::new();
+    for v in only.inputs.values_mut() {
+        *v = fill_earlier(v, &fields).map_err(AppError::Invalid)?;
+    }
+    if let Some(c) = only.gate.condition.take() {
+        let got = fields.get(&c.step).and_then(|f| f.get(&c.field));
+        if !c.passes(got.map(String::as_str)) {
+            return Err(AppError::Invalid(format!(
+                "Its condition doesn't pass on {}'s last run ({} is {}).",
+                c.step,
+                c.field,
+                got.map_or("missing".into(), |g| format!("\"{g}\""))
+            )));
+        }
+    }
+    let mut errors = BTreeMap::new();
+    for i in &p.def.inputs {
+        let used = only
+            .inputs
+            .values()
+            .any(|v| v.contains(&format!("{{inputs.{}}}", i.name)));
+        if used && i.required && inputs.get(&i.name).is_none_or(|v| v.trim().is_empty()) {
+            errors.insert(i.name.clone(), format!("{} is needed.", i.label));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(AppError::InvalidInputs(errors));
+    }
+    let def = PipelineDef {
+        name: format!("{} · {step_id} only", p.def.name),
+        description: p.def.description.clone(),
+        inputs: p.def.inputs.clone(),
+        steps: vec![only],
+    };
+    let inputs: BTreeMap<String, String> = inputs
+        .iter()
+        .map(|(k, v)| (k.clone(), v.trim().to_string()))
+        .collect();
+    Ok(super::create_run(conn, id, &def, &inputs, None)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_in_earlier_steps_and_keeps_the_runs_inputs() {
+        let fields = BTreeMap::from([(
+            "triage".to_string(),
+            BTreeMap::from([("size".to_string(), "S".to_string())]),
+        )]);
+        assert_eq!(
+            fill_earlier("{inputs.ticket} is {triage.size}", &fields).unwrap(),
+            "{inputs.ticket} is S"
+        );
+        assert!(
+            fill_earlier("{review.verdict}", &fields)
+                .unwrap_err()
+                .contains("run the whole pipeline once first")
+        );
+    }
+}

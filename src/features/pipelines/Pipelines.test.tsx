@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { makeManifest, makeParam, makeProject, makeTool } from "@/test/fixtures";
 import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
 import type { PipelineDef, PipelineRunView, PipelineView } from "@/lib/ipc";
-import { clientChoices, layoutSteps, nextStepId, removeStep, renameStep } from "./model";
+import {
+  BOX_H,
+  BOX_W,
+  clientChoices,
+  layoutSteps,
+  nextStepId,
+  removeStep,
+  renameStep,
+} from "./model";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 
@@ -180,6 +188,74 @@ describe("Pipeline schedules from a ticket query", () => {
         query: { input: "ticket", jql: null, max: 3 },
       }),
     );
+  });
+});
+
+describe("Pipeline canvas extras", () => {
+  it("wires a step after another by dragging, never into a loop", async () => {
+    const user = userEvent.setup();
+    const three: PipelineDef = {
+      ...def(),
+      steps: [
+        ...def().steps,
+        {
+          id: "qa",
+          projectId: "agents",
+          toolId: "bug-triage",
+          after: [],
+          inputs: { client: "{inputs.client}" },
+          gate: { manual: false, review: false, condition: null },
+        },
+      ],
+    };
+    ipc.getPipeline.mockResolvedValue(view({ def: three }));
+    ipc.savePipeline.mockImplementation(async (_id, d) => view({ def: d }));
+    renderApp("/pipelines/p1");
+    const canvas = await screen.findByRole("group", { name: "Pipeline canvas" });
+    const placed = layoutSteps(three.steps).placed;
+    const centre = (id: string) => {
+      const p = placed.find((p) => p.step.id === id)!;
+      return { clientX: p.x + BOX_W / 2, clientY: p.y + BOX_H / 2 };
+    };
+
+    // pickup comes after triage: triage after pickup would loop.
+    fireEvent.pointerDown(within(canvas).getByRole("button", { name: /Drag from pickup/ }));
+    fireEvent.pointerUp(canvas, centre("triage"));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    fireEvent.pointerDown(within(canvas).getByRole("button", { name: /Drag from triage/ }));
+    fireEvent.pointerUp(canvas, centre("qa"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(ipc.savePipeline.mock.lastCall?.[1].steps.find((s) => s.id === "qa")?.after).toEqual([
+      "triage",
+    ]);
+  });
+
+  it("runs one step on its own", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue(view());
+    ipc.startPipelineStep.mockResolvedValue({
+      id: "r9",
+      pipelineId: "p1",
+      def: def(),
+      inputs: {},
+      status: "running",
+      createdAt: "2026-11-05T10:00:00.000Z",
+      endedAt: null,
+      batchId: null,
+      scheduleId: null,
+      reason: null,
+      steps: [],
+    });
+    renderApp("/pipelines/p1");
+    await user.click(await screen.findByRole("button", { name: /Step pickup/ }));
+    await user.click(screen.getByRole("button", { name: "Run this step only" }));
+    const dialog = await screen.findByRole("dialog", { name: "Run pickup only" });
+    expect(dialog).toHaveTextContent("This step publishes");
+    expect(within(dialog).queryByRole("combobox", { name: "Lanes" })).toBeNull();
+    await user.type(within(dialog).getByLabelText("Ticket *"), "DE-1");
+    await user.click(within(dialog).getByRole("button", { name: "Start" }));
+    expect(ipc.startPipelineStep).toHaveBeenCalledWith("p1", "pickup", { ticket: "DE-1" });
   });
 });
 

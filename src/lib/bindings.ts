@@ -262,6 +262,11 @@ export const commands = {
 	 */
 	continuePipelineStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("continue_pipeline_step", { runId, stepId })),
 	/**
+	 *  Runs one step on its own, with its earlier steps' fields from their
+	 *  latest successful runs: the pipeline editor's Run this step only.
+	 */
+	startPipelineStep: (id: string, stepId: string, inputs: { [key in string]: string }) => typedError<PipelineRun_Serialize, AppError>(__TAURI_INVOKE("start_pipeline_step", { id, stepId, inputs })),
+	/**
 	 *  Approve or Request changes on a step waiting for review: approved, the
 	 *  pipeline carries on; with changes (and feedback), the step's agent
 	 *  resumes its session told what to change. Only on the pipeline run's page.

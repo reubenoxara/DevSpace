@@ -131,6 +131,29 @@ pub fn start_pipeline(
         .ok_or_else(|| AppError::NotFound(format!("pipeline run {first}")))
 }
 
+/// Runs one step on its own, with its earlier steps' fields from their
+/// latest successful runs: the pipeline editor's Run this step only.
+#[tauri::command]
+#[specta::specta]
+pub fn start_pipeline_step(
+    app: AppHandle,
+    id: String,
+    step_id: String,
+    inputs: BTreeMap<String, String>,
+) -> AppResult<PipelineRun> {
+    let projects = projects(&app)?;
+    let run_id = start::start_step_only(
+        &*app.state::<Db>().lock()?,
+        &projects,
+        &id,
+        &step_id,
+        &inputs,
+    )?;
+    spawn(&app, &run_id)?;
+    pipelines::get_run(&*app.state::<Db>().lock()?, &run_id)?
+        .ok_or_else(|| AppError::NotFound(format!("pipeline run {run_id}")))
+}
+
 /// Continue on every waiting step of the lanes started with this one: the
 /// lanes that passed their earlier steps. Returns how many continued.
 #[tauri::command]
