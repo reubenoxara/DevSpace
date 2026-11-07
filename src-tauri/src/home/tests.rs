@@ -669,6 +669,7 @@ fn sums_up_runs_accounts_schedules_and_the_week() {
                 enabled,
                 skip_if_running: true,
                 confirmed: false,
+                pipeline: None,
             },
         )
         .unwrap();

@@ -373,8 +373,14 @@ export const ipc = {
   /** Calls `onChange` when any service starts, becomes ready or stops. Returns an unlisten function. */
   onServicesChanged: (onChange: () => void) => events.servicesChanged.listen(() => onChange()),
 
-  listSchedules: (filter: { projectId?: string; toolId?: string } = {}) =>
-    unwrap(commands.listSchedules(filter.projectId ?? null, filter.toolId ?? null)),
+  listSchedules: (filter: { projectId?: string; toolId?: string; pipelineId?: string } = {}) =>
+    unwrap(
+      commands.listSchedules(
+        filter.projectId ?? null,
+        filter.toolId ?? null,
+        filter.pipelineId ?? null,
+      ),
+    ),
   /** Creates (no `id`) or updates a schedule and its LaunchAgent. */
   saveSchedule: (input: ScheduleInput) => unwrap(commands.saveSchedule(input)),
   setScheduleEnabled: (id: string, enabled: boolean) =>

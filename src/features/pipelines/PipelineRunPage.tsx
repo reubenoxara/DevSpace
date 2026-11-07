@@ -72,6 +72,11 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
           <StatusDot status={status.status} label={status.label} />
           <span title={run.createdAt}>Started {formatRelative(run.createdAt)}</span>
           {inputs && <span className="font-mono text-sm">{inputs}</span>}
+          {run.scheduleId && (
+            <Link to="/schedules" className="text-sm hover:underline">
+              From a schedule
+            </Link>
+          )}
         </span>
       }
       actions={
@@ -89,6 +94,11 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
     >
       <div className="flex flex-col gap-6">
         {error && <p className="text-sm text-error">{error}</p>}
+        {run.reason && (
+          <p role="alert" className="text-sm text-error">
+            It couldn&apos;t start: {run.reason}
+          </p>
+        )}
         {run.batchId && <Lanes batchId={run.batchId} current={run.id} act={act} />}
         <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-4">
           <PipelineCanvas

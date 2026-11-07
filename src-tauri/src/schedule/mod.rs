@@ -1,10 +1,13 @@
-//! Schedules: a tool run with fixed inputs on a timetable. Each enabled
+//! Schedules: a tool run, or a pipeline, with fixed inputs on a timetable.
+//! A pipeline's schedule has empty project and tool ids. Each enabled
 //! schedule is a LaunchAgent (`launchd.rs`) that starts `DevSpace __schedule
 //! <id>` (`fire.rs`), so schedules fire with DevSpace closed and their runs
 //! show up in history like any other.
 
 pub mod fire;
 pub mod launchd;
+
+use std::collections::BTreeMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -77,6 +80,18 @@ impl Shape {
     }
 }
 
+/// What a pipeline's schedule starts: the pipeline, its inputs, and the
+/// input whose values each get a lane, if any.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineTarget {
+    pub id: String,
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    #[serde(default)]
+    pub lanes: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Schedule {
@@ -95,6 +110,8 @@ pub struct Schedule {
     pub updated_at: String,
     /// When it last didn't run because the previous run was still going.
     pub last_skipped_at: Option<String>,
+    /// Set when it starts a pipeline rather than a tool.
+    pub pipeline: Option<PipelineTarget>,
 }
 
 /// A new schedule (no `id`) or changes to one.
@@ -110,11 +127,15 @@ pub struct ScheduleInput {
     pub enabled: bool,
     pub skip_if_running: bool,
     pub confirmed: bool,
+    /// Starts this pipeline instead of a tool; `project_id` and `tool_id`
+    /// are then empty.
+    #[serde(default)]
+    pub pipeline: Option<PipelineTarget>,
 }
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const COLUMNS: &str = "id, project_id, tool_id, name, shape_json, inputs_json, enabled, \
-    skip_if_running, confirmed, created_at, updated_at, last_skipped_at";
+    skip_if_running, confirmed, created_at, updated_at, last_skipped_at, pipeline_json";
 
 fn row_to_schedule(row: &Row) -> rusqlite::Result<Schedule> {
     let shape: String = row.get(4)?;
@@ -134,6 +155,9 @@ fn row_to_schedule(row: &Row) -> rusqlite::Result<Schedule> {
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
         last_skipped_at: row.get(11)?,
+        pipeline: row
+            .get::<_, Option<String>>(12)?
+            .and_then(|j| serde_json::from_str(&j).ok()),
     })
 }
 
@@ -148,6 +172,14 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Schedule>> {
         row_to_schedule,
     )
     .optional()
+}
+
+/// A pipeline's schedules, oldest first.
+pub fn list_for_pipeline(conn: &Connection, pipeline_id: &str) -> rusqlite::Result<Vec<Schedule>> {
+    Ok(list(conn, None)?
+        .into_iter()
+        .filter(|s| s.pipeline.as_ref().is_some_and(|p| p.id == pipeline_id))
+        .collect())
 }
 
 /// Oldest first. `tool` narrows to one tool as `(project_id, tool_id)`.
@@ -170,12 +202,18 @@ pub fn save(conn: &Connection, input: &ScheduleInput) -> rusqlite::Result<String
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty());
+    let pipeline_json = input.pipeline.as_ref().map(json);
+    let (project_id, tool_id) = match &input.pipeline {
+        Some(_) => ("", ""),
+        None => (input.project_id.as_str(), input.tool_id.as_str()),
+    };
     match &input.id {
         Some(id) => {
             conn.execute(
                 &format!(
                     "UPDATE schedules SET name = ?2, shape_json = ?3, inputs_json = ?4, enabled = ?5,
-                     skip_if_running = ?6, confirmed = ?7, updated_at = {NOW} WHERE id = ?1"
+                     skip_if_running = ?6, confirmed = ?7, pipeline_json = ?8, updated_at = {NOW}
+                     WHERE id = ?1"
                 ),
                 params![
                     id,
@@ -184,7 +222,8 @@ pub fn save(conn: &Connection, input: &ScheduleInput) -> rusqlite::Result<String
                     json(&input.inputs),
                     input.enabled,
                     input.skip_if_running,
-                    input.confirmed
+                    input.confirmed,
+                    pipeline_json
                 ],
             )?;
             Ok(id.clone())
@@ -193,18 +232,19 @@ pub fn save(conn: &Connection, input: &ScheduleInput) -> rusqlite::Result<String
             let id = runs::new_id();
             conn.execute(
                 "INSERT INTO schedules (id, project_id, tool_id, name, shape_json, inputs_json,
-                                        enabled, skip_if_running, confirmed)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                        enabled, skip_if_running, confirmed, pipeline_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     id,
-                    input.project_id,
-                    input.tool_id,
+                    project_id,
+                    tool_id,
                     name,
                     json(&input.shape),
                     json(&input.inputs),
                     input.enabled,
                     input.skip_if_running,
-                    input.confirmed
+                    input.confirmed,
+                    pipeline_json
                 ],
             )?;
             Ok(id)
@@ -275,6 +315,7 @@ mod tests {
             enabled: true,
             skip_if_running: true,
             confirmed: false,
+            pipeline: None,
         }
     }
 
@@ -370,5 +411,31 @@ mod tests {
         assert!(list(&conn, Some(("x", "pickup"))).unwrap().is_empty());
         assert!(delete(&conn, &id).unwrap());
         assert!(get(&conn, &id).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_pipeline_schedule_keeps_its_target_and_no_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = db::open(&dir.path().join("t.db")).unwrap();
+        let mut i = input(Shape::Daily { hour: 7, minute: 0 });
+        i.pipeline = Some(PipelineTarget {
+            id: "bug-to-draft-pr".into(),
+            inputs: BTreeMap::from([("ticket".into(), "CDC-1, CDC-2".into())]),
+            lanes: Some("ticket".into()),
+        });
+        let id = save(&conn, &i).unwrap();
+        let s = get(&conn, &id).unwrap().unwrap();
+        assert_eq!((s.project_id.as_str(), s.tool_id.as_str()), ("", ""));
+        assert_eq!(s.pipeline, i.pipeline);
+        assert_eq!(
+            list_for_pipeline(&conn, "bug-to-draft-pr").unwrap().len(),
+            1
+        );
+        assert!(list_for_pipeline(&conn, "other").unwrap().is_empty());
+        assert!(
+            list(&conn, Some(("jira-pickup", "pickup")))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

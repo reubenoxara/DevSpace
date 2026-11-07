@@ -364,7 +364,7 @@ fn gates(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
             until: None,
             link: format!("/pipelines/runs/{run_id}"),
             action: None,
-            scheduled: false,
+            scheduled: run.schedule_id.is_some(),
         });
     }
     Ok(())
@@ -815,8 +815,20 @@ fn coming_up(conn: &Connection, ctx: &Context) -> rusqlite::Result<Vec<ComingUp>
                 None => continue,
             },
         };
-        let (tool_name, client) =
-            tool_and_client(conn, ctx.projects, &s.project_id, &s.tool_id, &s.inputs);
+        let (tool_name, client) = match &s.pipeline {
+            // A pipeline's schedule: the pipeline's name, and its client
+            // input if it has one.
+            Some(t) => (
+                crate::pipelines::start::pipeline(ctx.projects, &t.id)
+                    .map(|p| p.def.name)
+                    .unwrap_or_else(|_| t.id.clone()),
+                t.inputs
+                    .get("client")
+                    .map(|c| c.trim().to_string())
+                    .filter(|c| !c.is_empty()),
+            ),
+            None => tool_and_client(conn, ctx.projects, &s.project_id, &s.tool_id, &s.inputs),
+        };
         out.push(ComingUp {
             schedule_id: s.id,
             project_id: s.project_id,

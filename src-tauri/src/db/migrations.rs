@@ -225,4 +225,15 @@ pub const MIGRATIONS: &[&str] = &[
          WHERE orchestration_id = NEW.orchestration_id AND position = NEW.position;
     END;
     "#,
+    // 11: a schedule can start a pipeline (its id, inputs and lanes as JSON,
+    // with empty project and tool ids), and a pipeline run knows the schedule
+    // that started it and why it couldn't start; a run holds its concurrency
+    // keys, one per line, so runs sharing one never overlap
+    r#"
+    ALTER TABLE schedules ADD COLUMN pipeline_json TEXT;
+    ALTER TABLE pipeline_runs ADD COLUMN schedule_id TEXT;
+    ALTER TABLE pipeline_runs ADD COLUMN reason TEXT;
+    CREATE INDEX pipeline_runs_by_schedule ON pipeline_runs (schedule_id, created_at DESC);
+    ALTER TABLE runs ADD COLUMN concurrency_keys TEXT;
+    "#,
 ];

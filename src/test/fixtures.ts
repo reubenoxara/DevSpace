@@ -419,10 +419,13 @@ export function makeScheduleView(overrides: Partial<ScheduleView> = {}): Schedul
       createdAt: "2026-11-01T09:00:00.000Z",
       updatedAt: "2026-11-01T09:00:00.000Z",
       lastSkippedAt: null,
+      pipeline: null,
     },
     toolName: "Bug triage",
     projectName: "Agents",
     lastRun: null,
+    pipelineName: null,
+    lastPipelineRun: null,
     agent: "loaded",
     ...overrides,
   };

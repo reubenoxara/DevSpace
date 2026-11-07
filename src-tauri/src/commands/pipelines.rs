@@ -9,11 +9,10 @@ use tauri::{AppHandle, Manager};
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
-use crate::manifest::types::Tool;
 use crate::manifest::{Project, Registry};
 use crate::paths::AppPaths;
 use crate::pipelines::files::{self, Pipeline};
-use crate::pipelines::{self, Fields, PipelineDef, PipelineRun, StepStatus, coordinator};
+use crate::pipelines::{self, Fields, PipelineDef, PipelineRun, StepStatus, coordinator, start};
 use crate::shell_env::ShellEnv;
 
 /// A pipeline's file and what's wrong with it now.
@@ -33,24 +32,8 @@ pub struct PipelineView {
     pub problems: Vec<String>,
 }
 
-fn find_tool(projects: &[Project], project_id: &str, tool_id: &str) -> Option<Tool> {
-    let p = projects.iter().find(|p| p.id == project_id)?;
-    if !p.errors.is_empty() {
-        return None;
-    }
-    p.manifest
-        .as_ref()?
-        .tools
-        .iter()
-        .find(|t| t.id == tool_id)
-        .cloned()
-}
-
 fn view(projects: &[Project], p: Pipeline) -> PipelineView {
-    let mut problems = p.file_problems;
-    problems.extend(pipelines::validate(&p.def, &|project, tool| {
-        find_tool(projects, project, tool)
-    }));
+    let problems = start::problems(projects, &p);
     PipelineView {
         id: p.id,
         project_id: p.project_id,
@@ -82,8 +65,7 @@ pub fn list_pipelines(app: AppHandle) -> AppResult<Vec<PipelineView>> {
 }
 
 fn pipeline(projects: &[Project], id: &str) -> AppResult<Pipeline> {
-    files::get(&files::folders(projects), id)
-        .ok_or_else(|| AppError::NotFound(format!("pipeline {id}")))
+    start::pipeline(projects, id)
 }
 
 #[tauri::command]
@@ -133,61 +115,14 @@ pub fn start_pipeline(
     lanes: Option<String>,
 ) -> AppResult<PipelineRun> {
     let projects = projects(&app)?;
-    let run_ids = {
-        let conn = app.state::<Db>();
-        let conn = conn.lock()?;
-        let v = view(&projects, pipeline(&projects, &id)?);
-        if let Some(first) = v.problems.first() {
-            return Err(AppError::Invalid(format!("Fix this first: {first}")));
-        }
-        let mut errors = BTreeMap::new();
-        for i in &v.def.inputs {
-            if i.required && inputs.get(&i.name).is_none_or(|v| v.trim().is_empty()) {
-                errors.insert(i.name.clone(), format!("{} is needed.", i.label));
-            }
-        }
-        if !errors.is_empty() {
-            return Err(AppError::InvalidInputs(errors));
-        }
-        let inputs: BTreeMap<String, String> = inputs
-            .into_iter()
-            .filter(|(k, _)| v.def.inputs.iter().any(|i| &i.name == k))
-            .map(|(k, v)| (k, v.trim().to_string()))
-            .collect();
-        let values = match &lanes {
-            Some(name) => {
-                if !v.def.inputs.iter().any(|i| &i.name == name) {
-                    return Err(AppError::Invalid(format!(
-                        "The pipeline has no input {name}."
-                    )));
-                }
-                pipelines::lane_values(inputs.get(name).map_or("", String::as_str))
-            }
-            None => vec![],
-        };
-        if values.len() > 20 {
-            return Err(AppError::Invalid("At most 20 lanes at once.".into()));
-        }
-        match (&lanes, values.len()) {
-            (Some(name), n) if n > 1 => {
-                let batch = crate::runs::new_id();
-                let mut ids = Vec::new();
-                for value in values {
-                    let mut lane = inputs.clone();
-                    lane.insert(name.clone(), value);
-                    ids.push(pipelines::create_run(
-                        &conn,
-                        &id,
-                        &v.def,
-                        &lane,
-                        Some(&batch),
-                    )?);
-                }
-                ids
-            }
-            _ => vec![pipelines::create_run(&conn, &id, &v.def, &inputs, None)?],
-        }
-    };
+    let run_ids = start::start(
+        &*app.state::<Db>().lock()?,
+        &projects,
+        &id,
+        &inputs,
+        lanes.as_deref(),
+        None,
+    )?;
     for run_id in &run_ids {
         spawn(&app, run_id)?;
     }
@@ -292,7 +227,7 @@ pub fn pipeline_run_view(app: AppHandle, id: String) -> AppResult<PipelineRunVie
         .steps
         .iter()
         .map(|step| {
-            let tool = find_tool(&projects, &step.project_id, &step.tool_id);
+            let tool = start::find_tool(&projects, &step.project_id, &step.tool_id);
             let waiting = run
                 .steps
                 .iter()

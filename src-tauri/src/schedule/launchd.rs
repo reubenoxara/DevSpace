@@ -413,6 +413,7 @@ pub(crate) mod tests {
             created_at: String::new(),
             updated_at: String::new(),
             last_skipped_at: None,
+            pipeline: None,
         }
     }
 

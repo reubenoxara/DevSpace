@@ -270,7 +270,13 @@ export const ipc = {
   serviceLog: vi.fn<(projectId: string, serviceId: string) => Promise<string>>(),
   onServicesChanged: vi.fn<(onChange: () => void) => Promise<() => void>>(),
   listSchedules:
-    vi.fn<(filter?: { projectId?: string; toolId?: string }) => Promise<ScheduleView[]>>(),
+    vi.fn<
+      (filter?: {
+        projectId?: string;
+        toolId?: string;
+        pipelineId?: string;
+      }) => Promise<ScheduleView[]>
+    >(),
   saveSchedule: vi.fn<(input: ScheduleInput) => Promise<ScheduleView>>(),
   setScheduleEnabled: vi.fn<(id: string, enabled: boolean) => Promise<ScheduleView>>(),
   deleteSchedule: vi.fn<(id: string) => Promise<null>>(),

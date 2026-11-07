@@ -3,14 +3,17 @@ import { ipc, type ScheduleInput } from "@/lib/ipc";
 
 export const scheduleKeys = {
   all: ["schedules"] as const,
-  list: (projectId?: string, toolId?: string) => ["schedules", "list", projectId, toolId] as const,
+  list: (projectId?: string, toolId?: string, pipelineId?: string) =>
+    ["schedules", "list", projectId, toolId, pipelineId] as const,
   log: (id: string) => ["schedules", "log", id] as const,
 };
 
-/** Every schedule, or one tool's. Refreshed every 30s so next and last runs stay current. */
-export function useSchedules(filter: { projectId?: string; toolId?: string } = {}) {
+/** Every schedule, one tool's or one pipeline's. Refreshed every 30s so next and last runs stay current. */
+export function useSchedules(
+  filter: { projectId?: string; toolId?: string; pipelineId?: string } = {},
+) {
   return useQuery({
-    queryKey: scheduleKeys.list(filter.projectId, filter.toolId),
+    queryKey: scheduleKeys.list(filter.projectId, filter.toolId, filter.pipelineId),
     queryFn: () => ipc.listSchedules(filter),
     refetchInterval: 30_000,
   });
@@ -21,6 +24,7 @@ function useInvalidate() {
   return () => {
     void client.invalidateQueries({ queryKey: scheduleKeys.all });
     void client.invalidateQueries({ queryKey: ["runs"] });
+    void client.invalidateQueries({ queryKey: ["pipelines"] });
   };
 }
 

@@ -78,6 +78,67 @@ beforeEach(() => {
   ipc.listProjects.mockResolvedValue(projects());
 });
 
+describe("Pipeline schedules", () => {
+  it("schedules the pipeline with its inputs and lanes", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue(view());
+    ipc.saveSchedule.mockImplementation(async (input) => ({
+      schedule: {
+        id: "s1",
+        projectId: "",
+        toolId: "",
+        name: input.name ?? null,
+        shape: input.shape,
+        inputs: { params: {}, env: {} },
+        enabled: true,
+        skipIfRunning: input.skipIfRunning,
+        confirmed: false,
+        createdAt: "",
+        updatedAt: "",
+        lastSkippedAt: null,
+        pipeline: input.pipeline ?? null,
+      },
+      toolName: null,
+      projectName: null,
+      lastRun: null,
+      pipelineName: "Bug to draft PR",
+      lastPipelineRun: null,
+      agent: "loaded",
+    }));
+    renderApp("/pipelines/p1");
+
+    const section = await screen.findByRole("region", { name: "Schedules" });
+    expect(within(section).getByText(/Not scheduled/)).toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "New schedule" }));
+    const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+
+    // The ticket is required.
+    await user.click(within(dialog).getByRole("button", { name: "Add schedule" }));
+    expect(within(dialog).getByText("Ticket is needed.")).toBeInTheDocument();
+    expect(ipc.saveSchedule).not.toHaveBeenCalled();
+
+    // A lane per client: the client picker becomes a list to type.
+    await user.click(within(dialog).getByRole("combobox", { name: "Lanes" }));
+    await user.click(await screen.findByRole("option", { name: "One lane per client" }));
+    await user.type(within(dialog).getByLabelText("Client *"), "FP_BAU, CHILL_FE_CMS");
+    await user.type(within(dialog).getByLabelText("Ticket *"), "DE-1");
+    await user.click(within(dialog).getByRole("button", { name: "Add schedule" }));
+
+    await waitFor(() =>
+      expect(ipc.saveSchedule.mock.lastCall?.[0]).toMatchObject({
+        projectId: "",
+        toolId: "",
+        shape: { kind: "weekdays", hour: 8, minute: 30 },
+        pipeline: {
+          id: "p1",
+          inputs: { client: "FP_BAU, CHILL_FE_CMS", ticket: "DE-1" },
+          lanes: "client",
+        },
+      }),
+    );
+  });
+});
+
 describe("Pipeline editor", () => {
   it("draws the steps, padlocks the one that publishes, and saves edits", async () => {
     const user = userEvent.setup();
@@ -135,6 +196,8 @@ describe("Pipeline editor", () => {
       createdAt: "2026-11-05T10:00:00.000Z",
       endedAt: null,
       batchId: null,
+      scheduleId: null,
+      reason: null,
       steps: [],
     });
     ipc.pipelineRunView.mockResolvedValue(runView());
@@ -183,6 +246,8 @@ const runView = (): PipelineRunView => ({
     createdAt: "2026-11-05T10:00:00.000Z",
     endedAt: null,
     batchId: null,
+    scheduleId: null,
+    reason: null,
     steps: [
       {
         stepId: "triage",

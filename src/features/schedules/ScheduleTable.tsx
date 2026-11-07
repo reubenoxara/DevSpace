@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast-store";
 import { Tooltip } from "@/components/ui/tooltip";
+import { pipelineStatus } from "@/features/pipelines/model";
 import { formatDateTime, formatRelative } from "@/features/runs/format";
 import type { ScheduleView } from "@/lib/ipc";
 import { describeShape, formatUntil, nextRun } from "./format";
@@ -69,7 +70,8 @@ export function ScheduleTable({
             const s = view.schedule;
             const when = describeShape(s.shape);
             const next = s.enabled ? nextRun(s.shape, now) : null;
-            const gone = view.toolName === null;
+            const pipeline = s.pipeline ?? null;
+            const gone = pipeline ? view.pipelineName == null : view.toolName == null;
             return (
               <TableRow key={s.id} className="hover:bg-transparent">
                 <TableCell>
@@ -97,7 +99,21 @@ export function ScheduleTable({
                 </TableCell>
                 {showTool && (
                   <TableCell>
-                    {gone ? (
+                    {pipeline ? (
+                      gone ? (
+                        <span className="text-sm text-error">
+                          Pipeline <span className="font-mono">{pipeline.id}</span> is gone
+                        </span>
+                      ) : (
+                        <Link
+                          to={`/pipelines/${encodeURIComponent(pipeline.id)}`}
+                          className="focus-ring rounded-sm hover:underline"
+                        >
+                          <span className="font-medium">{view.pipelineName}</span>
+                          <span className="ml-2 text-xs text-fg-subtle">Pipeline</span>
+                        </Link>
+                      )
+                    ) : gone ? (
                       <span className="text-sm text-error">
                         <span className="font-mono">{s.toolId}</span> isn't in a manifest now
                       </span>
@@ -122,7 +138,28 @@ export function ScheduleTable({
                   )}
                 </TableCell>
                 <TableCell>
-                  {view.lastRun ? (
+                  {pipeline ? (
+                    view.lastPipelineRun ? (
+                      <Link
+                        to={`/pipelines/runs/${view.lastPipelineRun.id}`}
+                        className="focus-ring inline-flex items-center gap-2 rounded-sm hover:underline"
+                        title={
+                          view.lastPipelineRun.reason ??
+                          formatDateTime(view.lastPipelineRun.createdAt)
+                        }
+                      >
+                        <StatusDot
+                          status={pipelineStatus(view.lastPipelineRun.status).status}
+                          showLabel={false}
+                        />
+                        <span className="text-fg-muted">
+                          {formatRelative(view.lastPipelineRun.createdAt)}
+                        </span>
+                      </Link>
+                    ) : (
+                      <span className="text-fg-subtle">Not yet</span>
+                    )
+                  ) : view.lastRun ? (
                     <Link
                       to={`/runs/${view.lastRun.id}`}
                       className="focus-ring inline-flex items-center gap-2 rounded-sm hover:underline"
@@ -218,8 +255,9 @@ function DeleteDialog({ view, onClose }: { view: ScheduleView; onClose: () => vo
           <DialogTitle>Delete this schedule?</DialogTitle>
           <DialogDescription>
             {describeShape(view.schedule.shape)}
-            {view.toolName && ` for ${view.toolName}`} stops, and its LaunchAgent is removed. Its
-            runs stay in history.
+            {(view.toolName ?? view.pipelineName) &&
+              ` for ${view.toolName ?? view.pipelineName}`}{" "}
+            stops, and its LaunchAgent is removed. Its runs stay in history.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

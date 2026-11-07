@@ -46,6 +46,7 @@ import {
   renameStep,
   stepsBefore,
 } from "./model";
+import { PipelineSchedules } from "./PipelineSchedules";
 import { usePipeline, usePipelineRuns, useSavePipeline } from "./queries";
 
 export function PipelineCrumb() {
@@ -240,6 +241,8 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
           </section>
         )}
         {save.error && <p className="text-sm text-error">{save.error.message}</p>}
+
+        <PipelineSchedules pipeline={saved} />
 
         <PipelineRuns pipelineId={saved.id} />
       </div>

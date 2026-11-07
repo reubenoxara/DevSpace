@@ -18,6 +18,7 @@
 
 pub mod coordinator;
 pub mod files;
+pub mod start;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -533,6 +534,10 @@ pub struct PipelineRun {
     pub ended_at: Option<String>,
     /// Shared by the lanes started together, one per value of an input.
     pub batch_id: Option<String>,
+    /// The schedule that started it, if one did.
+    pub schedule_id: Option<String>,
+    /// Why it couldn't start (a schedule's pipeline that's gone or invalid).
+    pub reason: Option<String>,
     pub steps: Vec<StepState>,
 }
 
@@ -587,7 +592,8 @@ fn steps_of(conn: &Connection, run_id: &str) -> rusqlite::Result<Vec<StepState>>
 pub fn get_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<PipelineRun>> {
     let row = conn
         .query_row(
-            "SELECT id, pipeline_id, definition, inputs, status, created_at, ended_at, batch_id
+            "SELECT id, pipeline_id, definition, inputs, status, created_at, ended_at, batch_id,
+                    schedule_id, reason
              FROM pipeline_runs WHERE id = ?1",
             [id],
             |r| {
@@ -600,11 +606,25 @@ pub fn get_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<PipelineR
                     r.get::<_, String>(5)?,
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                    r.get::<_, Option<String>>(9)?,
                 ))
             },
         )
         .optional()?;
-    let Some((id, pipeline_id, def, inputs, status, created_at, ended_at, batch_id)) = row else {
+    let Some((
+        id,
+        pipeline_id,
+        def,
+        inputs,
+        status,
+        created_at,
+        ended_at,
+        batch_id,
+        schedule_id,
+        reason,
+    )) = row
+    else {
         return Ok(None);
     };
     let steps = steps_of(conn, &id)?;
@@ -617,6 +637,8 @@ pub fn get_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<PipelineR
         created_at,
         ended_at,
         batch_id,
+        schedule_id,
+        reason,
         steps,
     }))
 }

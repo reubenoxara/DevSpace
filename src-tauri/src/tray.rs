@@ -159,6 +159,10 @@ struct State {
     running: Vec<Run>,
     /// How many rows Home's Needs you lists (`home::needs_you`).
     needs_you: usize,
+    /// The first few of them, `(title, link)`: each opens the page where
+    /// it's answered, never answers it (a gate's Continue is only on the
+    /// pipeline run's page).
+    needs: Vec<(String, String)>,
     /// `(key, name, opens the app instead of running)`.
     favourites: Vec<(String, String, bool)>,
 }
@@ -167,7 +171,7 @@ impl State {
     fn read(app: &AppHandle) -> State {
         let db = app.state::<Db>();
         let runs_dir = app.state::<AppPaths>().runs_dir();
-        let (running, needs_you, keys) = match db.lock() {
+        let (running, needs, keys) = match db.lock() {
             Ok(conn) => {
                 let _ = runs::reconcile(&conn);
                 let filter = RunFilter {
@@ -177,12 +181,18 @@ impl State {
                 (
                     runs::list(&conn, &filter, 20).unwrap_or_default(),
                     crate::home::needs_you(&conn, &runs_dir, crate::home::now_secs())
-                        .map_or(0, |n| n.len()),
+                        .unwrap_or_default(),
                     favourites(&conn).unwrap_or_default(),
                 )
             }
-            Err(_) => (Vec::new(), 0, Vec::new()),
+            Err(_) => (Vec::new(), Vec::new(), Vec::new()),
         };
+        let needs_you = needs.len();
+        let needs = needs
+            .into_iter()
+            .take(MAX_NEEDS)
+            .map(|n| (need_label(&n), n.link))
+            .collect();
         let projects = app.state::<Registry>().get_or_scan(&db).unwrap_or_default();
         let favourites = keys
             .into_iter()
@@ -207,6 +217,7 @@ impl State {
         State {
             running,
             needs_you,
+            needs,
             favourites,
         }
     }
@@ -219,7 +230,14 @@ impl State {
             .map(|r| format!("{}:{:?}", r.id, r.status))
             .collect();
         let favs: Vec<_> = self.favourites.iter().map(|f| f.0.as_str()).collect();
-        format!("{}|{}|{}", runs.join(","), favs.join(","), self.needs_you)
+        let needs: Vec<_> = self.needs.iter().map(|n| n.1.as_str()).collect();
+        format!(
+            "{}|{}|{}|{}",
+            runs.join(","),
+            favs.join(","),
+            self.needs_you,
+            needs.join(",")
+        )
     }
 }
 
@@ -245,6 +263,24 @@ fn menu(app: &AppHandle, state: &State) -> tauri::Result<Menu<Wry>> {
             state.needs_you > 0,
             None::<&str>,
         )?)?;
+        for (label, link) in &state.needs {
+            menu.append(&MenuItem::with_id(
+                app,
+                format!("go:{link}"),
+                label,
+                true,
+                None::<&str>,
+            )?)?;
+        }
+        if state.needs_you > state.needs.len() {
+            menu.append(&MenuItem::with_id(
+                app,
+                "home-more",
+                format!("{} more on Home…", state.needs_you - state.needs.len()),
+                true,
+                None::<&str>,
+            )?)?;
+        }
         for run in &state.running {
             let label = match run.started_at.as_deref().and_then(elapsed) {
                 Some(e) => format!("{} · {e}", run.tool_name),
@@ -307,7 +343,7 @@ fn menu(app: &AppHandle, state: &State) -> tauri::Result<Menu<Wry>> {
 fn on_menu(app: &AppHandle, id: &str) {
     if id == "open" {
         crate::show_main_window(app);
-    } else if id == "home" {
+    } else if id == "home" || id == "home-more" {
         crate::commands::app::navigate(app, "/".into());
     } else if id == "quit" {
         app.exit(0);
@@ -318,6 +354,11 @@ fn on_menu(app: &AppHandle, id: &str) {
             let _ = launch::stop(&conn, run_id);
         }
         refresh(app);
+    } else if let Some(link) = id.strip_prefix("go:") {
+        // Only DevSpace's own pages.
+        if link.starts_with('/') && !link.starts_with("//") {
+            crate::commands::app::navigate(app, link.to_string());
+        }
     } else if let Some(key) = id.strip_prefix("fav:") {
         run_favourite(app, key);
     }
@@ -375,6 +416,25 @@ fn run_favourite(app: &AppHandle, key: &str) {
 
 /// The header above the running runs: `3 need you · 2 running · 1 queued`,
 /// or `Running` when only runs are going.
+/// The most rows of Needs you the menu lists before "N more on Home".
+const MAX_NEEDS: usize = 5;
+
+/// A Needs you row as a menu item: what it is, then what it waits on.
+fn need_label(n: &crate::home::NeedsYou) -> String {
+    let mut label = n.title.clone();
+    if let Some(detail) = n.detail.as_deref().filter(|d| !d.is_empty()) {
+        label.push_str(" · ");
+        label.push_str(detail);
+    }
+    if let Some(ticket) = &n.ticket
+        && !label.contains(ticket.as_str())
+    {
+        label.push_str(" · ");
+        label.push_str(ticket);
+    }
+    format!("{label}…")
+}
+
 fn header(needs_you: usize, running: usize, queued: usize) -> String {
     if needs_you == 0 && queued == 0 {
         return "Running".into();
@@ -440,6 +500,26 @@ mod tests {
         assert_eq!(header(1, 0, 0), "1 needs you");
         assert_eq!(header(3, 2, 0), "3 need you · 2 running");
         assert_eq!(header(3, 2, 1), "3 need you · 2 running · 1 queued");
+    }
+
+    #[test]
+    fn labels_a_waiting_gate_without_offering_continue() {
+        let n = crate::home::NeedsYou {
+            key: "gate:r1:pickup".into(),
+            kind: crate::home::NeedKind::Gate,
+            title: "Bug to draft PR waits for Continue".into(),
+            detail: Some("Step pickup".into()),
+            ticket: Some("DE-1".into()),
+            since: None,
+            until: None,
+            link: "/pipelines/runs/r1".into(),
+            action: None,
+            scheduled: false,
+        };
+        assert_eq!(
+            need_label(&n),
+            "Bug to draft PR waits for Continue · Step pickup · DE-1…"
+        );
     }
 
     #[test]

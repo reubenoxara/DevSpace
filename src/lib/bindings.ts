@@ -275,8 +275,8 @@ export const commands = {
 	restartService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("restart_service", { projectId, serviceId })),
 	/**  What the service has printed, secrets masked. */
 	serviceLog: (projectId: string, serviceId: string) => __TAURI_INVOKE<string>("service_log", { projectId, serviceId }),
-	/**  Every schedule, or one tool's when both ids are given. */
-	listSchedules: (projectId: string | null, toolId: string | null) => typedError<ScheduleView_Serialize[], AppError>(__TAURI_INVOKE("list_schedules", { projectId, toolId })),
+	/**  Every schedule, one tool's when both ids are given, or one pipeline's. */
+	listSchedules: (projectId: string | null, toolId: string | null, pipelineId: string | null) => typedError<ScheduleView_Serialize[], AppError>(__TAURI_INVOKE("list_schedules", { projectId, toolId, pipelineId })),
 	/**
 	 *  Creates or updates a schedule and writes its LaunchAgent. The inputs are
 	 *  checked like a run's; a tool with `confirm` needs `confirmed`, and tools
@@ -2968,6 +2968,25 @@ export type PipelineInput_Serialize = {
 /**  A pipeline run, with the definition as it was when it started. */
 export type PipelineRun = PipelineRun_Serialize | PipelineRun_Deserialize;
 
+/**  A pipeline run in a schedule's row. */
+export type PipelineRunBrief = PipelineRunBrief_Serialize | PipelineRunBrief_Deserialize;
+
+/**  A pipeline run in a schedule's row. */
+export type PipelineRunBrief_Deserialize = {
+	id: string,
+	status: PipelineStatus,
+	createdAt: string,
+	reason?: string | null,
+};
+
+/**  A pipeline run in a schedule's row. */
+export type PipelineRunBrief_Serialize = {
+	id: string,
+	status: PipelineStatus,
+	createdAt: string,
+	reason: string | null,
+};
+
 export type PipelineRunView = PipelineRunView_Serialize | PipelineRunView_Deserialize;
 
 export type PipelineRunView_Deserialize = {
@@ -2991,6 +3010,10 @@ export type PipelineRun_Deserialize = {
 	endedAt?: string | null,
 	/**  Shared by the lanes started together, one per value of an input. */
 	batchId?: string | null,
+	/**  The schedule that started it, if one did. */
+	scheduleId?: string | null,
+	/**  Why it couldn't start (a schedule's pipeline that's gone or invalid). */
+	reason?: string | null,
 	steps: StepState_Deserialize[],
 };
 
@@ -3005,12 +3028,42 @@ export type PipelineRun_Serialize = {
 	endedAt: string | null,
 	/**  Shared by the lanes started together, one per value of an input. */
 	batchId: string | null,
+	/**  The schedule that started it, if one did. */
+	scheduleId: string | null,
+	/**  Why it couldn't start (a schedule's pipeline that's gone or invalid). */
+	reason: string | null,
 	steps: StepState_Serialize[],
 };
 
 export type PipelineStatus = "running" | 
 /**  Nothing is running; a step waits for Continue. */
 "waiting" | "finished" | "failed" | "stopped";
+
+/**
+ *  What a pipeline's schedule starts: the pipeline, its inputs, and the
+ *  input whose values each get a lane, if any.
+ */
+export type PipelineTarget = PipelineTarget_Serialize | PipelineTarget_Deserialize;
+
+/**
+ *  What a pipeline's schedule starts: the pipeline, its inputs, and the
+ *  input whose values each get a lane, if any.
+ */
+export type PipelineTarget_Deserialize = {
+	id: string,
+	inputs?: { [key in string]: string },
+	lanes?: string | null,
+};
+
+/**
+ *  What a pipeline's schedule starts: the pipeline, its inputs, and the
+ *  input whose values each get a lane, if any.
+ */
+export type PipelineTarget_Serialize = {
+	id: string,
+	inputs: { [key in string]: string },
+	lanes: string | null,
+};
 
 /**  A pipeline's file and what's wrong with it now. */
 export type PipelineView = PipelineView_Serialize | PipelineView_Deserialize;
@@ -3802,6 +3855,11 @@ export type ScheduleInput_Deserialize = {
 	enabled: boolean,
 	skipIfRunning: boolean,
 	confirmed: boolean,
+	/**
+	 *  Starts this pipeline instead of a tool; `project_id` and `tool_id`
+	 *  are then empty.
+	 */
+	pipeline?: PipelineTarget_Deserialize | null,
 };
 
 /**  A new schedule (no `id`) or changes to one. */
@@ -3815,6 +3873,11 @@ export type ScheduleInput_Serialize = {
 	enabled: boolean,
 	skipIfRunning: boolean,
 	confirmed: boolean,
+	/**
+	 *  Starts this pipeline instead of a tool; `project_id` and `tool_id`
+	 *  are then empty.
+	 */
+	pipeline: PipelineTarget_Serialize | null,
 };
 
 export type ScheduleView = ScheduleView_Serialize | ScheduleView_Deserialize;
@@ -3825,6 +3888,13 @@ export type ScheduleView_Deserialize = {
 	toolName?: string | null,
 	projectName?: string | null,
 	lastRun?: Run_Deserialize | null,
+	/**
+	 *  A pipeline's schedule: the pipeline's name now, or `None` if its
+	 *  file is gone.
+	 */
+	pipelineName?: string | null,
+	/**  A pipeline's schedule: the newest pipeline run it started. */
+	lastPipelineRun?: PipelineRunBrief_Deserialize | null,
 	/**  Whether its LaunchAgent is in place: `needsRepair` means it won't fire as shown. */
 	agent: AgentState,
 };
@@ -3835,6 +3905,13 @@ export type ScheduleView_Serialize = {
 	toolName: string | null,
 	projectName: string | null,
 	lastRun: Run_Serialize | null,
+	/**
+	 *  A pipeline's schedule: the pipeline's name now, or `None` if its
+	 *  file is gone.
+	 */
+	pipelineName: string | null,
+	/**  A pipeline's schedule: the newest pipeline run it started. */
+	lastPipelineRun: PipelineRunBrief_Serialize | null,
 	/**  Whether its LaunchAgent is in place: `needsRepair` means it won't fire as shown. */
 	agent: AgentState,
 };
@@ -3855,6 +3932,8 @@ export type Schedule_Deserialize = {
 	updatedAt: string,
 	/**  When it last didn't run because the previous run was still going. */
 	lastSkippedAt?: string | null,
+	/**  Set when it starts a pipeline rather than a tool. */
+	pipeline?: PipelineTarget_Deserialize | null,
 };
 
 export type Schedule_Serialize = {
@@ -3873,6 +3952,8 @@ export type Schedule_Serialize = {
 	updatedAt: string,
 	/**  When it last didn't run because the previous run was still going. */
 	lastSkippedAt: string | null,
+	/**  Set when it starts a pipeline rather than a tool. */
+	pipeline: PipelineTarget_Serialize | null,
 };
 
 export type Service = Service_Serialize | Service_Deserialize;

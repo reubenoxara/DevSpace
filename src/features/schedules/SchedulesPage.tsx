@@ -5,6 +5,8 @@ import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ScheduleView } from "@/lib/ipc";
 import { useProjects } from "@/lib/queries";
+import { usePipeline } from "@/features/pipelines/queries";
+import { PipelineScheduleDialog } from "./PipelineScheduleDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { ScheduleTable } from "./ScheduleTable";
 import { useSchedules } from "./queries";
@@ -19,7 +21,7 @@ export function SchedulesPage() {
   return (
     <Page
       title="Schedules"
-      description="Tools that run on their own, even when DevSpace is closed."
+      description="Tools and pipelines that run on their own, even when DevSpace is closed."
     >
       {schedules.isPending ? (
         <Skeleton className="h-40 w-full" />
@@ -29,12 +31,15 @@ export function SchedulesPage() {
         <EmptyState
           icon={CalendarClock}
           title="No schedules"
-          description="Open a tool and add a schedule on its Schedules tab to run it every day, on weekdays or every few minutes."
+          description="Open a tool and add a schedule on its Schedules tab, or a pipeline and add one under Schedules, to run it every day, on weekdays or every few minutes."
         />
       ) : (
         <ScheduleTable schedules={schedules.data} showTool onEdit={setEditing} />
       )}
-      {editing && project && tool && (
+      {editing?.schedule.pipeline && (
+        <EditPipelineSchedule view={editing} onClose={() => setEditing(null)} />
+      )}
+      {editing && !editing.schedule.pipeline && project && tool && (
         <ScheduleDialog
           project={project}
           tool={tool}
@@ -43,5 +48,17 @@ export function SchedulesPage() {
         />
       )}
     </Page>
+  );
+}
+
+function EditPipelineSchedule({ view, onClose }: { view: ScheduleView; onClose: () => void }) {
+  const pipeline = usePipeline(view.schedule.pipeline?.id ?? "");
+  if (!pipeline.data) return null;
+  return (
+    <PipelineScheduleDialog
+      pipeline={pipeline.data}
+      schedule={view.schedule}
+      onOpenChange={(open) => !open && onClose()}
+    />
   );
 }

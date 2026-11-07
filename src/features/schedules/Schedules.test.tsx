@@ -24,6 +24,7 @@ function schedule(overrides: Partial<Schedule> = {}): Schedule {
     createdAt: "2026-11-01T09:00:00.000Z",
     updatedAt: "2026-11-01T09:00:00.000Z",
     lastSkippedAt: null,
+    pipeline: null,
     ...overrides,
   };
 }
@@ -34,6 +35,8 @@ function view(overrides: Partial<ScheduleView> = {}): ScheduleView {
     toolName: "Pick up tickets",
     projectName: "Jira pickup",
     lastRun: null,
+    pipelineName: null,
+    lastPipelineRun: null,
     agent: "loaded",
     ...overrides,
   };

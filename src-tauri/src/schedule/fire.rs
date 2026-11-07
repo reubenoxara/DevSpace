@@ -1,5 +1,5 @@
 //! `DevSpace __schedule <id> --db <path>`: what a schedule's LaunchAgent runs.
-//! It reads the schedule, finds its tool by scanning the workspace folders,
+//! It reads the schedule, finds its tool (or pipeline) by scanning the workspace folders,
 //! reads the login shell's environment and starts the run the same way the app
 //! does (a detached runner), with the `schedule` trigger. Whatever happens is
 //! one line in the schedule's log, and a problem that stops the run is also a
@@ -30,6 +30,14 @@ pub enum Outcome {
     },
     /// Deleted or turned off since its agent was written.
     NotActive,
+    /// A pipeline's schedule started these pipeline runs (one per lane).
+    StartedPipeline(Vec<String>),
+    /// A pipeline's schedule couldn't start it; recorded as a failed
+    /// pipeline run with this id.
+    PipelineFailed {
+        pipeline_run_id: String,
+        reason: String,
+    },
 }
 
 /// Entry point for `DevSpace __schedule <id> --db <path>`. Returns the exit code.
@@ -56,6 +64,16 @@ pub fn main(args: &[String]) -> i32 {
             return 1;
         }
         Ok(Outcome::NotActive) => log("not run: the schedule is off or deleted"),
+        Ok(Outcome::StartedPipeline(ids)) => {
+            log(&format!("started pipeline run {}", ids.join(", ")))
+        }
+        Ok(Outcome::PipelineFailed {
+            pipeline_run_id,
+            reason,
+        }) => {
+            log(&format!("pipeline run {pipeline_run_id} failed: {reason}"));
+            return 1;
+        }
         Err(e) => {
             log(&format!("error: {e}"));
             return 1;
@@ -87,6 +105,9 @@ pub fn fire(
         return Ok(Outcome::NotActive);
     }
     runs::reconcile(&conn).map_err(|e| e.to_string())?;
+    if let Some(target) = schedule.pipeline.clone() {
+        return fire_pipeline(&conn, db_path, &schedule, &target, exe, shell_env);
+    }
     if schedule.skip_if_running
         && super::has_unfinished_run(&conn, id).map_err(|e| e.to_string())?
     {
@@ -182,6 +203,84 @@ pub fn fire(
         }
         Err(e) => fail(&conn, &tool.name, e.to_string()),
     }
+}
+
+/// Starts a pipeline's schedule: one pipeline run, or one per lane, each
+/// with its coordinator detached. A pipeline that's gone or can't start is
+/// a failed pipeline run with the reason.
+fn fire_pipeline(
+    conn: &Connection,
+    db_path: &Path,
+    schedule: &super::Schedule,
+    target: &super::PipelineTarget,
+    exe: &Path,
+    shell_env: Option<BTreeMap<String, String>>,
+) -> Result<Outcome, String> {
+    use crate::pipelines::{coordinator, start};
+    if schedule.skip_if_running
+        && start::schedule_has_unfinished(conn, &schedule.id).map_err(|e| e.to_string())?
+    {
+        super::mark_skipped(conn, &schedule.id).map_err(|e| e.to_string())?;
+        return Ok(Outcome::Skipped);
+    }
+    let workspaces = workspaces::list(conn).map_err(|e| e.to_string())?;
+    let projects = scan::scan_all(&workspaces);
+    let name = start::pipeline(&projects, &target.id)
+        .map(|p| p.def.name)
+        .unwrap_or_else(|_| target.id.clone());
+    let started = start::start(
+        conn,
+        &projects,
+        &target.id,
+        &target.inputs,
+        target.lanes.as_deref(),
+        Some(&schedule.id),
+    );
+    let ids = match started {
+        Ok(ids) => ids,
+        Err(e) => {
+            let reason = match e {
+                crate::error::AppError::NotFound(_) => {
+                    format!("No pipeline {} now.", target.id)
+                }
+                crate::error::AppError::InvalidInputs(errors) => format!(
+                    "Its inputs don't fit the pipeline any more ({}).",
+                    errors
+                        .iter()
+                        .map(|(k, v)| format!("{k}: {v}"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ),
+                e => e.to_string(),
+            };
+            let id = start::record_failure(
+                conn,
+                &target.id,
+                &name,
+                &target.inputs,
+                Some(&schedule.id),
+                &reason,
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(Outcome::PipelineFailed {
+                pipeline_run_id: id,
+                reason,
+            });
+        }
+    };
+    let env = shell_env.unwrap_or_else(|| ShellEnv::default().get());
+    for id in &ids {
+        if let Err(e) = coordinator::spawn(exe, db_path, id, &env) {
+            let reason = format!("couldn't start its coordinator: {e}");
+            let _ =
+                crate::pipelines::set_status(conn, id, crate::pipelines::PipelineStatus::Failed);
+            return Ok(Outcome::PipelineFailed {
+                pipeline_run_id: id.clone(),
+                reason,
+            });
+        }
+    }
+    Ok(Outcome::StartedPipeline(ids))
 }
 
 /// Why no project has the schedule's id. A manifest that couldn't be parsed has
@@ -307,6 +406,111 @@ mod tests {
         // The test binary can't act as the runner, so runs it starts end lost
         // or failed; these tests check what fire records, not the run itself.
         PathBuf::from("/usr/bin/true")
+    }
+
+    /// A pipeline file beside the fixture's manifest, named by `pipelines`.
+    fn with_pipeline(f: &Fixture) {
+        let tools = f.dir.path().join("ws/echoer");
+        let manifest = fs::read_to_string(tools.join("devspace.json")).unwrap();
+        fs::write(
+            tools.join("devspace.json"),
+            manifest.replacen(
+                r#""name":"Echoer","#,
+                r#""name":"Echoer","pipelines":"pipelines","#,
+                1,
+            ),
+        )
+        .unwrap();
+        fs::create_dir_all(tools.join("pipelines")).unwrap();
+        fs::write(
+            tools.join("pipelines/say-it.json"),
+            r#"{"name":"Say it","inputs":[{"name":"word","label":"Word","required":true}],
+                "steps":[{"id":"say","projectId":"echoer","toolId":"say","inputs":{"word":"{inputs.word}"}}]}"#,
+        )
+        .unwrap();
+    }
+
+    fn add_pipeline_schedule(f: &Fixture, word: &str, lanes: Option<&str>) -> String {
+        let conn = db::open(&f.db_path).unwrap();
+        let mut input = schedule::tests::input(Shape::Daily { hour: 7, minute: 0 });
+        input.pipeline = Some(schedule::PipelineTarget {
+            id: "say-it".into(),
+            inputs: BTreeMap::from([("word".into(), word.into())]),
+            lanes: lanes.map(str::to_string),
+        });
+        schedule::save(&conn, &input).unwrap()
+    }
+
+    #[test]
+    fn starts_a_pipeline_with_its_inputs_and_lanes() {
+        let f = setup("");
+        with_pipeline(&f);
+        let conn = db::open(&f.db_path).unwrap();
+
+        let id = add_pipeline_schedule(&f, "hello", None);
+        let Outcome::StartedPipeline(ids) =
+            fire(&f.db_path, &id, &exe(), Some(BTreeMap::new())).unwrap()
+        else {
+            panic!();
+        };
+        assert_eq!(ids.len(), 1);
+        let run = crate::pipelines::get_run(&conn, &ids[0]).unwrap().unwrap();
+        assert_eq!(run.schedule_id.as_deref(), Some(id.as_str()));
+        assert_eq!(run.inputs.get("word").map(String::as_str), Some("hello"));
+        assert_eq!(
+            crate::pipelines::start::schedule_last_run(&conn, &id)
+                .unwrap()
+                .unwrap()
+                .id,
+            ids[0]
+        );
+
+        // Its run is still going (the coordinator here is /usr/bin/true), so
+        // the next firing is skipped.
+        assert_eq!(
+            fire(&f.db_path, &id, &exe(), Some(BTreeMap::new())).unwrap(),
+            Outcome::Skipped
+        );
+
+        // One lane per word.
+        let id = add_pipeline_schedule(&f, "a, b c", Some("word"));
+        let Outcome::StartedPipeline(ids) =
+            fire(&f.db_path, &id, &exe(), Some(BTreeMap::new())).unwrap()
+        else {
+            panic!();
+        };
+        assert_eq!(ids.len(), 3);
+    }
+
+    #[test]
+    fn records_why_a_pipeline_couldnt_start() {
+        let f = setup("");
+        with_pipeline(&f);
+        let conn = db::open(&f.db_path).unwrap();
+
+        let id = add_pipeline_schedule(&f, " ", None);
+        let Outcome::PipelineFailed {
+            pipeline_run_id,
+            reason,
+        } = fire(&f.db_path, &id, &exe(), Some(BTreeMap::new())).unwrap()
+        else {
+            panic!();
+        };
+        assert!(reason.contains("Word is needed"), "{reason}");
+        let run = crate::pipelines::get_run(&conn, &pipeline_run_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.status, crate::pipelines::PipelineStatus::Failed);
+        assert_eq!(run.reason.as_deref(), Some(reason.as_str()));
+        assert_eq!(run.def.name, "Say it");
+
+        // A pipeline whose file is gone.
+        fs::remove_file(f.dir.path().join("ws/echoer/pipelines/say-it.json")).unwrap();
+        let id = add_pipeline_schedule(&f, "x", None);
+        let outcome = fire(&f.db_path, &id, &exe(), Some(BTreeMap::new())).unwrap();
+        assert!(
+            matches!(outcome, Outcome::PipelineFailed { reason, .. } if reason.contains("No pipeline say-it"))
+        );
     }
 
     #[test]

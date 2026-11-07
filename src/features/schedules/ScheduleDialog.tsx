@@ -267,7 +267,13 @@ function ScheduleForm({
   );
 }
 
-function ShapePicker({ shape, onChange }: { shape: Shape; onChange: (shape: Shape) => void }) {
+export function ShapePicker({
+  shape,
+  onChange,
+}: {
+  shape: Shape;
+  onChange: (shape: Shape) => void;
+}) {
   const time =
     "hour" in shape
       ? `${String(shape.hour).padStart(2, "0")}:${String(shape.minute).padStart(2, "0")}`
