@@ -90,6 +90,15 @@ export function formatAgentJson(def: AgentDef): string {
       },
     ]);
   }
+  if (def.concurrency?.key) {
+    fields.push([
+      "concurrency",
+      {
+        key: def.concurrency.key,
+        ...(def.concurrency.whenEmpty ? { whenEmpty: def.concurrency.whenEmpty } : {}),
+      },
+    ]);
+  }
   const lines = fields.map(([k, v]) => `  ${JSON.stringify(k)}: ${inline(v)}`);
   return `{\n${lines.join(",\n")}\n}\n`;
 }

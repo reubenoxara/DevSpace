@@ -25,5 +25,6 @@
   ],
   "onlyNamedSubagents": true,
   "maxTurns": 80,
-  "reportFields": ["status", "verdict"]
+  "reportFields": ["status", "verdict"],
+  "concurrency": { "key": "{client}/{target}" }
 }

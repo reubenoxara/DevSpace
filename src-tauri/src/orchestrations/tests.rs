@@ -25,6 +25,7 @@ fn tool(id: &str, publishes: bool) -> Tool {
         confirm: None,
         publishes,
         preview: None,
+        concurrency: None,
     }
 }
 

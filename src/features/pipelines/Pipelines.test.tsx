@@ -96,7 +96,13 @@ describe("Pipeline schedules", () => {
         createdAt: "",
         updatedAt: "",
         lastSkippedAt: null,
-        pipeline: input.pipeline ?? null,
+        pipeline: input.pipeline
+          ? {
+              id: input.pipeline.id,
+              inputs: (input.pipeline.inputs ?? {}) as Record<string, string>,
+              lanes: input.pipeline.lanes ?? null,
+            }
+          : null,
       },
       toolName: null,
       projectName: null,

@@ -54,7 +54,11 @@
           "label": "JQL",
           "description": "Overrides the ticket query for this run."
         }
-      ]
+      ],
+      "concurrency": {
+        "key": "{client}/{tickets}",
+        "whenEmpty": "{client}@pickup"
+      }
     },
     {
       "id": "ticket",

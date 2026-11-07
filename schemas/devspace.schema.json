@@ -144,6 +144,28 @@
         }
       ]
     },
+    "Concurrency": {
+      "description": "A run's concurrency keys, from its inputs.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "Text with `{name}` placeholders for params and env inputs, e.g.\n`{client}/{tickets}`. An input with several values (a `multiple`\nparam, or text with commas or spaces) gives one key per value, so a\nrun on `DE-1 DE-2` holds both. Keys ignore case.",
+          "type": "string"
+        },
+        "whenEmpty": {
+          "description": "The key when an input in `key` is empty, e.g. `{client}@pickup` for a\npickup with no tickets named. Without it, such a run holds no key.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ]
+    },
     "ConfigFile": {
       "type": "object",
       "properties": {
@@ -441,6 +463,18 @@
           "items": {
             "$ref": "#/$defs/CommandPart"
           }
+        },
+        "concurrency": {
+          "description": "Runs that share a key never overlap: a later one waits, queued, until\nthe earlier one ends, across every tool that names the same key.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Concurrency"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "confirm": {
           "description": "When set, DevSpace shows this warning and asks before every run.",

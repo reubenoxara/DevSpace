@@ -130,6 +130,7 @@ fn validate_tool(m: &Manifest, tool: &Tool, at: &str, issues: &mut Vec<String>) 
             "{at}.preview: must be a `.json` file inside the tool's folder, e.g. `out/preview.json`"
         ));
     }
+    crate::runs::concurrency::validate(tool, at, issues);
 
     let mut names = HashSet::new();
     for (i, param) in tool.params.iter().enumerate() {

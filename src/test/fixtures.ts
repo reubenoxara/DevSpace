@@ -88,6 +88,7 @@ export function makeTool(overrides: Partial<Tool> = {}): Tool {
     confirm: null,
     publishes: false,
     preview: null,
+    concurrency: null,
     ...overrides,
   };
 }

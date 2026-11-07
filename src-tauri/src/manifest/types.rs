@@ -136,6 +136,25 @@ pub struct Tool {
     /// earlier steps' reports. See `outputs::preview` for its layout.
     #[serde(default)]
     pub preview: Option<String>,
+    /// Runs that share a key never overlap: a later one waits, queued, until
+    /// the earlier one ends, across every tool that names the same key.
+    #[serde(default)]
+    pub concurrency: Option<Concurrency>,
+}
+
+/// A run's concurrency keys, from its inputs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Concurrency {
+    /// Text with `{name}` placeholders for params and env inputs, e.g.
+    /// `{client}/{tickets}`. An input with several values (a `multiple`
+    /// param, or text with commas or spaces) gives one key per value, so a
+    /// run on `DE-1 DE-2` holds both. Keys ignore case.
+    pub key: String,
+    /// The key when an input in `key` is empty, e.g. `{client}@pickup` for a
+    /// pickup with no tickets named. Without it, such a run holds no key.
+    #[serde(default)]
+    pub when_empty: Option<String>,
 }
 
 /// One argument, or a group of arguments that stay or go together.

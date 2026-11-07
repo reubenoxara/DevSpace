@@ -114,6 +114,7 @@ pub fn start(
     {
         super::slots::set_slot(conn, &id, &slot)?;
     }
+    super::concurrency::set(conn, &id, &super::concurrency::keys_for(tool, &inputs))?;
 
     match spawn_runner(setup, &id, &run_dir) {
         Ok(pid) => super::set_runner_pid(conn, &id, pid)?,

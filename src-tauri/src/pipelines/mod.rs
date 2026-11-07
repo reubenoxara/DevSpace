@@ -817,6 +817,7 @@ pub(crate) mod tests {
             confirm: None,
             publishes: false,
             preview: None,
+            concurrency: None,
         }
     }
 

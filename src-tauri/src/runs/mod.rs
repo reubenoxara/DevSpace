@@ -2,6 +2,7 @@
 //! runner (`DevSpace __run <id>`, see `runner.rs`), which owns the process,
 //! writes `output.log` and records how it ended. Both sides share the SQLite row.
 
+pub mod concurrency;
 pub mod history;
 pub mod launch;
 pub mod pipe;

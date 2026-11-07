@@ -681,6 +681,12 @@ export type AgentDef_Deserialize = {
 	 *  started as an orchestration.
 	 */
 	orchestrates?: Orchestrates_Deserialize | null,
+	/**
+	 *  Runs that share a key never overlap (`runs::concurrency`), e.g.
+	 *  `{client}/{target}` so two runs on one ticket wait for each other,
+	 *  across agents and tools that name the same key.
+	 */
+	concurrency?: Concurrency_Deserialize | null,
 };
 
 /**  An agent's `agent.json`. */
@@ -758,6 +764,12 @@ export type AgentDef_Serialize = {
 	 *  started as an orchestration.
 	 */
 	orchestrates?: Orchestrates_Serialize,
+	/**
+	 *  Runs that share a key never overlap (`runs::concurrency`), e.g.
+	 *  `{client}/{target}` so two runs on one ticket wait for each other,
+	 *  across agents and tools that name the same key.
+	 */
+	concurrency?: Concurrency_Serialize,
 };
 
 export type AgentEstimate = AgentEstimate_Serialize | AgentEstimate_Deserialize;
@@ -1600,6 +1612,41 @@ export type CommandPreview_Serialize = {
 	fromClients: string[],
 	/**  Problems keyed by input name. */
 	errors: { [key in string]: string },
+};
+
+/**  A run's concurrency keys, from its inputs. */
+export type Concurrency = Concurrency_Serialize | Concurrency_Deserialize;
+
+/**  A run's concurrency keys, from its inputs. */
+export type Concurrency_Deserialize = {
+	/**
+	 *  Text with `{name}` placeholders for params and env inputs, e.g.
+	 *  `{client}/{tickets}`. An input with several values (a `multiple`
+	 *  param, or text with commas or spaces) gives one key per value, so a
+	 *  run on `DE-1 DE-2` holds both. Keys ignore case.
+	 */
+	key: string,
+	/**
+	 *  The key when an input in `key` is empty, e.g. `{client}@pickup` for a
+	 *  pickup with no tickets named. Without it, such a run holds no key.
+	 */
+	whenEmpty?: string | null,
+};
+
+/**  A run's concurrency keys, from its inputs. */
+export type Concurrency_Serialize = {
+	/**
+	 *  Text with `{name}` placeholders for params and env inputs, e.g.
+	 *  `{client}/{tickets}`. An input with several values (a `multiple`
+	 *  param, or text with commas or spaces) gives one key per value, so a
+	 *  run on `DE-1 DE-2` holds both. Keys ignore case.
+	 */
+	key: string,
+	/**
+	 *  The key when an input in `key` is empty, e.g. `{client}@pickup` for a
+	 *  pickup with no tickets named. Without it, such a run holds no key.
+	 */
+	whenEmpty: string | null,
 };
 
 export type Condition = {
@@ -4474,6 +4521,11 @@ export type Tool_Deserialize = {
 	 *  earlier steps' reports. See `outputs::preview` for its layout.
 	 */
 	preview?: string | null,
+	/**
+	 *  Runs that share a key never overlap: a later one waits, queued, until
+	 *  the earlier one ends, across every tool that names the same key.
+	 */
+	concurrency?: Concurrency_Deserialize | null,
 };
 
 export type Tool_Serialize = {
@@ -4528,6 +4580,11 @@ export type Tool_Serialize = {
 	 *  earlier steps' reports. See `outputs::preview` for its layout.
 	 */
 	preview: string | null,
+	/**
+	 *  Runs that share a key never overlap: a later one waits, queued, until
+	 *  the earlier one ends, across every tool that names the same key.
+	 */
+	concurrency: Concurrency_Serialize | null,
 };
 
 export type Trigger = "manual" | "schedule" | "tray";

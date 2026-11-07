@@ -52,7 +52,10 @@
           "label": "Full review",
           "description": "Review the whole PR from scratch, not just the new commits."
         }
-      ]
+      ],
+      "concurrency": {
+        "key": "{client}/{target}"
+      }
     },
     {
       "id": "post-review",

@@ -1336,6 +1336,27 @@ function SettingsForm({
           />
         )}
       </Field>
+      <Field
+        label="Never overlaps with"
+        hint="Runs with the same key wait for each other, across agents and tools, e.g. {client}/{target} so two runs on one ticket never overlap. Empty for no key."
+      >
+        {(id) => (
+          <Input
+            id={id}
+            value={def.concurrency?.key ?? ""}
+            placeholder="{client}/{target}"
+            onChange={(e) => {
+              const key = e.target.value;
+              set({
+                concurrency: key.trim()
+                  ? { key, whenEmpty: def.concurrency?.whenEmpty ?? null }
+                  : undefined,
+              });
+            }}
+            className="font-mono"
+          />
+        )}
+      </Field>
     </section>
   );
 }

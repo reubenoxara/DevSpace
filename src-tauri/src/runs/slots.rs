@@ -218,6 +218,11 @@ pub enum Decision {
     Behind {
         ahead: u32,
     },
+    /// Another run holds one of its concurrency keys (`runs::concurrency`).
+    Held {
+        key: String,
+        by: String,
+    },
 }
 
 impl Decision {
@@ -239,6 +244,9 @@ impl Decision {
                 "Waiting behind {ahead} earlier run{}.",
                 if *ahead == 1 { "" } else { "s" }
             ),
+            Self::Held { key, by } => {
+                format!("Waiting: {by} is working on {key}, so this waits until it ends.")
+            }
         }
     }
 }
@@ -282,6 +290,12 @@ pub fn decide_all(conn: &Connection, now: &str) -> rusqlite::Result<Vec<(String,
     let mut out = Vec::new();
     let mut ahead = 0;
     for r in runs.iter().filter(|r| !r.running) {
+        // Held by a concurrency key: it takes no slot, and runs after it
+        // may go first.
+        if let Some((key, by)) = super::concurrency::held(conn, &r.id)? {
+            out.push((r.id.clone(), Decision::Held { key, by }));
+            continue;
+        }
         let decision = if let Some(until) = pauses.get(&r.account) {
             Decision::Paused {
                 account: r.account.clone(),
@@ -315,8 +329,12 @@ pub fn decide_all(conn: &Connection, now: &str) -> rusqlite::Result<Vec<(String,
     Ok(out)
 }
 
-/// One queued run's decision. A run without a slot always goes.
+/// One queued run's decision. A run without a slot goes unless another run
+/// holds one of its concurrency keys.
 pub fn decide(conn: &Connection, run_id: &str, now: &str) -> rusqlite::Result<Decision> {
+    if let Some((key, by)) = super::concurrency::held(conn, run_id)? {
+        return Ok(Decision::Held { key, by });
+    }
     Ok(decide_all(conn, now)?
         .into_iter()
         .find(|(id, _)| id == run_id)

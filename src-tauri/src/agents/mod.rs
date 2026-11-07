@@ -122,6 +122,11 @@ pub struct AgentDef {
     /// started as an orchestration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrates: Option<Orchestrates>,
+    /// Runs that share a key never overlap (`runs::concurrency`), e.g.
+    /// `{client}/{target}` so two runs on one ticket wait for each other,
+    /// across agents and tools that name the same key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<crate::manifest::types::Concurrency>,
 }
 
 fn default_max_turns() -> u32 {
@@ -361,6 +366,30 @@ impl AgentDef {
 }
 
 /// What's wrong with an agent's connector choices, if anything.
+/// What's wrong with `concurrency`, if anything: its placeholders must be
+/// the run's `client`, `target` or one of the agent's inputs.
+pub fn check_concurrency(def: &AgentDef) -> Option<String> {
+    let c = def.concurrency.as_ref()?;
+    let mut names = vec!["client".to_string()];
+    if def.context.ticket || def.workspace == Workspace::PullRequest {
+        names.push("target".into());
+    }
+    names.extend(def.inputs.iter().map(AgentInput::param));
+    for template in std::iter::once(&c.key).chain(c.when_empty.as_ref()) {
+        if template.trim().is_empty() {
+            return Some("concurrency: its key can't be empty.".into());
+        }
+        for p in crate::runs::concurrency::placeholders(template) {
+            if !names.contains(&p) {
+                return Some(format!(
+                    "concurrency: `{{{p}}}` isn't one of this agent's inputs (client, target or its own)."
+                ));
+            }
+        }
+    }
+    None
+}
+
 pub fn check_connectors(def: &AgentDef) -> Option<String> {
     for c in def.before() {
         if !c.can_be_before() {
@@ -588,7 +617,10 @@ pub fn find(root: &Path, pattern: &str) -> (Vec<Found>, Vec<AgentProblem>) {
                 if !dir.join("SKILL.md").is_file() {
                     problem("SKILL.md is missing.".into());
                 }
-                if let Some(p) = check_inputs(&def.inputs).or_else(|| check_connectors(&def)) {
+                if let Some(p) = check_inputs(&def.inputs)
+                    .or_else(|| check_connectors(&def))
+                    .or_else(|| check_concurrency(&def))
+                {
                     problem(p);
                     continue;
                 }
@@ -730,6 +762,7 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         confirm: None,
         publishes: false,
         preview: None,
+        concurrency: agent.def.concurrency.clone(),
     }
 }
 
@@ -860,6 +893,18 @@ mod tests {
         assert_eq!(new.before(), [Connector::JiraIssue]);
         assert_eq!(new.during(), [Connector::JiraSearch]);
         assert!(check_connectors(&new).is_none());
+        let mut locked = new.clone();
+        locked.concurrency = Some(crate::manifest::types::Concurrency {
+            key: "{client}/{target}".into(),
+            when_empty: Some("{client}@{nope}".into()),
+        });
+        assert!(
+            check_concurrency(&locked).is_some_and(|p| p.contains("`{nope}`")),
+            "{:?}",
+            check_concurrency(&locked)
+        );
+        locked.concurrency.as_mut().unwrap().when_empty = None;
+        assert_eq!(check_concurrency(&locked), None);
         assert_eq!(
             serde_json::to_value(&new.connectors).unwrap(),
             serde_json::json!({ "jiraIssue": "before", "jiraSearch": "during" })
