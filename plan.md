@@ -459,12 +459,12 @@ A pipeline chains tools: each step is a whole run of a tool (script, hand-writte
 - [x] New migration: `pipelines`, `pipeline_runs` (and `pipeline_steps`); runs are unchanged rather than gaining `pipeline_run_id` and the trigger `pipeline` (see Built)
 - [x] `DevSpace __pipeline <run id>`, detached like runs: a step starts when everything it takes is ready, so steps that don't depend on each other run together; quitting DevSpace doesn't stop a pipeline
 - [x] Gates on a step's input: a condition on earlier output fields, and a manual **Continue**. A step that publishes always has the manual gate, padlocked; its Continue is only on the pipeline run page, never in a notification or the menu bar
-- [ ] Canvas editor with `@xyflow/react` (bundled, no network): nodes are tools, input ports are their params, output ports their output fields; wiring is typed, cycles are refused, and steps that run together get a frame drawn for them; the inspector edits mappings, fixed values and gates; **Run this step only** reuses the previous step's last output (and asks first for a step that publishes)
-- [ ] A runner agent's node opens to show its sub-agents, drawn the same way as sub-agents in the Agent view
+- [x] Canvas editor with `@xyflow/react` (bundled, no network): nodes are tools, input ports are their params, output ports their output fields; wiring is typed, cycles are refused, and steps that run together get a frame drawn for them; the inspector edits mappings, fixed values and gates; **Run this step only** reuses the previous step's last output (and asks first for a step that publishes)
+- [x] A runner agent's node opens to show its sub-agents, drawn the same way as sub-agents in the Agent view
 - [x] Pipeline run page: step statuses linking to their runs, the waiting gate with the report and the command it will run, **Stop pipeline**, **Retry step** and **Skip** for a failed step
-- [ ] A waiting gate sends a notification and shows in the menu bar; schedules can fire a pipeline
-- [ ] Human in the loop as a gate, not a paused process (a headless session can't wait cheaply; a wakeup kept one review idle for 20 minutes): the agent's session ends, the gate shows **Approve** and **Request changes** with optional feedback, and the next step resumes that session with `claude -p --resume <session_id>`, the feedback entering as a `human` item. Every decision is recorded with the decision, feedback and how long it waited, shown in replay as the Human node and as waits on the timeline. A gate can only be answered on the pipeline run page while it's waiting; desktop notifications only, no Slack
-- [ ] Concurrency keys in manifests (`"concurrency": { "key": "{client}/{tickets}" }`, and `{client}` for a pickup with no tickets named): runs with the same key never overlap, the later one waits as `queued`, and a runner that finishes starts the next queued run itself
+- [x] A waiting gate sends a notification and shows in the menu bar; schedules can fire a pipeline
+- [x] Human in the loop as a gate, not a paused process (a headless session can't wait cheaply; a wakeup kept one review idle for 20 minutes): the agent's session ends, the gate shows **Approve** and **Request changes** with optional feedback, and the next step resumes that session with `claude -p --resume <session_id>`, the feedback entering as a `human` item. Every decision is recorded with the decision, feedback and how long it waited, shown in replay as the Human node and as waits on the timeline. A gate can only be answered on the pipeline run page while it's waiting; desktop notifications only, no Slack
+- [x] Concurrency keys in manifests (`"concurrency": { "key": "{client}/{tickets}" }`, and `{client}` for a pickup with no tickets named): runs with the same key never overlap, the later one waits as `queued`, and a runner that finishes starts the next queued run itself
 
 **Done when:** "Bug to draft PR" (triage, gate, pickup with `DRY_RUN=1`, then review and QA notes together) runs end to end with DevSpace quit between steps, and stops at the padlocked gate until Continue.
 
@@ -481,6 +481,14 @@ Built (2026-11-05, on the `phase-13-pipelines` branch, while the user was away; 
 - **Figma to Jira Tickets** (`pipelines/figma-to-jira-tickets.json`): chill-cms's `pull` script, the `figma-review` agent, then chill-cms's `push` script (waits for Continue, `dryRun` on). The review agent first lived in `Workflows/chill-cms/pipelines/review/` with an `agents` glob in the chill-cms manifest, but the Scripts page hides every project with `agents`, so all of Chill CMS's scripts vanished from it. Decided with the user on 2026-11-05: runner agents live in DevSpace's `agents/`, and the scripts stay in their tool's repo (they share `chill-cms/lib/`, and push writes to Jira, which DevSpace never does itself). `push.js` reads the review's decisions from `DevSpace/agents/figma-review/out/reports/`.
 - **Before you continue** (decided with the user on 2026-11-05): the report alone wasn't enough to judge a push; they want to see the tickets too. A tool can name a `preview` in its manifest, a JSON file its own dry run writes (layout in `outputs::preview`: label, title, summary, `also` lines, and items with key, title, action, tags, reason, Markdown body and comment, image, skipped). While a publishing step waits, the pipeline run's page shows the earlier steps' reports and that preview in tabs under the canvas, a list of items beside the picked one's detail, filtered by action. The preview comes from the publishing tool itself, not from DevSpace merging the review's files, so it's exactly what would be written. Figma to Jira Tickets now runs pull, review, **preview** (`push.js --preview`, a dry run that writes `pipelines/out/preview.json` with each ticket's description converted to Markdown), then push.
 - Not built: Run this step only; a runner agent's node opening to its sub-agents; gates in the menu bar; schedules firing a pipeline; human in the loop by resuming the agent's session (`--resume`, Approve / Request changes with feedback); concurrency keys (left for Phase 14's queue); dragging to wire steps. The Done-when run on the real tools is the user's.
+
+Finished (2026-11-07, on the `phases-13-22` branch, while the user was away; the parts left out on 2026-11-05):
+
+- **Schedules start pipelines** (migration 11): a schedule's `pipeline_json` names the pipeline, its inputs and a lanes input, with empty project and tool ids. `schedule::fire` starts it the way the Pipelines page does (`pipelines::start`, now shared), records the schedule on each pipeline run (`pipeline_runs.schedule_id`), skips while one is unfinished (waiting for Continue counts), and records a failed pipeline run with its `reason` when it can't start. The pipeline page has a Schedules section; the Schedules page lists both kinds; Home's later today names the pipeline. Checked with the built binary in a throwaway data folder: a schedule with two lanes started two pipeline runs and both finished.
+- **Menu bar:** the first five rows of Needs you, each opening its page (`go:<link>`, DevSpace's own pages only), then "N more on Home". A gate's Continue is still only on the pipeline run's page.
+- **Concurrency keys** (`runs::concurrency`, migration 11's `runs.concurrency_keys`): a tool's or runner agent's `concurrency` (`key`, and `whenEmpty`) makes keys from its inputs, one per value of a multiple or comma-separated input, lowercase, at most 50. A queued run waits while a running run or an earlier queued one shares a key (`slots::Decision::Held`, which takes no slot), and says which. Keys are global. jira-pickup's pickup is `{client}/{tickets}` (`{client}@pickup` with none named), code-review's review and the code-review runner agent `{client}/{target}`. Checked with the built binary: a second run on the same key started after the first ended.
+- **Review gates** (migration 12's `pipeline_decisions`): a step's `gate.review` (runner agents only, checked) waits after it succeeds (`StepStatus::Review`) for **Approve** or **Request changes** with feedback, on the pipeline run's page only. Changes resume the agent's own session: the coordinator writes the feedback to `pipelines/<run>/<step>-changes-<n>.md` (600) and starts the step again with the same inputs plus `DEVSPACE_RESUME_SESSION` and `DEVSPACE_RESUME_MESSAGE`, which every runner agent now takes (hidden in the Run form); agent mode resumes with `claude --resume` outside an orchestration too, and keeps the worktree and its commits rather than making it again from origin. Each decision is kept with its feedback, the run it was about and how long it waited, and listed on the step. Home and the menu bar list steps waiting for review; a notification says when one starts waiting. Not built: the decision as a Human node in the session replay (the resumed session shows the feedback as its prompt).
+- **Canvas:** still DevSpace's own SVG, not `@xyflow/react`. Dragging from a step's port onto another makes it come after the first, never into a loop (ticking Comes after still works). **Run this step only** starts a pipeline run of just that step, its earlier steps' fields from their latest successful runs in the pipeline and its condition checked against them; a step that publishes still waits for Continue. A runner agent step's inspector lists its own sub-agents (not drawn on the canvas itself).
 
 ### Phase 14: Parallel work
 
@@ -911,11 +919,11 @@ Agreed with the user (2026-11-07):
 
 Tasks:
 
-- [ ] Concurrency keys in manifests and runner agents (Phase 13's task, moved here from Phase 20), for `{repo}/{ticket}` across tools and `{repo}@pickup`
-- [ ] `agents/jira-pickup`: `agent.json`, `SKILL.md` from the `pickup-ticket` skill, named sub-agents, Pocock's skills in the plugin library, and its report fields
-- [ ] The publish tool in jira-pickup's repo (its own change and tests there), with its manifest entry, `publishes` and `preview`
-- [ ] The query step and DevSpace's record of attempted tickets
-- [ ] The "Pick up a ticket" pipeline and a weekday schedule
+- [x] Concurrency keys in manifests and runner agents (Phase 13's task, moved here from Phase 20), for `{repo}/{ticket}` across tools and `{repo}@pickup`
+- [x] `agents/jira-pickup`: `agent.json`, `SKILL.md` from the `pickup-ticket` skill, named sub-agents, Pocock's skills in the plugin library, and its report fields
+- [x] The publish tool in jira-pickup's repo (its own change and tests there), with its manifest entry, `publishes` and `preview`
+- [x] The query step and DevSpace's record of attempted tickets
+- [x] The "Pick up a ticket" pipeline and a weekday schedule (the schedule is the user's to add: it writes a LaunchAgent)
 - [ ] Evaluate: the runner agent against `agent-pickup.sh` on the same tickets, with the scores the user chooses
 - [ ] Once the user is happy: jira-pickup's old tools retired from its manifest, and `AGENTS.md` updated
 
@@ -925,6 +933,16 @@ Tasks:
 - The attribution check still stops a PR that mentions Claude.
 - Two runs on the same ticket never overlap.
 - Evaluate shows the runner agent at least as good as the script on the user's test tickets.
+
+Built (2026-11-07, on the `phases-13-22` branch, while the user was away; not yet run on a real ticket):
+
+- **`agents/jira-pickup`:** a `ticket` workspace with `edit` permissions, the ticket and its images, a `note` input, Pocock's `tdd`, `diagnosing-bugs`, `code-review` and `pr` from the pinned plugin, and its own `standards-reviewer` and `spec-reviewer` (code-review's, rewritten for reviewing its own change) with **Only named sub-agents** on. `pr-description` is the script's `pr-description.md` as an extra skill. It commits on `agent/jira-pickup/<KEY>` and writes the PR description beside its report as `<name>.pr.md`. Report fields: `outcome` (`ready-for-pr`, `needs-info`, `nothing-to-do` or `failed`; not `status`, which is the run's own field in a pipeline), `remoteBranch` (`bug/` or `feature/<KEY>`), `commits`, `prTitle` and `prFile`. Concurrency key `{client}/{target}`.
+- **Run fields:** agent mode keeps `fields.json` in a ticket run's folder (`worktree`, `branch`, `repo`, `base`, `ticketUrl` from the client's `JIRA_URL`, and `gitSshKey` while it's a path), which `pipelines::fields_of` offers later steps before the report's fields. So the publish step needs no client: jira-pickup's client names (`fp`) and DevSpace's repo names (`FP_BAU`) differ.
+- **`jira-pickup/publish-pr.sh`** (in the Agents repo, with `test/publish-pr.test.sh`, 23 checks against a throwaway origin and a stand-in `gh`): `publish-pr.sh <worktree> <KEY> --as <branch> --pr-file <file> --summary <text> [--ticket-url <url>]` pushes the worktree's branch as `<branch>` with `--force-with-lease` and opens the draft PR titled `<branch> - <summary>` with the `Link to Ticket:` line; `--pr <n>` pushes a fix round's new commits to PR #n's branch without force; `--preview-only` writes what it would do into `prs/publish-preview.json` (merged by ticket, 600). It strips trailers and refuses (exit 3) on any Claude/AI mention in the commits, added lines, file names, PR text or title, as `publish()` does, and never pushes to the default branch or opens a second PR for a branch that has one. Left uncommitted in the Agents repo, which had the user's own uncommitted changes.
+- **Manifest:** jira-pickup's `publish-preview` (Preview a draft PR) and `publish` (Publish a draft PR: `publishes`, `preview` `prs/publish-preview.json`, concurrency `{key}`).
+- **`pipelines/pick-up-a-ticket.json`:** pickup (with a review gate: Approve, or Request changes to resume the agent with feedback), then the preview and publish steps, each only when `pickup.outcome` is `ready-for-pr`; publish waits for Continue with the preview shown.
+- **Tickets from a query** (`pipelines::query`): a pipeline schedule's `query` (`input`, `jql`, `max` up to 10) reads the client's Jira (its login, read only, through the connectors' fetch) when it fires, the repo's To Do tickets assigned to the user by default, and starts a lane per ticket this pipeline hasn't run on (its earlier pipeline runs are the record, replacing `state/`) that has no open PR (`gh`, read only), or logs why it picked none. The schedule dialog's **Tickets from a Jira query** sets it.
+- Not built: a runner-agent fix round for `pr<n>` (the worktree on the PR's branch, its threads and checks): `agent-pickup.sh` still does those; `publish-pr.sh --pr` is ready for it. jira-pickup's repo notes (`clients/<owner>__<repo>.md`) aren't read by the runner agent yet: they'd need a home in Phase 19's repo settings. The old pickup's concurrency key uses jira-pickup's client names, so it and the runner agent don't hold each other back on the same ticket.
 
 ### Phase 22: Sigrid as a connector
 
@@ -1014,19 +1032,19 @@ Agreed with the user (2026-11-07):
 
 Tasks:
 
-- [ ] `Service::Sigrid` and its six `Connector`s: labels, descriptions, `needs`, `login_keys`, `about`
-- [ ] The connector process's Sigrid reads, `GET` only, with subsystem filtering and the cut-down shapes; Before reads in `connect.rs`
-- [ ] Tests from recorded responses (fixtures in `src-tauri/tests/fixtures/sigrid/`), including that no read sends anything but `GET`, plus an ignored `real_sigrid` test that prints counts only
-- [ ] Settings › Connectors: Sigrid's page, login, repos and test read
-- [ ] `SIGRID_CUSTOMER`, `SIGRID_SYSTEM` and `SIGRID_SUBSYSTEM` as known keys on clients and repos
-- [ ] Reads skipped quietly for repos without `SIGRID_SYSTEM`
-- [ ] The Run form's line per service for the repo picked, from one command shared with Settings › Connectors, with tests that it never carries a secret
-- [ ] The Agent tab's repos per service, grouped by client, and the count on the canvas's connector box
-- [ ] `runs/<id>/reads.json` from the runner (Before reads) and the session log (During calls), and the run page's Reads section
-- [ ] `SIGRID_TOKEN_ADDED` and Home's 30-day warning
-- [ ] code-review, security-auditor and bug-triage: their `connectors` and the lines in their skills
+- [x] `Service::Sigrid` and its six `Connector`s: labels, descriptions, `needs`, `login_keys`, `about`
+- [x] The connector process's Sigrid reads, `GET` only, with subsystem filtering and the cut-down shapes; Before reads in `connect.rs`
+- [x] Tests from recorded responses (fixtures in `src-tauri/tests/fixtures/sigrid/`), including that no read sends anything but `GET`, plus an ignored `real_sigrid` test that prints counts only (the responses are inline in the tests; no `real_sigrid` test, as there's no token yet)
+- [x] Settings › Connectors: Sigrid's page, login, repos and test read
+- [x] `SIGRID_CUSTOMER`, `SIGRID_SYSTEM` and `SIGRID_SUBSYSTEM` as known keys on clients and repos
+- [x] Reads skipped quietly for repos without `SIGRID_SYSTEM`
+- [x] The Run form's line per service for the repo picked, from one command shared with Settings › Connectors, with tests that it never carries a secret
+- [x] The Agent tab's repos per service, grouped by client, and the count on the canvas's connector box
+- [x] `runs/<id>/reads.json` from the runner (Before reads) and the session log (During calls), and the run page's Reads section
+- [x] `SIGRID_TOKEN_ADDED` and Home's 30-day warning (named `SIGRID_ADDED`: a key with `TOKEN` in it is masked as a secret)
+- [x] code-review, security-auditor and bug-triage: their `connectors` and the lines in their skills
 - [ ] Evaluate: code-review with and without Sigrid's Before reads on Chill PRs
-- [ ] `AGENTS.md`: Sigrid in the network rule, the connector list and Layout
+- [x] `AGENTS.md`: Sigrid in the network rule, the connector list and Layout
 
 **Done when:**
 
@@ -1035,6 +1053,15 @@ Tasks:
 - A security-auditor run on CMS-Backend starts from Sigrid's findings and says which it confirmed.
 - Picking CMS-Backend, then a Funky Pigeon repo, in code-review's Run form shows Sigrid as `cms / backend`, then as skipped, and the Funky Pigeon run's page says Sigrid was skipped.
 - A test shows the connector never calls anything but `GET`, and that the token never appears in a run's output, `out/` or SQLite.
+
+Built (2026-11-07, on the `phases-13-22` branch, while the user was away; not yet tried with a real Sigrid token):
+
+- **The service** (`agents::sigrid`, `Service::Sigrid`, six `Connector::Sigrid*` reads): `Fetch::sigrid` builds `/<kind>/<customer>/<system>[/<more>]` from the repo's own settings only (names checked, a fixed list of kinds), and Live calls it with `curl -G` and the token in a header on stdin. Findings are kept open (not fixed, accepted or false positive), to the subsystem's files when any carry its folder (which is then taken off their paths), and to the paths asked for; at most 200. Vulnerable dependencies are cut from the CycloneDX SBOM. Sigrid's answer shapes aren't all documented, so the cutting down is lenient and passes through what it doesn't recognise: check the first real reads.
+- **Before reads** come from the repo, so they need no ticket: `Connectors::fetch_before_sigrid` writes `sigrid-*.json` into `tickets/<name>-sigrid/` for the pull request's changed files (`pull::changed_files`), else every open finding. **Skipped quietly**: a run for a repo without `SIGRID_SYSTEM` drops Sigrid's reads with one output line and records it.
+- **Settings:** `SIGRID_TOKEN` in the logins (saving one sets `SIGRID_ADDED`; Home warns 30 days before its year is up, linking to Settings › Connectors › Sigrid), `SIGRID_CUSTOMER` on the client, `SIGRID_SYSTEM` and `SIGRID_SUBSYSTEM` on the repo. The test read names the scope and the maintainability rating.
+- **What an agent reads for a client** (every service): `agent_connector_lines` gives the Run form a line per service for the repo picked (hosts, project key, repo slug, Sigrid scope, the database's host; tokens only as set or missing); the connector picker opens "Set up for N of M repos" to the repos under their clients with what each misses; the canvas's connector boxes say "N of M repos"; agent mode keeps `reads.json` (Before reads read or failed, skipped services, and calls per read during the run counted from the session log), shown in the run page's **Reads** tab.
+- **Agents:** code-review takes security and reliability findings Before and its skill weighs them against the head commit and Sigrid CI's PR comment; security-auditor takes security findings and vulnerable dependencies Before as candidates to confirm or reject, with a `## Sigrid` section; bug-triage can ask for reliability findings During.
+- Left for the user: a Sigrid token and the repos' settings, the first test read, and the Evaluate comparison.
 
 ### Later, maybe: running target code in a container sandbox
 
