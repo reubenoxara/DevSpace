@@ -1,5 +1,6 @@
 mod agentlogs;
 mod agents;
+mod apps;
 mod clients;
 mod commands;
 mod config;
@@ -63,6 +64,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::accounts::rename_claude_account,
             commands::accounts::remove_claude_account,
             commands::accounts::set_claude_failover,
+            commands::accounts::set_claude_default_account,
             commands::config::list_config_files,
             commands::config::read_dotenv,
             commands::config::save_dotenv,
@@ -174,6 +176,16 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::home::home_summary,
             commands::home::mark_run_seen,
             commands::home::mark_refusals_seen,
+            commands::apps::list_apps,
+            commands::apps::read_app_file,
+            commands::apps::write_app_file,
+            commands::apps::list_app_files,
+            commands::apps::app_file_path,
+            commands::apps::list_agent_outputs,
+            commands::apps::read_agent_output,
+            commands::apps::waiting_pull_requests,
+            commands::apps::app_chat_send,
+            commands::apps::app_chat_stop,
         ])
         .events(tauri_specta::collect_events![
             events::ProjectsChanged,
@@ -296,10 +308,12 @@ pub fn run() {
             app.manage(manifest::Registry::default());
             app.manage(manifest::watch::Watcher::default());
             app.manage(shell_env::ShellEnv::default());
+            app.manage(apps::github::WaitingPullsCache::default());
             app.manage(runs::launch::InputPipes::default());
             app.manage(runs::launch::Streams::default());
             app.manage(agentlogs::sessions::AgentLogs::default());
             app.manage(services::Services::with_records(service_records));
+            app.manage(apps::chat::Chats::default());
             commands::watch_workspaces(app.handle())?;
             app.manage(commands::app::PendingNavigation::default());
 
@@ -364,8 +378,12 @@ pub fn run() {
             }
             // Clicking the Dock icon (or opening the app again) shows the window.
             tauri::RunEvent::Reopen { .. } => show_main_window(app),
-            // Services belong to the app, unlike runs: stop them when it quits.
-            tauri::RunEvent::Exit => app.state::<services::Services>().stop_all(),
+            // Services and chats belong to the app, unlike runs: stop them
+            // when it quits.
+            tauri::RunEvent::Exit => {
+                app.state::<services::Services>().stop_all();
+                app.state::<apps::chat::Chats>().stop_all();
+            }
             _ => {}
         });
 }

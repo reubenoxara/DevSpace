@@ -4,6 +4,8 @@ import { Navigate } from "react-router";
 import { AppShell } from "./AppShell";
 import { NotFound } from "./NotFound";
 import { HomePage } from "@/features/home/HomePage";
+import { APPS } from "@/apps/registry";
+import { appRoutes } from "@/apps/kit/registry";
 import { ToolsPage } from "@/features/tools/ToolsPage";
 import { AgentCrumb, ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { AgentsPage } from "@/features/agent-editor/AgentsPage";
@@ -40,6 +42,8 @@ export const routes: RouteObject[] = [
     children: [
       // Home is where DevSpace opens.
       { index: true, element: <HomePage />, handle: { crumb: "Home" } },
+      // The Apps page and each App's own pages.
+      appRoutes(APPS),
       {
         path: "tools",
         handle: { crumb: "Scripts" },

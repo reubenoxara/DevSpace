@@ -11,7 +11,11 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // Apps' pages live beside their app.json, in apps/<id>/ui.
+      "@apps": fileURLToPath(new URL("./apps", import.meta.url)),
+    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
@@ -41,6 +45,6 @@ export default defineConfig(() => ({
     setupFiles: ["./src/test/setup.ts"],
     css: false,
     // Only this checkout's tests: not other sessions' git worktrees under .claude/.
-    include: ["src/**/*.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}", "apps/*/ui/**/*.test.{ts,tsx}"],
   },
 }));

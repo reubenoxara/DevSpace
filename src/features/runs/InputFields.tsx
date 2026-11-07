@@ -127,7 +127,7 @@ function Fieldset({ title, children }: { title: string; children: ReactNode }) {
  * A runner agent's Claude account, model and effort for this run, each
  * "Default" when empty: the agent's, else the account's, else Claude Code's.
  */
-function ClaudeFields({
+export function ClaudeFields({
   params,
   values,
   errors,

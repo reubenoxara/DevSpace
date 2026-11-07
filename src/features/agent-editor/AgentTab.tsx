@@ -1063,12 +1063,15 @@ const WORKSPACES = [
   { value: "none", label: "None" },
   { value: "readOnly", label: "Read-only worktree" },
   { value: "ticket", label: "Ticket worktree" },
+  { value: "pullRequest", label: "Pull request" },
 ] as const;
 
 const WORKSPACE_HINTS: Record<AgentDef["workspace"], string> = {
   none: "No repository: it works in a folder of its own.",
   readOnly: "A fresh worktree of the client's default branch. It can't change it.",
   ticket: "A worktree on its own branch for the ticket, where it may commit. Nothing is pushed.",
+  pullRequest:
+    "A detached worktree at the pull request's head, with the PR, its threads and its diff. Reset after every run.",
 };
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];

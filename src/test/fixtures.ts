@@ -1,4 +1,5 @@
 import type {
+  AppSummary,
   HomeSummary,
   NeedsYou,
   ScheduleView,
@@ -106,6 +107,7 @@ export function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
     worktrees: null,
     agentLogs: null,
     agents: null,
+    apps: null,
     pipelines: null,
     private: ["accounts"],
     ...overrides,
@@ -464,6 +466,22 @@ export function makeHome(overrides: Partial<HomeSummary> = {}): HomeSummary {
       tickets: [],
     },
     setup: { workspaces: 1, projects: 2, projectsWithErrors: 0, tools: 5, runs: 12 },
+    ...overrides,
+  };
+}
+
+/** The code review App as `listApps` finds it, with its agent and publish tool. */
+export function makeApp(overrides: Partial<AppSummary> = {}): AppSummary {
+  return {
+    projectId: "agents",
+    id: "code-review",
+    name: "Code review",
+    description:
+      "Review a ticket's pull request and post the comments you approve as a draft review.",
+    icon: "git-pull-request",
+    agents: [{ id: "code-review", name: "Code review", toolId: "code-review" }],
+    tools: [{ projectId: "code-review", toolId: "post-review", name: "Create draft review" }],
+    problems: [],
     ...overrides,
   };
 }

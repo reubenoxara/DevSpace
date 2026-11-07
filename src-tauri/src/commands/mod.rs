@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod agentlogs;
 pub mod agents;
 pub mod app;
+pub mod apps;
 pub mod clients;
 pub mod config;
 pub mod evaluate;

@@ -28,6 +28,14 @@
       ],
       "default": null
     },
+    "apps": {
+      "description": "DevSpace's Apps, as a glob of `app.json` files relative to `root`,\ne.g. `../apps/*/app.json`: each names an App (its UI is built into\nDevSpace), the runner agents of this project it runs and the tools it\nuses, and keeps its data in its folder's `out/`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "clients": {
       "description": "Globs, relative to `root`, whose matching file names (without extension)\nare the client names offered by `client` params, e.g. `clients/*.env`.",
       "type": "array",

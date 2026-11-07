@@ -301,6 +301,7 @@ describe("Run form for a runner agent", () => {
           expiresSoon: false,
           expired: false,
           failover: true,
+          isDefault: false,
           tokenSet: true,
           tokenHint: "••••wxyz",
           pausedUntil: null,

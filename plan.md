@@ -16,7 +16,7 @@ Phases 0–8 built it as a launcher and viewer. From Phase 9 (Phases 9–12 agre
 | Agents          | Wrap the existing agent scripts as they are, and browse what they produce (reports, PR drafts, worktree diffs). No in-app agent builder in v1 (one came after v1, in Phase 10)                            |
 | Secrets         | Stay in the tools' existing `.env` files; DevSpace edits them, masked, `chmod 600`                                                                                                                        |
 | Background      | Runs are detached (`devspace-run`), schedules are launchd LaunchAgents, so nothing stops when the app quits                                                                                               |
-| code-review UI  | Started by DevSpace and embedded in an iframe tab                                                                                                                                                         |
+| code-review UI  | Started by DevSpace and embedded in an iframe tab; from Phase 20, rebuilt as DevSpace's first App                                                                                                         |
 | Extras in v1    | macOS notifications, menu-bar icon                                                                                                                                                                        |
 | Not in v1       | Windows/Linux, light theme, in-app agent builder (Phase 10), command palette, Keychain, editing tool source code                                                                                          |
 | After v1        | Agreed: an agent run view (Phase 9, done), building agents from parts (Phase 10), evaluating versions (Phase 11), choosing the harness (Phase 12). Draft: pipelines, parallel runs, orchestrators (13–15) |
@@ -556,7 +556,7 @@ Tasks:
 - [x] **Settings › Clients**: the list (name, Jira project, repo, account, which connectors are set), a client's page with the groups above, secrets replaceable but never shown, the shared settings as their own entry, a Test button per connector (the connector library's test read), and New client
 - [x] **The runner reads the store**: `agents.devspace.json`'s `clients` names DevSpace's store instead of jira-pickup's files, `agents::run::Client::load` reads `shared.env` then the client's file, and the store's folder joins the sandbox's deny list (Claude Code's and pi's) and the secrets the runner masks
 - [x] **Scripts get the shared logins at run time**: a manifest tool can name keys to take from the store (e.g. `JIRA_EMAIL`, `JIRA_API_TOKEN`, `FIGMA_TOKEN`), set in the run's environment and masked in its output. Node's `process.loadEnvFile`, which the Workflows scripts use, keeps a variable already in the environment, so the values DevSpace sets win over `Workflows/.env`; that file then only needs to exist, and emptying it is the user's change in that repo
-- [ ] **jira-pickup and code-review as runner agents** (Phases 20 and 21): `agents/jira-pickup` and `agents/code-review` doing what the scripts do, compared against them with Evaluate on the same tickets before the old manifests are retired. Once they are, the old `clients/*.env` files aren't read by anything, and removing them is the user's call
+- [ ] **jira-pickup and code-review as runner agents** (Phase 21, and Phase 20's code review App): `agents/jira-pickup` and `agents/code-review` doing what the scripts do, compared against them with Evaluate on the same tickets before the old manifests are retired. Once they are, the old `clients/*.env` files aren't read by anything, and removing them is the user's call
 - [x] `AGENTS.md`: the Config and secrets section and the rules name the store
 
 **Done when:** every client is in Settings › Clients, imported from the tools without losing a value, a runner agent and a Workflows script run on the store's settings, and the store is unreadable inside an agent's sandbox.
@@ -774,11 +774,111 @@ Built (2026-11-06, on the `phase-19` branch). Nothing has been tried in the runn
   - Client pickers outside the Run form and schedule editor (test sets, orchestrations, pipeline step inputs) are still flat.
   - The Agents page keeps its connector list (which agents use each), now linking to Settings.
 
-### Phase 20 (draft): jira-pickup as a runner agent
+### Phase 20: Apps, with code review as the first
+
+Built (2026-11-07, on the `phase-20` branch); not yet tried in the running app or on a real PR. Asked for by the user (2026-11-06): code-review's review UI doesn't work when DevSpace runs it. DevSpace should have **Apps**: agents with a UI of their own, built into DevSpace. Code review is the first.
+
+Checked (2026-11-06): `review-ui.sh` works on its own. It starts, answers on its port and allows DevSpace's origin to frame it. What breaks is running it inside DevSpace: a second Node server with its own port, a token in the link and a frame. Apps remove all of that, so the frame isn't debugged further.
+
+Agreed with the user (2026-11-06):
+
+- **An App's UI is built inside DevSpace,** in React, with DevSpace's design system, IPC and run queue. There's no server, port, token or frame. Code review's UI (about 2,800 lines of TypeScript in `../Agents/code-review/ui`) is rewritten, not wrapped.
+- **GitHub writes stay out of DevSpace.** "Create draft review" runs a small publish script kept in code-review's repo, as a tool that `publishes`, with the approved comments as its input. AGENTS.md's rule that DevSpace never writes to GitHub doesn't change.
+- **The review agent is a runner agent from the start** (`agents/code-review`, from the old Phase 21 draft). The App is built on it, not on `agent-review.sh`.
+- **This comes before jira-pickup,** which is now Phase 21 (still a draft). It replaces the old Phase 21 draft (code-review as a runner agent with its UI kept), which is folded in here.
+
+What an App is:
+
+- **A folder in `apps/`,** like `agents/`: `apps/<id>/app.json` names the App, its icon and its runner agents (by id, from `agents/`). It also names the tools it runs, such as its publish tool, as `project/tool`. Its data folder holds what the App keeps between runs, such as review decisions. It's in `out/`, git-ignored and treated as client data like the agents' `out/`.
+- **Its UI lives beside its `app.json`,** in `apps/<id>/ui/` (moved there on 2026-11-07 at the user's request), imported as `@apps/<id>/ui` and registered by id in `src/apps/registry.ts`. It's still built into DevSpace. The kit's Rust side is in `src-tauri/src/apps/`. An `app.json` with no UI registered for its id is listed with that problem, as a manifest with errors is.
+- **A shared App kit** in `src/apps/kit/` and `src-tauri/src/apps/mod.rs`, so the next App needs only its own pages:
+  - start one of its agents or tools through the Run form's rules and the queue, and see its runs, queued and running ones included
+  - read and write the App's own data folder, by path inside it only
+  - read its agents' reports and outputs
+  - the client picker grouped by client (Phase 19)
+- **Navigation:** **Apps** is its own item in the sidebar, not part of Agents: Home, Apps, Scripts, Agents, Pipelines, Runs, Schedules, Settings. The Apps page lists each App, and each App also appears by name beneath the Apps item. An App opens at `/apps/<id>`, with its pages under it and breadcrumbs (`Apps / Code review / Chill_FE_CMS`).
+- **Runs keep everything else they have:** an App's runs are normal runs, in Runs, on Home, with Refused and Spend, and their report.
+
+Code review, the first App:
+
+- **`agents/code-review`,** a runner agent:
+  - **Modes:** a full review; a follow-up review of the commits since the last round, kept as `roundN`; and revise, which folds the `discussed/` notes into the report without reviewing again.
+  - **Inputs:** the client repo, a ticket key or `pr<n>`, the mode and `FULL`.
+  - **Skills and sub-agents:** the `review-ticket`, Pocock and Osmani skills from the plugin library; `standards-reviewer` and `spec-reviewer` as named sub-agents. It's read-only, as code-review is today, and reads the PR and its threads through the runner's existing reads.
+  - **Its report** keeps the review's verdict and its suggested comments, each with its file, line and text, as fields the App reads. The App doesn't parse Markdown.
+- **The App's pages:**
+  - **Reviews** (`/apps/code-review`): per client repo, the reports with their verdict and round, the reviews running or queued, and **Review** for a ticket or `pr<n>`.
+  - **Waiting on your review:** open PRs in each client repo where the user's review is requested or that are assigned to them, with Review, Open report or Re-review (when there are new commits). DevSpace reads them itself with `gh` (agreed 2026-11-07): read-only, client repos only, cached for 5 minutes, with Refresh.
+  - **A report:** the report beside the PR's diff, with each suggested comment on its line. Each comment can be approved, edited or skipped, and these decisions are kept in the App's data folder. The report's questions take answers, written as `discussed/` notes, and **Revise** runs the agent in revise mode. **Re-review** starts a follow-up review.
+  - **Create draft review:** shows what will be posted (comments, replies to existing threads, the review's body), then runs the publish tool with that as its input, after a confirm. The pending review's link comes back in the tool's output.
+- **What goes:** the UI's Settings tab (Phase 19's Claude accounts and clients do it), its job runner and its own client loading. The diff placement and report logic are ported with their tests.
+- **The publish tool, in code-review's repo** (changed there under its own `CLAUDE.md`): `post-review` takes the approved review as a JSON file and creates the pending review and the thread replies with `gh`. It's built from `ui/github.ts`, with its attribution check. It writes nothing else, and its manifest entry says `publishes: true` and `confirm`.
+- **Locks become concurrency keys** (Phase 13's open task, built here and reused by jira-pickup): `{repo}/{ticket}`. A second review of the same PR waits, or is refused, as `agent-review.sh`'s lock does today.
+
+Open questions for the user:
+
+- ~~How "Waiting on you" is read~~: answered 2026-11-07, by DevSpace with `gh`, an exception to AGENTS.md's no-network rule for these reads only.
+- When the App works, are `review-ui.sh`, `agent-review.sh` and code-review's `login.sh` and `accounts/` retired from its manifest? Removing them from code-review's repo is the user's call.
+
+Tasks:
+
+- [x] App kit: `apps/<id>/app.json` and finding Apps (with problems listed), Apps as its own sidebar item (each App listed beneath it) and `/apps/<id>`, starting an App's agents and tools through the queue, its runs, its data folder (paths inside it only) and its agents' reports
+- [x] ~~Concurrency keys in manifests and runner agents~~: not needed here, see the build notes; moved to Phase 21
+- [x] `agents/code-review`: `agent.json`, `SKILL.md` from `review-ticket`, its three modes, named sub-agents, its skills in the plugin library, and its report with `status` and `verdict` as fields (the comments stay in the report's Markdown, see the build notes)
+- [x] The publish tool `post-review` in code-review's repo (its own change and tests there), with its manifest entry
+- [x] The code review App: Reviews, a report beside the diff with approve, edit and skip, answers and Revise, Re-review, and Create draft review through the publish tool
+- [x] Waiting on your review (`apps::github`, `waiting_pull_requests`), and **Submit** (Comment, Approve, Request changes) through code-review's `submit-review.ts`
+- [ ] Evaluate: the runner agent against `agent-review.sh` on the same PRs
+- [x] `AGENTS.md`: Apps (what they are, where they live, the kit), the sidebar order with Apps after Home, the code review App, and the services section's code-review lines
+
+Build notes (2026-11-07). Decisions taken while building, beyond the shape above:
+
+- **PR reviews are a runner feature:** a new agent workspace, `pullRequest` (`agents/pull.rs`).
+  - **Target:** `ABC-123`, `pr456` or `ABC-123 pr456`. A key alone must match exactly one open PR. A PR with no ticket gets a stand-in ticket, `NOTICKET-<n>`.
+  - **What the runner writes:** the PR's view and review threads, the diff and the commit reviewed, all in `out/pulls/`, read with `gh` and never written to GitHub. It also makes a detached worktree at the PR's head.
+  - **Rounds:** a follow-up review of the commits since the last one (`roundN`). `FULL` reviews the whole PR again, and `REVISE` revises the report in place. Both are env inputs that only these agents have.
+- **No general concurrency keys.** The runner's lock on the run's name (`<owner>__<repo>-<KEY>-pr<n>`) already stops two reviews of one PR. Phase 13's cross-tool keys move to Phase 21, where `{repo}@pickup` needs them.
+- **The report keeps review-ticket's Markdown** (`**Verdict:**`, `## Suggested review comments`, `## Questions for you`) after `status:` and `verdict:` field lines. The App ports code-review's tested parser and diff placement (`report.ts`, `diff.ts`, `buildReview`) instead of a new JSON format, so the skill changed as little as possible.
+- **Discussed notes:** they live in the App's data folder (`discussed/<name>.md`) and reach the agent as its `notes` file input. Decisions are kept per round, as `state/<name>.<sha12>.json`.
+- **Posting is two tools in code-review's repo.**
+  - `post-review.ts` creates the pending review and writes a result file beside the draft. It refuses when you already have a draft on the PR, or when a reply's comment has gone.
+  - `submit-review.ts` submits that draft as Comment, Approve or Request changes. The user asked for Submit on 2026-11-07, after the first build left it to GitHub.
+  - Both are tools that publish, with a confirm.
+- **Osmani's shared checklists don't reach a run.** His skills come from a new `agent-skills` pin. The plugin build copies each kept skill's folder, so the repo-wide `references/*.md` they cite are missing. The skill says so, and uses the per-skill references that are copied.
+- **Tests aren't run in a review.** The agent is read-only, so the old mutation step is gone: it says which tests cover the change instead.
+- **Old reports aren't migrated.** The App shows the new agent's reports only; `../Agents/code-review/reports` is left as it is.
+- **Ask about a comment** (agreed 2026-11-07): an Ask button on each suggested comment opens a right-hand sheet with a chat that only answers questions. DevSpace runs `claude -p` itself per turn (`apps::chat`), outside Runs, with the runner's guardrails held to read-only (`--tools Read,Grep,Glob[,Bash]`, git reads only, `--permission-mode dontAsk`, `--strict-mcp-config`, the runner's settings and sandbox). The account is the chat's, else the review's last run's (the App passes it from its runs), else the client's. Saved as `chats/<name>/<comment id>.json`. Not yet tried with a real Claude Code.
+- **Replies to conversations** (asked for by the user, 2026-11-07, about a developer's reply that went against the ticket's acceptance criteria).
+  - **The runner:** it saves the user's GitHub login (`viewer`) and whether each review thread is resolved or outdated (`thread_resolved`, `thread_outdated`, read with GraphQL). Both are optional reads: without them the review still runs.
+  - **The skill:** a new step, _Conversations waiting on the user_, runs in every review, not only follow-ups. For each open thread the user is in where someone else had the last word, it weighs the reply against the ticket's acceptance criteria, the code and the discussed notes. It then suggests a reply on the thread's latest comment in the user's voice, or says why none is needed. Comments outside the code go to Questions for you, with an `ask on PR:` line.
+  - **The App:** a reply's card, and its chat, show the whole thread (yours marked "You", with Resolved and Outdated badges), not just the comment it answers.
+  - **Images in PR comments** (added the same day, at the user's request):
+    - **What's downloaded:** the images in the description, conversation and threads, by the runner, before the agent starts, as it does a ticket's.
+    - **How:** GitHub renders each body as HTML with short-lived signed links for a private repo's images, so the runner reads with `Accept: application/vnd.github.full+json` and downloads at once.
+    - **Limits:** GitHub's own image hosts only, real images only (checked by their first bytes), 10 MB each and 30 per PR.
+    - **Where they go:** `pulls/<name>-images/`, with each comment listing its files. The review and the chat open them with Read.
+    - **Still unseen:** images from outside GitHub (camo-proxied links); the skill says so when a reply depends on one.
+- **The chat writes in your review voice** (asked for by the user, 2026-11-07). The App names the review agent's voice guide (`skills/review-comments.md`), and DevSpace reads it from the agent's folder into the chat's system prompt on every turn. The chat still only answers questions: you copy any wording into the comment with Edit.
+- **A default Claude account** (asked for by the user, 2026-11-07, after Ask failed with "There's no Claude account named default"). The cause: a run on Claude Code's own login keeps `default` as its queue slot, `Run.account` showed it, and the chat passed it on as an account name.
+  - **The fix:** `Run.account` is `null` for that slot, and `default` is never looked up as an account.
+  - **New:** Settings › Claude accounts has a Default account picker. It's `DEFAULT=1` on the account's file, and is used by runner agents (and their queue slot) and chats when neither the run, the agent nor the client names one.
+- **One launcher for Claude Code** (asked for by the user, 2026-11-07): `agents::guard` builds the command line and environment for runs and chats alike. The fixed guardrails are always added; each caller passes only what differs. The pi harness still sets its own environment, because pi takes the config folder under another name.
+- **Worktree settings are ignored** (found while checking the chat, 2026-11-07): runs and chats pass `--setting-sources user`, so a worktree's own `.claude/settings*.json` never loads. Without it, a PR under review could add allow rules or hooks (commands run outside the agent's tools) to the review or the chat. Read, Grep and Glob still aren't limited by path, but since 2026-11-07 the deny list carries the home folder's logins (`run::HOME_SECRETS`, moved from pi's sandbox and extended), so `~/.ssh`, `~/.aws`, gh's token, `~/.claude`, `.netrc`, git's stored passwords and the keychains can't be read in a run or a chat, by a tool or a command. Left off on purpose: `~/.npmrc`, which npm reads when an agent that edits runs the project's scripts.
+- **Not built:** Evaluate against `agent-review.sh`, which needs real PRs and your account.
+
+**Done when:**
+
+- A review, a follow-up review and a revise each run from the code review App on the user's Claude account, and show in Runs and on Home.
+- A report opens beside its diff with its comments on their lines, and approved comments become a pending review on the PR through the publish tool, after a confirm.
+- Two reviews of the same PR never overlap.
+- Evaluate shows the runner agent at least as good as `agent-review.sh`.
+- Nothing in the App needs a port, a token or a frame.
+
+### Phase 21 (draft): jira-pickup as a runner agent
 
 **Draft:** the open questions below are waiting for the user's answers. Don't build any of it until they're answered and this note is removed.
 
-Not started. This comes after Phase 19, because it needs Phase 19's client repos and Claude accounts. Agreed with the user (2026-11-06) as the first of the two migrations Phase 16 left for later.
+Not started. This comes after Phase 20 (moved there on 2026-11-06, when Apps went first). It needs Phase 19's client repos and Claude accounts, and reuses Phase 20's publish pattern. Agreed with the user (2026-11-06) as the first of the two migrations Phase 16 left for later.
 
 Today `agent-pickup.sh` (in `../Agents/jira-pickup`, about 700 lines of Bash):
 
@@ -808,12 +908,12 @@ A runner agent can't push or open PRs (AGENTS.md), so the migration splits it in
 
 Open questions for the user:
 
-- Does the publish tool live in `jira-pickup`, or in a small repo of its own that both migrations share? code-review's push of a draft review is the same kind of step.
+- Does the publish tool live in `jira-pickup`, or in a small repo of its own shared with code-review's `post-review` (Phase 20)? Both are the same kind of step.
 - Should a pickup from the query run as one pipeline run per ticket, or as one run that handles up to `MAX` tickets? The proposal is one per ticket, so each ticket has its own Continue.
 
 Tasks:
 
-- [ ] Concurrency keys in manifests and runner agents (Phase 13's task)
+- [ ] Concurrency keys in manifests and runner agents (Phase 13's task, moved here from Phase 20), for `{repo}/{ticket}` across tools and `{repo}@pickup`
 - [ ] `agents/jira-pickup`: `agent.json`, `SKILL.md` from the `pickup-ticket` skill, named sub-agents, Pocock's skills in the plugin library, and its report fields
 - [ ] The publish tool in jira-pickup's repo (its own change and tests there), with its manifest entry, `publishes` and `preview`
 - [ ] The query step and DevSpace's record of attempted tickets
@@ -827,63 +927,6 @@ Tasks:
 - The attribution check still stops a PR that mentions Claude.
 - Two runs on the same ticket never overlap.
 - Evaluate shows the runner agent at least as good as the script on the user's test tickets.
-
-### Phase 21 (draft): code-review as a runner agent, with its UI kept for reviewing
-
-**Draft:** the open questions below are waiting for the user's answers. Don't build any of it until they're answered and this note is removed.
-
-Not started. This comes after Phase 20 and reuses its publish pattern and concurrency keys.
-
-Agreed with the user (2026-11-06): DevSpace takes over what it already does, and code-review's UI (`../Agents/code-review/ui`, about 2,900 lines of TypeScript) keeps what DevSpace doesn't do.
-
-| Part                                                                                                      | Owner after this phase                                                              |
-| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Starting reviews: Review, Re-review, Revise                                                               | DevSpace: a runner agent, with slots, rate-limit pauses, history, Refused and Spend |
-| Model, effort and Claude account (the UI's Settings tab)                                                  | DevSpace (Phase 19)                                                                 |
-| "Waiting on you": PRs waiting for the user's review                                                       | DevSpace's Home                                                                     |
-| The report page: suggested comments on the diff, approve, edit or skip, questions into `discussed/` notes | The UI                                                                              |
-| Create draft review, which pushes the approved comments to GitHub                                         | The UI (a GitHub write that DevSpace never makes)                                   |
-
-Shape:
-
-- **`agents/code-review`**, a runner agent with three modes:
-  - **full review**
-  - **follow-up review:** round N against the commits since the last round, kept as `roundN`
-  - **revise:** reads the `discussed/` notes and updates the report without reviewing again
-- **Its inputs:** the client repo, a ticket key or `pr<n>`, the mode and `FULL`.
-- **Its skills and sub-agents:** the `review-ticket`, Pocock and Osmani skills come from the plugin library, and `standards-reviewer` and `spec-reviewer` are named sub-agents. It's read-only, as code-review is today.
-- **Reports keep the UI's format** (`reports/<owner>__<repo>-<KEY>-pr<n>.md`, its `.ui.json`, `pulls/`, `.roundN` files), so the UI's report page opens them unchanged. The change in code-review's own repo is that the UI reads them from the runner agent's `out/` folder, not from its own folders.
-- **The UI gets smaller.** That change is made in code-review's repo, under its own `CLAUDE.md`:
-  - its job runner (Review, Re-review, Revise and `logs/jobs/`) and its Settings tab go
-  - those buttons become links that open DevSpace on the run form, with the client and PR filled in
-  - DevSpace's run page gets **Open in review UI** for a finished review
-  - `review-ui.sh` stays a DevSpace service, as now
-- **Home's "Waiting on your review"** lists open PRs in each client repo where the user's review is requested or that are assigned to them, using `gh`. This is a new read made by the app, not by a run, so AGENTS.md's no-network rule needs an exception. The proposal: a read every few minutes at most, cached, reading only the client repos, and never with the window open as the only reason.
-- **Locks** become the concurrency key `{repo}/{ticket}`.
-
-Open questions for the user:
-
-- Should "Waiting on your review" be read by the app on a timer, or by a scheduled script that writes a file for Home to read? The script keeps the no-network rule as it is.
-- Should DevSpace have a deep link (`devspace://run/…`) so the UI's buttons open DevSpace directly? Without one, the UI says "Start this from DevSpace" and names the tool.
-
-Tasks:
-
-- [ ] `agents/code-review` with its three modes, its skills and named sub-agents, and reports in the UI's format
-- [ ] The UI reading the runner agent's reports, its job runner and Settings tab removed, and its buttons pointing at DevSpace (code-review's repo)
-- [ ] **Open in review UI** on the run page; a deep link if wanted
-- [ ] "Waiting on your review" on Home, and the AGENTS.md rule change it needs
-- [ ] Evaluate: the runner agent against `agent-review.sh` on the same PRs
-- [ ] Once the user is happy:
-  - `agent-review.sh` retired from its manifest
-  - both tools' `login.sh` and `accounts/` read by nothing; removing them is the user's call
-  - `AGENTS.md` updated
-
-**Done when:**
-
-- A review, a follow-up review and a revise each run from DevSpace on the user's Claude account.
-- Each one's report opens in the UI's report page, and a draft review is pushed from it.
-- Home lists the PRs waiting on the user.
-- Evaluate shows the runner agent at least as good as the script.
 
 ### Later, maybe: running target code in a container sandbox
 

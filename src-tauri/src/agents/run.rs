@@ -45,7 +45,7 @@ pub const LOCKED: i32 = 75;
 /// Package registries a read-write agent's commands may reach.
 const REGISTRIES: &[&str] = &["registry.npmjs.org", "registry.yarnpkg.com"];
 
-pub(super) const READ_ONLY_TOOLS: &[&str] = &[
+pub(crate) const READ_ONLY_TOOLS: &[&str] = &[
     "Read",
     "Glob",
     "Grep",
@@ -80,7 +80,7 @@ pub(super) const EDIT_TOOLS: &[&str] = &[
 /// Never allowed, whatever the agent asks for: deleting or running things
 /// through `find`, the web, and timers (a wakeup keeps `claude -p` alive
 /// after the work is done).
-pub(super) const DENIED_TOOLS: &[&str] = &[
+pub(crate) const DENIED_TOOLS: &[&str] = &[
     "Bash(find * -delete*)",
     "Bash(find * -exec*)",
     "Bash(find * -ok*)",
@@ -129,6 +129,10 @@ pub struct Setup {
     pub pi_claude_code: PathBuf,
     /// Prepare everything but don't start the agent.
     pub dry_run: bool,
+    /// Pull request agents: review the whole PR, not just the new commits.
+    pub full: bool,
+    /// Pull request agents: fold the notes into the existing report.
+    pub revise: bool,
     /// The run's folder in DevSpace's data folder, where a copy of the report
     /// is kept for the run page (`RUN_DIR_ENV`, set by the runner).
     pub run_dir: Option<PathBuf>,
@@ -201,7 +205,9 @@ impl Setup {
                 .join("Library/Application Support/DevSpace/agent-versions"),
             pi: "pi".into(),
             pi_claude_code: super::pi::claude_code_extension(&crate::paths::home_dir()),
-            dry_run: std::env::var("DRY_RUN").is_ok_and(|v| !v.is_empty() && v != "0"),
+            dry_run: flag("DRY_RUN"),
+            full: flag(super::FULL_ENV),
+            revise: flag(super::REVISE_ENV),
             run_dir: std::env::var_os(RUN_DIR_ENV).map(PathBuf::from),
             orchestration: std::env::var(super::ORCHESTRATION_ENV)
                 .ok()
@@ -219,6 +225,11 @@ impl Setup {
             choice: RunChoice::from_env(),
         }
     }
+}
+
+/// A boolean env input: set and neither empty nor `0`.
+fn flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Entry point for `DevSpace __agent …`; returns the exit status.
@@ -313,14 +324,24 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     }
 
     let client = Client::load(m, &root, &args.client)?;
-    let key = match (&args.target, def.context.ticket) {
+    let reviews = def.workspace == Workspace::PullRequest;
+    // A pull request agent's target is a ticket, a PR or both, worked out
+    // once the repository is known.
+    let pr_target = match (&args.target, reviews) {
+        (Some(t), true) => Some(super::pull::Target::parse(t)?),
+        (None, true) => {
+            return Err("This agent reviews a pull request: name a ticket or pr<n>.".into());
+        }
+        (_, false) => None,
+    };
+    let key = match (&args.target, def.context.ticket && !reviews) {
         (Some(t), true) => Some(ticket_key(t)?),
         (None, true) => return Err("This agent works on a ticket: name one.".into()),
         (_, false) => None,
     };
 
     let work = agent.dir.join("out");
-    for dir in ["logs", "reports", "tickets", "locks"] {
+    for dir in ["logs", "reports", "tickets", "locks", "pulls"] {
         fs::create_dir_all(work.join(dir)).map_err(|e| e.to_string())?;
     }
     fs::set_permissions(&work, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
@@ -337,7 +358,8 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             def.name,
             args.client,
             key.as_deref()
-                .map(|k| format!(" on {k}"))
+                .or(args.target.as_deref().filter(|_| reviews))
+                .map(|k| format!(" on {}", k.trim()))
                 .unwrap_or_default()
         ),
     );
@@ -353,9 +375,23 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         .as_ref()
         .map(|r| r.slug.replace('/', "__"))
         .unwrap_or_else(|| args.client.to_lowercase());
-    let name = match &key {
-        Some(k) => format!("{prefix}-{k}"),
-        None => prefix.clone(),
+    // The pull request it reviews: named, or found by the ticket's key.
+    let pick = match (&pr_target, &repo) {
+        (Some(t), Some(r)) => Some(super::pull::pick(
+            setup,
+            &r.slug,
+            t,
+            setup.revise,
+            &work.join("reports"),
+            &prefix,
+        )?),
+        _ => None,
+    };
+    let key = pick.as_ref().map(|p| p.key.clone()).or(key);
+    let name = match (&key, &pick) {
+        (Some(k), Some(p)) => format!("{prefix}-{k}-pr{}", p.number),
+        (Some(k), None) => format!("{prefix}-{k}"),
+        (None, _) => prefix.clone(),
     };
 
     let lock = match Lock::take(&work.join("locks").join(&name)) {
@@ -367,6 +403,34 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             );
             return Ok(LOCKED);
         }
+    };
+
+    // A pull request agent's PR, worktree and diffs, and which round this is.
+    let pull = match (&pick, &repo) {
+        (Some(p), Some(r)) => {
+            let review = super::pull::Review {
+                setup,
+                client: &client,
+                repo: r,
+                number: p.number,
+                name: &name,
+                work: &work,
+                wt: &setup.worktrees.join(&agent.id).join(&name),
+            };
+            let prepared = if setup.revise {
+                review.prepare_revise(out)?
+            } else {
+                review.prepare(out)?
+            };
+            match prepared {
+                Some(files) => Some(files),
+                None => {
+                    drop(lock);
+                    return Ok(0);
+                }
+            }
+        }
+        _ => None,
     };
 
     // What the user told it, checked and kept with the run's other inputs.
@@ -387,48 +451,66 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     let mut ticket_file = None;
     let mut images_dir = None;
     let mut fetched = Vec::new();
-    if let Some(k) = &key {
+    if let Some(k) = key.as_ref().filter(|_| def.context.ticket) {
         let file = work.join("tickets").join(format!("{k}.json"));
-        say(out, format!("Fetching {k} from Jira…"));
-        client.fetch_ticket(setup, k, &file)?;
-        if def.context.images {
+        if pull.as_ref().is_some_and(|p| p.revise) && file.is_file() {
+            // Revising: the ticket the review read.
+            say(out, format!("Ticket: {k}, as fetched for the review"));
             let dir = work.join("tickets").join(k);
-            let n = client.fetch_images(setup, &file, &dir, out);
-            say(out, format!("  {n} image{}", if n == 1 { "" } else { "s" }));
-            images_dir = Some(dir);
-        }
-        let before = def.before();
-        if !before.is_empty() {
-            let slug = connector_repo(setup, def, &client, repo.as_ref())?;
-            let ticket: Value = fs::read_to_string(&file)
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or_default();
-            let dir = work.join("tickets").join(format!("{k}-context"));
-            let _ = fs::remove_dir_all(&dir);
-            let live = super::connect::Live {
-                setup,
-                client: &client,
-            };
-            let reads = super::connect::Connectors::new(before, slug, &live, client.secrets());
-            let (got, notes) = reads.fetch_before(&ticket, &dir);
-            for n in notes {
-                say(out, format!("  couldn't fetch {n}"));
+            images_dir = (def.context.images && dir.is_dir()).then_some(dir);
+        } else if pick.as_ref().is_some_and(|p| p.no_ticket) {
+            // A PR with no ticket: a stand-in, so the skill reads the same
+            // file either way.
+            super::pull::write_stand_in(
+                &file,
+                k,
+                pull.as_ref().map(|p| p.title.as_str()).unwrap_or_default(),
+            )?;
+            say(out, format!("No ticket: {k} stands in for one"));
+        } else {
+            say(out, format!("Fetching {k} from Jira…"));
+            client.fetch_ticket(setup, k, &file)?;
+            if def.context.images {
+                let dir = work.join("tickets").join(k);
+                let n = client.fetch_images(setup, &file, &dir, out);
+                say(out, format!("  {n} image{}", if n == 1 { "" } else { "s" }));
+                images_dir = Some(dir);
             }
-            say(
-                out,
-                format!(
-                    "  {} fetched before the run from what the ticket links",
-                    got.len()
-                ),
-            );
-            fetched = got;
+            let before = def.before();
+            if !before.is_empty() {
+                let slug = connector_repo(setup, def, &client, repo.as_ref())?;
+                let ticket: Value = fs::read_to_string(&file)
+                    .ok()
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or_default();
+                let dir = work.join("tickets").join(format!("{k}-context"));
+                let _ = fs::remove_dir_all(&dir);
+                let live = super::connect::Live {
+                    setup,
+                    client: &client,
+                };
+                let reads = super::connect::Connectors::new(before, slug, &live, client.secrets());
+                let (got, notes) = reads.fetch_before(&ticket, &dir);
+                for n in notes {
+                    say(out, format!("  couldn't fetch {n}"));
+                }
+                say(
+                    out,
+                    format!(
+                        "  {} fetched before the run from what the ticket links",
+                        got.len()
+                    ),
+                );
+                fetched = got;
+            }
         }
         ticket_file = Some(file);
     }
 
     // Where it works.
     let cwd = match &repo {
+        // Made by the pull request's preparation, at the PR's head.
+        Some(_) if pull.is_some() => setup.worktrees.join(&agent.id).join(&name),
         Some(r) => {
             let wt = setup.worktrees.join(&agent.id).join(&name);
             let branch = (def.workspace == Workspace::Ticket)
@@ -456,7 +538,10 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     };
 
     let report = work.join("reports").join(format!("{name}.md"));
-    keep_earlier_round(&report);
+    // A pull request's rounds are kept by its preparation.
+    if pull.is_none() {
+        keep_earlier_round(&report);
+    }
 
     let pid = std::process::id();
     let plugin = work.join(format!(".plugin-{pid}"));
@@ -573,7 +658,11 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     } else {
         Vec::new()
     };
-    let settings = settings(def, &deny, &cwd, &client.sandbox_domains, &git_rules);
+    let mut settings = settings(def, &deny, &cwd, &client.sandbox_domains, &git_rules);
+    if pull.is_some() {
+        // The PR, its threads and diffs are DevSpace's: read, never written.
+        super::pull::protect(&mut settings, &work.join("pulls"));
+    }
     fs::write(
         &settings_file,
         serde_json::to_string_pretty(&settings).unwrap_or_default(),
@@ -586,6 +675,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         images_dir.as_deref(),
         inputs_file.as_deref(),
         &report,
+        pull.as_ref(),
     );
     // Started by an orchestration: it may ask for other tools through files.
     let orchestration = setup.orchestration.as_ref();
@@ -618,7 +708,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     for line in &claude.lines {
         say(out, line.clone());
     }
-    let mut claude_args = claude_args(
+    let mut launch = claude_args(
         def,
         claude.model.as_deref(),
         claude.effort.as_deref(),
@@ -634,12 +724,11 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     if let Some((session, message)) = orchestration.and_then(|o| o.resume.as_ref()) {
         let text = fs::read_to_string(message)
             .map_err(|e| format!("couldn't read the results to resume with: {e}"))?;
-        claude_args.splice(
-            0..2,
-            ["--resume".to_string(), session.clone(), "-p".into(), text],
-        );
+        launch.resume = Some(session.clone());
+        launch.prompt = text;
         say(out, format!("Resuming session {session} with the results."));
     }
+    let claude_args = launch.args();
 
     if setup.dry_run {
         say(
@@ -712,6 +801,14 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             out,
         )?
     };
+    // Nothing the agent tried in the PR's worktree stays.
+    if pull.is_some() {
+        let _ = Command::new(&setup.git)
+            .arg("-C")
+            .arg(&cwd)
+            .args(["reset", "--quiet", "--hard"])
+            .output();
+    }
 
     // The session and its cost, for an orchestration's next round and caps;
     // and the requests an orchestrator wrote.
@@ -1156,7 +1253,11 @@ impl Client {
         ))
     }
 
-    fn from_vars(vars: BTreeMap<String, String>, home: PathBuf, source: String) -> Client {
+    pub(crate) fn from_vars(
+        vars: BTreeMap<String, String>,
+        home: PathBuf,
+        source: String,
+    ) -> Client {
         let get = |k: &str| vars.get(k).filter(|v| !v.is_empty()).cloned();
         let list = |k: &str| {
             get(k)
@@ -1191,7 +1292,7 @@ impl Client {
     }
 
     /// The client's secret values, to mask in what the connectors return.
-    pub(super) fn secrets(&self) -> Vec<String> {
+    pub(crate) fn secrets(&self) -> Vec<String> {
         let mut secrets = crate::runs::redact::secrets_from_env(self.vars.clone());
         // A database URL's password, on its own, as an error might show it.
         if let Some(pw) = self
@@ -1313,16 +1414,46 @@ pub fn ticket_key(target: &str) -> Result<String, String> {
     if re.is_match(&key) {
         Ok(key)
     } else if key.starts_with("PR") {
-        Err("Runner agents don't work on PRs yet: name a ticket.".into())
+        Err("This agent works on tickets, not PRs: name a ticket.".into())
     } else {
         Err(format!("`{target}` isn't a ticket key like DE-3215."))
     }
 }
 
+/// `gh repo view` in a repository's folder: the field `q` picks, e.g.
+/// `.nameWithOwner` (its GitHub slug, `owner/name`) or
+/// `.defaultBranchRef.name`. `run` runs the command, so a caller can give it
+/// an environment or a timeout.
+pub(crate) fn gh_repo_view(
+    gh: &Path,
+    dir: &Path,
+    q: &str,
+    run: impl FnOnce(&mut Command) -> std::io::Result<std::process::Output>,
+) -> Result<String, String> {
+    let mut cmd = Command::new(gh);
+    cmd.args([
+        "repo",
+        "view",
+        "--json",
+        "nameWithOwner,defaultBranchRef",
+        "-q",
+        q,
+    ])
+    .current_dir(dir);
+    let o = run(&mut cmd).map_err(|e| format!("Couldn't run gh: {e}"))?;
+    if !o.status.success() {
+        return Err(format!(
+            "gh couldn't read the repository: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
 pub(super) struct Repo {
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     pub(super) slug: String,
-    base: String,
+    pub(super) base: String,
 }
 
 impl Repo {
@@ -1333,27 +1464,7 @@ impl Repo {
                 crate::paths::tilde(dir)
             ));
         }
-        let view = |q: &str| -> Result<String, String> {
-            let o = Command::new(&setup.gh)
-                .args([
-                    "repo",
-                    "view",
-                    "--json",
-                    "nameWithOwner,defaultBranchRef",
-                    "-q",
-                    q,
-                ])
-                .current_dir(dir)
-                .output()
-                .map_err(|e| format!("Couldn't run gh: {e}"))?;
-            if !o.status.success() {
-                return Err(format!(
-                    "gh couldn't read the repository: {}",
-                    String::from_utf8_lossy(&o.stderr).trim()
-                ));
-            }
-            Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
-        };
+        let view = |q: &str| gh_repo_view(&setup.gh, dir, q, |c| c.output());
         Ok(Repo {
             dir: dir.to_path_buf(),
             slug: view(".nameWithOwner")?,
@@ -1361,7 +1472,17 @@ impl Repo {
         })
     }
 
-    fn git(&self, setup: &Setup, client: &Client, args: &[&str]) -> Result<(), String> {
+    pub(super) fn git(&self, setup: &Setup, client: &Client, args: &[&str]) -> Result<(), String> {
+        self.git_out(setup, client, args).map(|_| ())
+    }
+
+    /// git in the repository, with the client's SSH key; its output.
+    pub(super) fn git_out(
+        &self,
+        setup: &Setup,
+        client: &Client,
+        args: &[&str],
+    ) -> Result<String, String> {
         let mut cmd = Command::new(&setup.git);
         cmd.arg("-C").arg(&self.dir).args(args);
         if let Some(key) = client.vars.get("GIT_SSH_KEY").filter(|k| !k.is_empty()) {
@@ -1376,7 +1497,7 @@ impl Repo {
         }
         let o = cmd.output().map_err(|e| format!("Couldn't run git: {e}"))?;
         if o.status.success() {
-            Ok(())
+            Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
         } else {
             Err(format!(
                 "git {} failed: {}",
@@ -1395,6 +1516,19 @@ impl Repo {
         branch: Option<&str>,
     ) -> Result<(), String> {
         self.git(setup, client, &["fetch", "--quiet", "origin", &self.base])?;
+        self.add_worktree(setup, client, wt, &format!("origin/{}", self.base), branch)
+    }
+
+    /// A fresh worktree at `at` (removed and made again): detached, or on
+    /// `branch`.
+    pub(super) fn add_worktree(
+        &self,
+        setup: &Setup,
+        client: &Client,
+        wt: &Path,
+        at: &str,
+        branch: Option<&str>,
+    ) -> Result<(), String> {
         if wt.exists() {
             let _ = self.git(
                 setup,
@@ -1407,18 +1541,17 @@ impl Repo {
         if let Some(parent) = wt.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let at = format!("origin/{}", self.base);
         let path = wt.to_string_lossy();
         match branch {
             Some(b) => self.git(
                 setup,
                 client,
-                &["worktree", "add", "--quiet", "-B", b, &path, &at],
+                &["worktree", "add", "--quiet", "-B", b, &path, at],
             ),
             None => self.git(
                 setup,
                 client,
-                &["worktree", "add", "--quiet", "--detach", &path, &at],
+                &["worktree", "add", "--quiet", "--detach", &path, at],
             ),
         }
     }
@@ -1469,6 +1602,8 @@ fn read_target(p: &str) -> String {
     if p.ends_with("/accounts")
         || Path::new(p) == store.dir
         || Path::new(p) == store.claude_config_root()
+        // A folder (the home folder's logins): everything in it.
+        || Path::new(p).is_dir()
     {
         format!("{p}/**")
     } else {
@@ -1476,10 +1611,32 @@ fn read_target(p: &str) -> String {
     }
 }
 
-/// What the agent may never read: DevSpace's clients (with its Claude
-/// accounts) and its accounts' Claude Code config folders, every config file
-/// the manifest names, and beside each, its tool's `env`, `settings.json` and
-/// Claude logins (`accounts`), for a file in a `clients` folder one level up.
+/// Logins and keys under the home folder that no agent, sub-agent, command
+/// or chat may read, whatever the harness: SSH and GPG keys, cloud and
+/// container logins, gh's token, Claude Code's own folder, pi's login, git's
+/// stored passwords, `.netrc` and the keychains.
+pub(crate) const HOME_SECRETS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".config/gh",
+    ".config/gcloud",
+    ".azure",
+    ".claude",
+    ".pi/agent/auth.json",
+    ".docker",
+    ".kube",
+    ".netrc",
+    ".git-credentials",
+    ".password-store",
+    "Library/Keychains",
+];
+
+/// What the agent may never read: the home folder's logins (`HOME_SECRETS`),
+/// DevSpace's clients (with its Claude accounts) and its accounts' Claude
+/// Code config folders, every config file the manifest names, and beside
+/// each, its tool's `env`, `settings.json` and Claude logins (`accounts`),
+/// for a file in a `clients` folder one level up.
 pub fn deny_paths(m: &Manifest, root: &Path) -> Vec<String> {
     let mut paths = Vec::new();
     let mut push = |p: String| {
@@ -1490,6 +1647,12 @@ pub fn deny_paths(m: &Manifest, root: &Path) -> Vec<String> {
     let store = crate::clients::Store::user();
     push(store.dir.to_string_lossy().into_owned());
     push(store.claude_config_root().to_string_lossy().into_owned());
+    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        let home = PathBuf::from(home);
+        for s in HOME_SECRETS {
+            push(home.join(s).to_string_lossy().into_owned());
+        }
+    }
     for file in &m.config_files {
         let full = normalize(&root.join(&file.path));
         let dir = full.parent().unwrap_or(Path::new("/"));
@@ -1678,6 +1841,7 @@ pub fn prompt(
     images: Option<&Path>,
     inputs: Option<&Path>,
     report: &Path,
+    pull: Option<&super::pull::PullFiles>,
 ) -> String {
     let mut p = format!("/devspace-agent:{}", agent.id);
     if let Some(i) = inputs {
@@ -1695,6 +1859,9 @@ pub fn prompt(
             " fields=\"{}\"",
             agent.def.report_fields.join(",")
         ));
+    }
+    if let Some(pr) = pull {
+        p.push_str(&pr.prompt_args());
     }
     p
 }
@@ -1799,7 +1966,7 @@ pub const SCRUB_ENV: &str = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB";
 const RUN_CHOICE_ENV: [&str; 3] = [super::ACCOUNT_ENV, super::MODEL_ENV, super::EFFORT_ENV];
 
 /// The Claude login a run uses.
-pub(super) enum Login {
+pub(crate) enum Login {
     /// One of DevSpace's accounts: its token, given to Claude Code in its
     /// environment, and its own config folder.
     DevSpace {
@@ -1814,7 +1981,7 @@ pub(super) enum Login {
 }
 
 impl Login {
-    fn name(&self) -> Option<&str> {
+    pub(crate) fn name(&self) -> Option<&str> {
         match self {
             Login::DevSpace { name, .. } | Login::Folder { name, .. } => Some(name),
             Login::Normal => None,
@@ -1823,7 +1990,7 @@ impl Login {
 }
 
 /// The account, model and effort a run uses, and lines saying which and why.
-pub(super) struct ClaudeChoice {
+pub(crate) struct ClaudeChoice {
     pub login: Login,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -1831,12 +1998,13 @@ pub(super) struct ClaudeChoice {
 }
 
 /// Works out the run's Claude account: its own choice, else `agent.json`'s
-/// `account`, else the client's `CLAUDE_ACCOUNT`, else Claude Code's normal
+/// `account`, else the client's `CLAUDE_ACCOUNT`, else DevSpace's default
+/// account (Settings › Claude accounts), else Claude Code's normal
 /// login (the same order as `runs::slots::account_for`). A name is one of
 /// DevSpace's accounts, else a `login.sh` login in the client's tool folder.
 /// Then the model and effort: the run's, else `agent.json`'s, else the
 /// account's defaults, else Claude Code's.
-pub(super) fn choose_claude(
+pub(crate) fn choose_claude(
     store: &crate::clients::Store,
     def: &AgentDef,
     client: &Client,
@@ -1845,10 +2013,21 @@ pub(super) fn choose_claude(
     fn named(v: &Option<String>) -> Option<&str> {
         v.as_deref().map(str::trim).filter(|v| !v.is_empty())
     }
-    let picked = named(&choice.account)
+    // `default` is the queue's name for runs that use no account, never an
+    // account's: one that comes back as a run's account means "none".
+    fn account(v: &Option<String>) -> Option<&str> {
+        named(v).filter(|a| !a.eq_ignore_ascii_case(crate::runs::slots::DEFAULT_ACCOUNT))
+    }
+    let default_account = store.default_account().map(|a| a.name);
+    let picked = account(&choice.account)
         .map(|a| (a, "chosen for this run"))
-        .or_else(|| named(&def.account).map(|a| (a, "from agent.json")))
-        .or_else(|| named(&client.account).map(|a| (a, "from the client's settings")));
+        .or_else(|| account(&def.account).map(|a| (a, "from agent.json")))
+        .or_else(|| account(&client.account).map(|a| (a, "from the client's settings")))
+        .or_else(|| {
+            default_account
+                .as_deref()
+                .map(|a| (a, "DevSpace's default account (Settings)"))
+        });
     let mut lines = Vec::new();
     let mut account_defaults = None;
     let login = match picked {
@@ -1956,41 +2135,24 @@ fn claude_args(
     work: &Path,
     allowed: &str,
     disallowed: &str,
-) -> Vec<String> {
-    let mut a: Vec<String> = vec!["-p".into(), prompt.into()];
-    if let Some(m) = model {
-        a.extend(["--model".into(), m.to_string()]);
+) -> super::guard::Launch {
+    super::guard::Launch {
+        prompt: prompt.into(),
+        resume: None,
+        model: model.map(String::from),
+        effort: effort.map(String::from),
+        settings: settings.to_string_lossy().into_owned(),
+        mcp: mcp.map(Path::to_path_buf),
+        plugins: plugins.to_vec(),
+        mode: super::guard::Mode::AcceptEdits,
+        tools: None,
+        add_dirs: vec![work.to_path_buf()],
+        allowed: allowed.into(),
+        disallowed: disallowed.into(),
+        system_prompt: None,
+        max_turns: def.max_turns,
+        partial_messages: false,
     }
-    if let Some(e) = effort {
-        a.extend(["--effort".into(), e.to_string()]);
-    }
-    if let Some(m) = mcp {
-        a.extend(["--mcp-config".into(), m.to_string_lossy().into_owned()]);
-    }
-    for p in plugins {
-        a.extend(["--plugin-dir".into(), p.to_string_lossy().into_owned()]);
-    }
-    a.extend([
-        "--settings".into(),
-        settings.to_string_lossy().into_owned(),
-        // Only the connectors' --mcp-config, if any: no other MCP servers, and
-        // no claude.ai connectors.
-        "--strict-mcp-config".into(),
-        "--permission-mode".into(),
-        "acceptEdits".into(),
-        "--add-dir".into(),
-        work.to_string_lossy().into_owned(),
-        "--allowedTools".into(),
-        allowed.into(),
-        "--disallowedTools".into(),
-        disallowed.into(),
-        "--max-turns".into(),
-        def.max_turns.to_string(),
-        "--output-format".into(),
-        "stream-json".into(),
-        "--verbose".into(),
-    ]);
-    a
 }
 
 struct Outcome {
@@ -2019,32 +2181,13 @@ fn run_claude(
     let mut cmd = Command::new(&setup.claude);
     cmd.args(args)
         .current_dir(cwd)
-        // node reads the macOS keychain on start when this is set, which the
-        // sandbox blocks.
-        .env_remove("NODE_USE_SYSTEM_CA")
-        .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
-        // No command the agent runs sees the token or any other
-        // secret-looking variable in its environment.
-        .env(SCRUB_ENV, "1")
+        // The runner's environment (the login shell's) with the guardrails'
+        // changes and the chosen login.
+        .env_clear()
+        .envs(super::guard::env(std::env::vars(), login))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for k in RUN_CHOICE_ENV {
-        cmd.env_remove(k);
-    }
-    match login {
-        Login::DevSpace { token, config, .. } => {
-            // The account's token, not an API key the user's shell may have.
-            cmd.env(TOKEN_ENV, token)
-                .env("CLAUDE_CONFIG_DIR", config)
-                .env_remove("ANTHROPIC_API_KEY")
-                .env_remove("ANTHROPIC_AUTH_TOKEN");
-        }
-        Login::Folder { dir, .. } => {
-            cmd.env("CLAUDE_CONFIG_DIR", dir);
-        }
-        Login::Normal => {}
-    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Couldn't start Claude Code: {e}"))?;
@@ -2372,17 +2515,32 @@ pub fn mentions_ai(text: &str) -> bool {
     .is_match(text)
 }
 
-/// Keeps an earlier report as `name.roundN.md`, as the hand-written agents do.
-fn keep_earlier_round(report: &Path) {
+/// Keeps an earlier report as `name.roundN.md`, as the hand-written agents
+/// do. Returns N, when there was a report to keep.
+pub(super) fn keep_earlier_round(report: &Path) -> Option<u32> {
     if !report.is_file() {
-        return;
+        return None;
     }
-    let stem = report.with_extension("");
+    let n = next_round(report);
+    fs::rename(report, round_path(report, n)).ok().map(|_| n)
+}
+
+/// The round an earlier report would be kept as: the first N with no
+/// `name.roundN.md`.
+pub(super) fn next_round(report: &Path) -> u32 {
     let mut n = 1;
-    while PathBuf::from(format!("{}.round{n}.md", stem.display())).exists() {
+    while round_path(report, n).exists() {
         n += 1;
     }
-    let _ = fs::rename(report, format!("{}.round{n}.md", stem.display()));
+    n
+}
+
+/// `name.md` → `name.roundN.md`.
+pub(super) fn round_path(report: &Path, n: u32) -> PathBuf {
+    PathBuf::from(format!(
+        "{}.round{n}.md",
+        report.with_extension("").display()
+    ))
 }
 
 /// Removes plugin, settings and MCP files left by runs that were killed.
@@ -2637,6 +2795,8 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             git: "git".into(),
             worktrees: dir.join("worktrees"),
             dry_run: false,
+            full: false,
+            revise: false,
             run_dir: None,
             orchestration: None,
             choice: RunChoice::default(),
@@ -2706,6 +2866,11 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
                 .unwrap()
         };
         assert!(claude.contains(&"--strict-mcp-config".to_string()));
+        assert_eq!(
+            after("--setting-sources"),
+            "user",
+            "never the worktree's own settings"
+        );
         assert_eq!(
             read(&w, "claude-auth").trim(),
             "scrub=1 token=unset account=unset"
@@ -3359,6 +3524,515 @@ esac"#,
         assert!(read(&w, "claude-args").is_empty());
     }
 
+    /// The world's agent as a pull request reviewer, with PR #7 (on
+    /// `feature`) pushed to origin as `refs/pull/7/head`, and gh and claude
+    /// stand-ins that answer for it and record what they were given.
+    fn pr_world() -> (World, String) {
+        let w = world(
+            r#"{"name":"Review","workspace":"pullRequest","reportFields":["status","verdict"]}"#,
+        );
+        let rec = w.dir.join("rec");
+        git(&w.dir.join("seed"), &["checkout", "-qb", "feature"]);
+        let sha = push_pr(&w, "export const a = 2;\n", "Fix totals");
+        fs::write(
+            rec.join("pr-list.json"),
+            r#"[{"number":7,"title":"DE-1: Fix totals","headRefName":"feature/fix"},
+                {"number":8,"title":"Other work","headRefName":"de-12-other"}]"#,
+        )
+        .unwrap();
+        script(
+            &w.dir.join("bin/gh"),
+            &format!(
+                r#"echo "$*" >> "{rec}/gh-args"
+case "$*" in
+  *defaultBranchRef.name*) echo main ;;
+  "repo view"*) echo acme/shop ;;
+  "pr list"*) cat "{rec}/pr-list.json" ;;
+  "pr view"*) cat "{rec}/pr-$3.json" ;;
+  "api user"*) echo ana ;;
+  *"repos/acme/shop/issues/7/comments"*) echo '[]' ;;
+  *"repos/acme/shop/pulls/7 -q"*) echo '<p>before</p><img src="https://private-user-images.githubusercontent.com/9/ok-body.png?jwt=x">' ;;
+  "api graphql"*) echo '{{"data":{{"repository":{{"pullRequest":{{"reviewThreads":{{"pageInfo":{{"hasNextPage":false}},"nodes":[{{"isResolved":false,"isOutdated":true,"comments":{{"nodes":[{{"databaseId":11}},{{"databaseId":12}}]}}}}]}}}}}}}}}}' ;;
+  "api --paginate"*) printf '%s\n%s\n' '[{{"id":11,"user":{{"login":"ana"}},"path":"src/a.ts","line":1,"side":"RIGHT","body":"Why 2?","body_html":"<img src=\"https://private-user-images.githubusercontent.com/9/ok-thread.png?jwt=y\"><img src=\"https://private-user-images.githubusercontent.com/9/bad.png\">"}}]' '[{{"id":12,"in_reply_to_id":11,"user":{{"login":"dev"}},"path":"src/a.ts","line":1,"body":"The spec."}}]' ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac"#,
+                rec = rec.display()
+            ),
+        );
+        script(
+            &w.dir.join("bin/curl"),
+            &format!(
+                r#"cat >> "{rec}/curl-stdin"; echo "$*" >> "{rec}/curl-args"
+case "$*" in
+  *"/issue/"*) printf '%s' '{{"key":"DE-1","fields":{{"summary":"Total wrong"}}}}' ;;
+  *private-user-images*/ok-*) printf '\211PNG\r\n\032\nimage' ;;
+  *private-user-images*) printf '<html>sign in</html>' ;;
+  *) printf 'PNG' ;;
+esac"#,
+                rec = rec.display()
+            ),
+        );
+        script(
+            &w.dir.join("bin/claude"),
+            &format!(
+                r#"printf '%s\n' "$2" > "{rec}/prompt"
+pwd > "{rec}/claude-cwd"
+report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
+printf 'status: done\nverdict: Approve\n\n**Verdict:** Approve\n' > "$report"
+echo "tried something" >> src/a.ts
+echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1,"num_turns":2}}'"#,
+                rec = rec.display()
+            ),
+        );
+        (w, sha)
+    }
+
+    /// Commits a change on the seed's `feature` and force-pushes it as PR
+    /// #7's head, with the PR's JSON saying so; returns the commit.
+    fn push_pr(w: &World, text: &str, message: &str) -> String {
+        let seed = w.dir.join("seed");
+        fs::write(seed.join("src/a.ts"), text).unwrap();
+        git(&seed, &["commit", "-qam", message]);
+        git(
+            &seed,
+            &[
+                "push",
+                "-q",
+                "--force",
+                &w.dir.join("origin.git").to_string_lossy(),
+                "HEAD:refs/pull/7/head",
+            ],
+        );
+        let sha = String::from_utf8(
+            Command::new("git")
+                .arg("-C")
+                .arg(&seed)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        fs::write(
+            w.dir.join("rec/pr-7.json"),
+            json!({
+                "number": 7, "title": "DE-1: Fix totals", "baseRefName": "main",
+                "headRefName": "feature/fix", "headRefOid": sha, "author": { "login": "dev" },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        sha
+    }
+
+    fn head_of(dir: &Path) -> String {
+        String::from_utf8(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string()
+    }
+
+    fn review(w: &World, target: &str) -> (i32, String) {
+        let mut out = Vec::new();
+        let code = run(&args(w, Some(target)), &w.setup, &mut out).unwrap();
+        (code, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn reviews_the_open_pr_a_ticket_names() {
+        let (w, sha) = pr_world();
+        let (code, out) = review(&w, "de-1");
+        assert_eq!(code, 0, "{out}");
+        let name = "acme__shop-DE-1-pr7";
+        let work = w.dir.join("agents/triage/out");
+
+        // Found by the key in its title, among the open PRs; DE-12 isn't DE-1.
+        let gh = read(&w, "gh-args");
+        assert!(
+            gh.contains(
+                "pr list --repo acme/shop --state open --limit 200 --json number,title,headRefName"
+            ),
+            "{gh}"
+        );
+        assert!(gh.contains("pr view 7 --repo acme/shop --json number,url,title,body,author,state,isDraft,baseRefName,headRefName,headRefOid,commits,files,comments,reviews,reviewDecision"));
+        assert!(gh.contains(
+            "api --paginate -H Accept: application/vnd.github.full+json -X GET repos/acme/shop/pulls/7/comments"
+        ));
+        assert!(
+            out.contains("PR #7 (feature/fix by dev → main): DE-1: Fix totals"),
+            "{out}"
+        );
+        assert!(out.contains("Full review."), "{out}");
+        // The ticket is fetched as for any agent.
+        assert!(work.join("tickets/DE-1.json").is_file());
+
+        // The PR with its threads, its diff and the commit reviewed.
+        let pull: Value = serde_json::from_str(
+            &fs::read_to_string(work.join(format!("pulls/{name}.json"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pull["number"], 7);
+        assert_eq!(pull["review_threads"].as_array().unwrap().len(), 2);
+        assert_eq!(pull["review_threads"][1]["in_reply_to_id"], 11);
+        assert_eq!(pull["review_threads"][0]["user"], "ana");
+        // Whose comments are the user's, and which threads are still open.
+        assert_eq!(pull["viewer"], "ana");
+        assert_eq!(pull["review_threads"][1]["thread_resolved"], false);
+        assert_eq!(pull["review_threads"][1]["thread_outdated"], true);
+        // The images in the description and threads, downloaded for the agent;
+        // a link that isn't an image is left out, and the HTML isn't kept.
+        let body_images = pull["body_images"].as_array().unwrap();
+        assert_eq!(body_images.len(), 1);
+        let thread_images = pull["review_threads"][0]["images"].as_array().unwrap();
+        assert_eq!(thread_images.len(), 1);
+        let image = PathBuf::from(thread_images[0].as_str().unwrap());
+        assert_eq!(image.file_name().unwrap(), "thread-11-1.png");
+        assert!(fs::read(&image).unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(
+            fs::metadata(&image).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(
+            !fs::read_to_string(work.join(format!("pulls/{name}.json")))
+                .unwrap()
+                .contains("body_html")
+        );
+        assert!(
+            out.contains(
+                "2 images from the PR's description and comments (1 couldn't be downloaded)"
+            ),
+            "{out}"
+        );
+        let diff = fs::read_to_string(work.join(format!("pulls/{name}.diff"))).unwrap();
+        assert!(diff.contains("+export const a = 2;"), "{diff}");
+        assert_eq!(
+            fs::read_to_string(work.join(format!("pulls/{name}.sha")))
+                .unwrap()
+                .trim(),
+            sha
+        );
+        for f in [format!("pulls/{name}.json"), format!("pulls/{name}.diff")] {
+            assert_eq!(
+                fs::metadata(work.join(&f)).unwrap().permissions().mode() & 0o777,
+                0o600,
+                "{f}"
+            );
+        }
+        assert!(!work.join(format!("pulls/{name}.since.diff")).exists());
+
+        // A detached worktree at the PR's head, reset after the agent.
+        let wt = w.dir.join("worktrees/triage").join(name);
+        assert_eq!(read(&w, "claude-cwd").trim(), wt.to_string_lossy());
+        assert_eq!(head_of(&wt), sha);
+        assert_eq!(
+            fs::read_to_string(wt.join("src/a.ts")).unwrap(),
+            "export const a = 2;\n",
+            "what the agent tried is undone"
+        );
+
+        // The prompt names its files.
+        let prompt = read(&w, "prompt");
+        for want in [
+            format!(
+                " pull=\"{}\"",
+                work.join(format!("pulls/{name}.json")).display()
+            ),
+            format!(
+                " diff=\"{}\"",
+                work.join(format!("pulls/{name}.diff")).display()
+            ),
+            " base=\"origin/main\"".to_string(),
+            format!(" sha=\"{sha}\""),
+            format!(
+                " report=\"{}\"",
+                work.join(format!("reports/{name}.md")).display()
+            ),
+            " fields=\"status,verdict\"".to_string(),
+        ] {
+            assert!(prompt.contains(&want), "{want} not in {prompt}");
+        }
+        assert!(!prompt.contains("since=") && !prompt.contains("revise="));
+        assert!(out.contains("verdict: Approve"), "{out}");
+
+        // Two runs on the same PR never overlap: the lock is on its name.
+        let lock = work.join("locks").join(name);
+        fs::create_dir_all(&lock).unwrap();
+        fs::write(lock.join("pid"), std::process::id().to_string()).unwrap();
+        let (code, out) = review(&w, "DE-1 pr7");
+        assert_eq!(code, LOCKED);
+        assert!(out.contains(&format!("already on {name}")), "{out}");
+    }
+
+    #[test]
+    fn a_ticket_with_no_or_several_open_prs_is_named_not_guessed() {
+        let (w, _) = pr_world();
+        let rec = w.dir.join("rec");
+        fs::write(
+            rec.join("pr-list.json"),
+            r#"[{"number":7,"title":"DE-1: Fix totals","headRefName":"feature/fix"},
+                {"number":9,"title":"More","headRefName":"de-1-more"},
+                {"number":8,"title":"DE-12","headRefName":"x"}]"#,
+        )
+        .unwrap();
+        let err = run(&args(&w, Some("DE-1")), &w.setup, &mut Vec::new()).unwrap_err();
+        assert!(err.starts_with("More than one open PR has DE-1"), "{err}");
+        assert!(
+            err.contains("#7 DE-1: Fix totals") && err.contains("#9 More"),
+            "{err}"
+        );
+        assert!(!err.contains("#8"), "{err}");
+        assert!(err.ends_with("name one as `DE-1 pr<n>`."), "{err}");
+
+        fs::write(
+            rec.join("pr-list.json"),
+            r#"[{"number":8,"title":"DE-12","headRefName":"x"}]"#,
+        )
+        .unwrap();
+        let err = run(&args(&w, Some("DE-1")), &w.setup, &mut Vec::new()).unwrap_err();
+        assert_eq!(
+            err,
+            "No open PR has DE-1 in its title or branch: name one as `DE-1 pr<n>`."
+        );
+        assert!(read(&w, "prompt").is_empty(), "the agent never started");
+        // Not a target at all.
+        let err = run(&args(&w, Some("fix it")), &w.setup, &mut Vec::new()).unwrap_err();
+        assert!(err.contains("isn't a ticket key"), "{err}");
+    }
+
+    #[test]
+    fn a_pr_without_a_ticket_gets_a_stand_in() {
+        let (w, _) = pr_world();
+        let (code, out) = review(&w, "pr7");
+        assert_eq!(code, 0, "{out}");
+        let work = w.dir.join("agents/triage/out");
+        let ticket: Value = serde_json::from_str(
+            &fs::read_to_string(work.join("tickets/NOTICKET-7.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ticket,
+            json!({
+                "key": "NOTICKET-7", "no_ticket": true,
+                "fields": { "summary": "DE-1: Fix totals", "description": null, "comment": { "comments": [] } },
+            })
+        );
+        // curl only downloads the PR's images: no Jira fetch.
+        assert!(!read(&w, "curl-args").contains("/issue/"), "no Jira fetch");
+        assert!(!read(&w, "gh-args").contains("pr list"));
+        assert!(work.join("reports/acme__shop-NOTICKET-7-pr7.md").is_file());
+        assert!(read(&w, "prompt").contains("tickets/NOTICKET-7.json"));
+    }
+
+    #[test]
+    fn a_second_review_follows_up_on_the_commits_since() {
+        let (mut w, first) = pr_world();
+        let name = "acme__shop-DE-1-pr7";
+        let work = w.dir.join("agents/triage/out");
+        assert_eq!(review(&w, "DE-1 pr7").0, 0);
+
+        // Nothing new: it says so and doesn't start the agent.
+        fs::remove_file(w.dir.join("rec/prompt")).unwrap();
+        let (code, out) = review(&w, "DE-1 pr7");
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains(&format!(
+                "No new commits since the last review ({}); tick Full review to review it again.",
+                &first[..7]
+            )),
+            "{out}"
+        );
+        assert!(read(&w, "prompt").is_empty());
+        assert!(!work.join(format!("reports/{name}.round1.md")).exists());
+
+        // New commits: a follow-up, the earlier round kept.
+        let second = push_pr(&w, "export const a = 3;\n", "Round two");
+        let (code, out) = review(&w, "DE-1 pr7");
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains(&format!(
+                "Follow-up review of the commits since {}; the previous review is kept as {name}.round1.md.",
+                &first[..7]
+            )),
+            "{out}"
+        );
+        let round1 = work.join(format!("reports/{name}.round1.md"));
+        assert!(
+            fs::read_to_string(&round1)
+                .unwrap()
+                .starts_with("status: done")
+        );
+        assert_eq!(
+            fs::read_to_string(work.join(format!("pulls/{name}.round1.sha")))
+                .unwrap()
+                .trim(),
+            first
+        );
+        assert_eq!(
+            fs::read_to_string(work.join(format!("pulls/{name}.sha")))
+                .unwrap()
+                .trim(),
+            second
+        );
+        let since = work.join(format!("pulls/{name}.since.diff"));
+        let since_text = fs::read_to_string(&since).unwrap();
+        assert!(
+            since_text.contains("-export const a = 2;")
+                && since_text.contains("+export const a = 3;")
+        );
+        let prompt = read(&w, "prompt");
+        for want in [
+            format!(" since=\"{}\"", since.display()),
+            format!(" previous=\"{}\"", round1.display()),
+            format!(" reviewed=\"{first}\""),
+            format!(" sha=\"{second}\""),
+        ] {
+            assert!(prompt.contains(&want), "{want} not in {prompt}");
+        }
+
+        // A dry run says what it would review and moves nothing.
+        let third = push_pr(&w, "export const a = 4;\n", "Round three");
+        w.setup.dry_run = true;
+        let (code, out) = review(&w, "DE-1 pr7");
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains("the previous review would be kept as"),
+            "{out}"
+        );
+        assert!(out.contains("Dry run"), "{out}");
+        assert!(!work.join(format!("reports/{name}.round2.md")).exists());
+        assert_eq!(
+            fs::read_to_string(work.join(format!("pulls/{name}.sha")))
+                .unwrap()
+                .trim(),
+            second
+        );
+        w.setup.dry_run = false;
+
+        // Full review: the whole PR again, still keeping the round.
+        w.setup.full = true;
+        let (code, out) = review(&w, "DE-1 pr7");
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.contains(&format!(
+                "Full review; the previous review is kept as {name}.round2.md."
+            )),
+            "{out}"
+        );
+        assert_eq!(
+            fs::read_to_string(work.join(format!("pulls/{name}.round2.sha")))
+                .unwrap()
+                .trim(),
+            second
+        );
+        assert!(!read(&w, "prompt").contains("since="));
+        assert!(!since.exists(), "a full review has no since diff");
+        assert_eq!(head_of(&w.dir.join("worktrees/triage").join(name)), third);
+        // Full also reviews a PR with nothing new.
+        let (code, out) = review(&w, "DE-1 pr7");
+        assert_eq!(code, 0);
+        assert!(out.contains("round3.md"), "{out}");
+    }
+
+    #[test]
+    fn revise_edits_the_report_in_place_without_a_new_round() {
+        let (mut w, sha) = pr_world();
+        let name = "acme__shop-DE-1-pr7";
+        let work = w.dir.join("agents/triage/out");
+        let report = work.join(format!("reports/{name}.md"));
+        w.setup.revise = true;
+
+        // Nothing to revise yet.
+        let err = run(&args(&w, Some("DE-1 pr7")), &w.setup, &mut Vec::new()).unwrap_err();
+        assert_eq!(err, "There's no report to revise yet: run a review first.");
+        let err = run(&args(&w, Some("DE-1")), &w.setup, &mut Vec::new()).unwrap_err();
+        assert_eq!(err, "There's no report to revise yet: run a review first.");
+
+        w.setup.revise = false;
+        assert_eq!(review(&w, "DE-1 pr7").0, 0);
+        fs::write(&report, "status: done\nverdict: Request changes\n").unwrap();
+        // The worktree is gone: made again at the commit reviewed.
+        let wt = w.dir.join("worktrees/triage").join(name);
+        Command::new("git")
+            .arg("-C")
+            .arg(w.dir.join("repo"))
+            .args(["worktree", "remove", "--force", &wt.to_string_lossy()])
+            .output()
+            .unwrap();
+        assert!(!wt.exists());
+        // A newer head on GitHub doesn't matter: revise reads nothing new.
+        push_pr(&w, "export const a = 9;\n", "Later");
+        let views = read(&w, "gh-args").matches("pr view").count();
+
+        w.setup.revise = true;
+        // The ticket's key alone finds the PR by its report.
+        let (code, out) = review(&w, "DE-1");
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("making it again"), "{out}");
+        assert_eq!(head_of(&wt), sha);
+        assert_eq!(
+            read(&w, "gh-args").matches("pr view").count(),
+            views,
+            "no PR fetch"
+        );
+        assert!(!read(&w, "gh-args").contains("pr list"));
+        assert_eq!(
+            fs::read_to_string(work.join(format!("reports/{name}.before-revise.md"))).unwrap(),
+            "status: done\nverdict: Request changes\n"
+        );
+        assert!(
+            fs::read_to_string(&report)
+                .unwrap()
+                .contains("verdict: Approve"),
+            "edited in place"
+        );
+        assert!(
+            !work.join(format!("reports/{name}.round1.md")).exists(),
+            "no new round"
+        );
+        assert_eq!(
+            fs::read_to_string(work.join(format!("pulls/{name}.sha")))
+                .unwrap()
+                .trim(),
+            sha
+        );
+        let prompt = read(&w, "prompt");
+        assert!(prompt.contains(" revise=\"1\""), "{prompt}");
+        assert!(prompt.contains(&format!(" sha=\"{sha}\"")), "{prompt}");
+        assert!(!prompt.contains("since="));
+        assert!(
+            out.contains("Ticket: DE-1, as fetched for the review"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn pull_request_agents_get_full_and_revise() {
+        let (w, _) = pr_world();
+        let (found, _) = find(&w.dir.join("agents"), "*/agent.json");
+        let p = load_project(&w.manifest, 0);
+        let m = p.manifest.unwrap();
+        let tool = m.tools.iter().find(|t| t.id == "triage").unwrap();
+        let env: Vec<_> = tool.env.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(&env[..3], ["DRY_RUN", "FULL", "REVISE"]);
+        let target = tool.params.iter().find(|p| p.name == "target").unwrap();
+        assert_eq!(
+            target.placeholder.as_deref(),
+            Some("ABC-123, pr456 or ABC-123 pr456")
+        );
+        assert!(target.required);
+        assert_eq!(found[0].def.workspace, Workspace::PullRequest);
+    }
+
     #[test]
     fn checks_its_inputs() {
         let w = world(r#"{"name":"Triage"}"#);
@@ -3368,7 +4042,7 @@ esac"#,
                 .unwrap_err()
                 .contains("name one")
         );
-        assert!(ticket_key("pr12").unwrap_err().contains("PRs"));
+        assert!(ticket_key("pr12").unwrap_err().contains("not PRs"));
         assert!(ticket_key("not a key").is_err());
         let mut a = args(&w, Some("DE-1"));
         a.client = "nobody".into();
@@ -3503,6 +4177,42 @@ esac"#,
         assert!(file.contains("/agents/triage/out/inputs/"));
     }
 
+    /// The home folder's logins are on every deny list, and a folder on it
+    /// is refused with everything inside it, for Claude Code's rules as for
+    /// the sandbox.
+    #[test]
+    fn denies_the_home_folders_logins() {
+        let m: Manifest =
+            serde_json::from_value(serde_json::json!({ "id": "x", "name": "X" })).unwrap();
+        let deny = deny_paths(&m, Path::new("/tmp"));
+        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        for s in [".ssh", ".aws", ".config/gh", ".netrc", "Library/Keychains"] {
+            let p = home.join(s).to_string_lossy().into_owned();
+            assert!(deny.contains(&p), "{p}");
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("keys");
+        fs::create_dir(&folder).unwrap();
+        let file = tmp.path().join("token");
+        fs::write(&file, "x").unwrap();
+        let def: AgentDef = serde_json::from_value(serde_json::json!({ "name": "A" })).unwrap();
+        let list = [
+            folder.to_string_lossy().into_owned(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let settings = settings(&def, &list, tmp.path(), &[], &[]);
+        let rules: Vec<&str> = settings["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.as_str())
+            .collect();
+        assert!(rules.contains(&format!("Read(/{}/**)", folder.display()).as_str()));
+        assert!(rules.contains(&format!("Read(/{})", file.display()).as_str()));
+        assert_eq!(settings["sandbox"]["filesystem"]["denyRead"][0], list[0]);
+    }
+
     #[test]
     fn reads_report_fields_and_flags_ai_mentions() {
         let f = report_fields("---\nsize: M\n**cause**: A bug\n---\n\n## Summary\nnot: a field\n");
@@ -3540,6 +4250,59 @@ esac"#,
             )
             .unwrap();
         store
+    }
+
+    /// With nothing naming an account, DevSpace's default is used, and
+    /// `default` (the queue's name for no account) is never looked up.
+    #[test]
+    fn falls_back_to_devspaces_default_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = crate::clients::Store::in_data_dir(tmp.path());
+        for name in ["work", "spare"] {
+            store
+                .add_account(name, ACCOUNT_TOKEN, "2026-11-06")
+                .unwrap();
+        }
+        let def: AgentDef = serde_json::from_value(serde_json::json!({ "name": "A" })).unwrap();
+        let client = Client::from_vars(BTreeMap::new(), tmp.path().to_path_buf(), "test".into());
+        let choose = |account: Option<&str>| {
+            choose_claude(
+                &store,
+                &def,
+                &client,
+                &RunChoice {
+                    account: account.map(String::from),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let login = |c: &ClaudeChoice| c.login.name().map(String::from);
+
+        assert_eq!(login(&choose(None)), None, "Claude Code's own login");
+        assert_eq!(login(&choose(Some("default"))), None, "never an account");
+
+        store.set_default_account(Some("WORK")).unwrap();
+        let c = choose(None);
+        assert_eq!(login(&c), Some("work".into()));
+        assert!(c.lines[0].contains("default account"), "{:?}", c.lines);
+        assert_eq!(login(&choose(Some("default"))), Some("work".into()));
+        // The run's own choice still wins.
+        assert_eq!(login(&choose(Some("spare"))), Some("spare".into()));
+
+        // One default at a time, and back to the own login.
+        store.set_default_account(Some("spare")).unwrap();
+        let defaults: Vec<String> = store
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .filter(|a| a.is_default)
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(defaults, ["spare"]);
+        store.set_default_account(None).unwrap();
+        assert_eq!(login(&choose(None)), None);
+        assert!(store.set_default_account(Some("gone")).is_err());
     }
 
     #[test]

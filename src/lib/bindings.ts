@@ -98,6 +98,11 @@ export const commands = {
 	 *  account moves to another account that has room.
 	 */
 	setClaudeFailover: (on: boolean) => typedError<boolean, AppError>(__TAURI_INVOKE("set_claude_failover", { on })),
+	/**
+	 *  Makes `name` the account runner agents and chats use when nothing names
+	 *  one; `null` goes back to Claude Code's own login.
+	 */
+	setClaudeDefaultAccount: (name: string | null) => typedError<ClaudeAccountList_Serialize, AppError>(__TAURI_INVOKE("set_claude_default_account", { name })),
 	listConfigFiles: (projectId: string) => typedError<ConfigFiles_Serialize, AppError>(__TAURI_INVOKE("list_config_files", { projectId })),
 	/**  A dotenv file's variables. Secret values are never included. */
 	readDotenv: (projectId: string, fileId: string) => typedError<DotenvView_Serialize, AppError>(__TAURI_INVOKE("read_dotenv", { projectId, fileId })),
@@ -357,6 +362,46 @@ export const commands = {
 	markRunSeen: (id: string) => typedError<boolean, AppError>(__TAURI_INVOKE("mark_run_seen", { id })),
 	/**  The run's Refused tab was opened: its refused calls leave Home. */
 	markRefusalsSeen: (id: string) => typedError<boolean, AppError>(__TAURI_INVOKE("mark_refusals_seen", { id })),
+	/**  Every App the manifests' `apps` globs find, with what's wrong with each. */
+	listApps: () => typedError<AppSummary_Serialize[], AppError>(__TAURI_INVOKE("list_apps")),
+	/**  A text file in the App's data folder; `null` when there's none. */
+	readAppFile: (projectId: string, appId: string, path: string) => typedError<AppFileText | null, AppError>(__TAURI_INVOKE("read_app_file", { projectId, appId, path })),
+	/**
+	 *  Writes a text file in the App's data folder. With a `version`, only over
+	 *  the file as it was then (else a `conflict`); `null` creates or overwrites.
+	 */
+	writeAppFile: (projectId: string, appId: string, path: string, text: string, version: string | null) => typedError<AppFileSaved, AppError>(__TAURI_INVOKE("write_app_file", { projectId, appId, path, text, version })),
+	/**  A folder in the App's data folder (`""` for the folder itself). */
+	listAppFiles: (projectId: string, appId: string, dir: string) => typedError<AppFileEntry[], AppError>(__TAURI_INVOKE("list_app_files", { projectId, appId, dir })),
+	/**  A file's absolute path in the App's data folder, to give it to a run. */
+	appFilePath: (projectId: string, appId: string, path: string) => typedError<string, AppError>(__TAURI_INVOKE("app_file_path", { projectId, appId, path })),
+	/**  A folder under one of the App's agents' `reports/` or `pulls/`. */
+	listAgentOutputs: (projectId: string, appId: string, agentId: string, dir: string) => typedError<AppFileEntry[], AppError>(__TAURI_INVOKE("list_agent_outputs", { projectId, appId, agentId, dir })),
+	/**
+	 *  A file under one of the App's agents' `reports/` or `pulls/`; `null` when
+	 *  there's none.
+	 */
+	readAgentOutput: (projectId: string, appId: string, agentId: string, path: string) => typedError<AppFileText | null, AppError>(__TAURI_INVOKE("read_agent_output", { projectId, appId, agentId, path })),
+	/**
+	 *  The open pull requests waiting on the user's review (requested or
+	 *  assigned) in every repo of DevSpace's clients with a GitHub `origin`,
+	 *  read with the user's own `gh`. Kept for five minutes; `refresh` reads
+	 *  again. A repo that can't be read says why in its `error`.
+	 */
+	waitingPullRequests: (refresh: boolean) => typedError<WaitingPulls_Serialize, AppError>(__TAURI_INVOKE("waiting_pull_requests", { refresh })),
+	/**
+	 *  One turn of a chat about a suggested comment (the code review App's Ask):
+	 *  adds `message` to the chat file at `chat_path` in the App's data folder
+	 *  (`chats/…/<id>.json`), runs Claude Code read-only on it with the runner's
+	 *  guardrails, streams the answer to `on_event` and saves it. `context`'s
+	 *  `prompt` opens a new chat. Refused while the chat has a turn going.
+	 */
+	appChatSend: (projectId: string, appId: string, agentId: string, chatPath: string, context: ChatContext_Deserialize, message: string, onEvent: Channel<ChatEvent>) => typedError<null, AppError>(__TAURI_INVOKE("app_chat_send", { projectId, appId, agentId, chatPath, context, message, onEvent })),
+	/**
+	 *  Stops the chat's turn, if one is going: SIGTERM to Claude Code's process
+	 *  group, SIGKILL after 5 seconds. Whether one was going.
+	 */
+	appChatStop: (projectId: string, appId: string, chatPath: string) => typedError<boolean, AppError>(__TAURI_INVOKE("app_chat_stop", { projectId, appId, chatPath })),
 };
 
 /** Events */
@@ -572,7 +617,8 @@ export type AgentDef_Deserialize = {
 	variantOf?: string | null,
 	/**
 	 *  Where it works: no repository, a read-only worktree of the client's
-	 *  default branch, or a worktree on its own branch for the ticket.
+	 *  default branch, a worktree on its own branch for the ticket, or a
+	 *  detached worktree at a pull request's head (reviews).
 	 */
 	workspace?: AgentWorkspace,
 	/**  What the runner fetches for it before it starts. */
@@ -648,7 +694,8 @@ export type AgentDef_Serialize = {
 	variantOf?: string,
 	/**
 	 *  Where it works: no repository, a read-only worktree of the client's
-	 *  default branch, or a worktree on its own branch for the ticket.
+	 *  default branch, a worktree on its own branch for the ticket, or a
+	 *  detached worktree at a pull request's head (reviews).
 	 */
 	workspace: AgentWorkspace,
 	/**  What the runner fetches for it before it starts. */
@@ -1008,7 +1055,20 @@ export type AgentView_Serialize = {
 	tools: ToolView_Serialize[],
 };
 
-export type AgentWorkspace = "none" | "readOnly" | "ticket";
+export type AgentWorkspace = "none" | "readOnly" | "ticket" | 
+/**
+ *  A detached worktree at a pull request's head, with the PR, its threads
+ *  and its diff fetched for the agent; the target names a ticket, a PR
+ *  (`pr456`) or both. Reset after every run.
+ */
+"pullRequest";
+
+export type AppAgent = {
+	id: string,
+	name: string,
+	/**  The tool `start_run` takes for it, in the App's project. */
+	toolId: string,
+};
 
 /**
  *  Error returned to the frontend from every command.
@@ -1024,11 +1084,83 @@ export type AppError = { kind: "database"; message: string } | { kind: "io"; mes
 /**  Run form inputs that don't fit the tool, keyed by input name. */
 { kind: "invalidInputs"; message: { [key in string]: string } };
 
+/**  One entry of a listed folder. */
+export type AppFileEntry = {
+	name: string,
+	isDir: boolean,
+	size: number,
+	/**  Seconds since 1970. */
+	modified: number,
+};
+
+/**  What a write did. */
+export type AppFileSaved = {
+	version: string,
+	/**  The file's absolute path, e.g. to give it to a run. */
+	absPath: string,
+};
+
+/**  A text file an App read. */
+export type AppFileText = {
+	text: string,
+	/**  Changes whenever the file does; a write names the one it saw. */
+	version: string,
+};
+
 export type AppInfo = {
 	version: string,
 	dataDir: string,
 	dbPath: string,
 	schemaVersion: number,
+};
+
+/**  An App as the Apps page and sidebar list it. */
+export type AppSummary = AppSummary_Serialize | AppSummary_Deserialize;
+
+/**  An App as the Apps page and sidebar list it. */
+export type AppSummary_Deserialize = {
+	/**  The project whose manifest's `apps` found it. */
+	projectId: string,
+	/**  Its folder's name. */
+	id: string,
+	name: string,
+	description?: string | null,
+	icon?: string | null,
+	/**  Its runner agents that were found. */
+	agents: AppAgent[],
+	/**  Its tools that were found. */
+	tools: AppTool[],
+	/**
+	 *  What's wrong with it: an `app.json` that can't be read, an agent or
+	 *  tool that isn't there.
+	 */
+	problems: string[],
+};
+
+/**  An App as the Apps page and sidebar list it. */
+export type AppSummary_Serialize = {
+	/**  The project whose manifest's `apps` found it. */
+	projectId: string,
+	/**  Its folder's name. */
+	id: string,
+	name: string,
+	description: string | null,
+	icon: string | null,
+	/**  Its runner agents that were found. */
+	agents: AppAgent[],
+	/**  Its tools that were found. */
+	tools: AppTool[],
+	/**
+	 *  What's wrong with it: an `app.json` that can't be read, an agent or
+	 *  tool that isn't there.
+	 */
+	problems: string[],
+};
+
+export type AppTool = {
+	projectId: string,
+	toolId: string,
+	name: string,
 };
 
 /**  One attempt of an agent on a ticket, for Compare with last attempt. */
@@ -1117,6 +1249,71 @@ export type CallView_Serialize = {
 	breakdown: BreakdownView | null,
 };
 
+/**
+ *  What the App says about the chat. `prompt` opens a new chat (the comment,
+ *  the PR, pointers to the review's files) and is ignored once it has a
+ *  session; `reportName` (`<owner>__<repo>-<KEY>-pr<n>`) names the review's
+ *  worktree and files on every turn.
+ */
+export type ChatContext = ChatContext_Serialize | ChatContext_Deserialize;
+
+/**
+ *  What the App says about the chat. `prompt` opens a new chat (the comment,
+ *  the PR, pointers to the review's files) and is ignored once it has a
+ *  session; `reportName` (`<owner>__<repo>-<KEY>-pr<n>`) names the review's
+ *  worktree and files on every turn.
+ */
+export type ChatContext_Deserialize = {
+	reportName: string,
+	prompt: string,
+	/**
+	 *  The client repo the review ran on (its runs say), for its Claude
+	 *  account and the secrets to mask.
+	 */
+	client?: string | null,
+	/**  The Claude account the review's latest run used. */
+	account?: string | null,
+	/**
+	 *  A Markdown file in the agent's folder (e.g. code review's
+	 *  `skills/review-comments.md`): any wording the chat suggests for the
+	 *  pull request follows its voice. Read on every turn.
+	 */
+	voiceGuide?: string | null,
+};
+
+/**
+ *  What the App says about the chat. `prompt` opens a new chat (the comment,
+ *  the PR, pointers to the review's files) and is ignored once it has a
+ *  session; `reportName` (`<owner>__<repo>-<KEY>-pr<n>`) names the review's
+ *  worktree and files on every turn.
+ */
+export type ChatContext_Serialize = {
+	reportName: string,
+	prompt: string,
+	/**
+	 *  The client repo the review ran on (its runs say), for its Claude
+	 *  account and the secrets to mask.
+	 */
+	client: string | null,
+	/**  The Claude account the review's latest run used. */
+	account: string | null,
+	/**
+	 *  A Markdown file in the agent's folder (e.g. code review's
+	 *  `skills/review-comments.md`): any wording the chat suggests for the
+	 *  pull request follows its voice. Read on every turn.
+	 */
+	voiceGuide: string | null,
+};
+
+/**  What the chat panel receives while Claude answers. */
+export type ChatEvent = 
+/**  More of the answer, secrets masked. */
+{ kind: "text"; delta: string } | 
+/**  The whole answer, as saved. */
+{ kind: "done"; text: string } | 
+/**  Why there's no answer. */
+{ kind: "error"; message: string };
+
 /**  An account for Settings › Claude accounts: its token as a hint at most. */
 export type ClaudeAccount = ClaudeAccount_Serialize | ClaudeAccount_Deserialize;
 
@@ -1160,6 +1357,8 @@ export type ClaudeAccount_Deserialize = {
 	expired: boolean,
 	/**  A queued run may move onto it when fail-over is on. */
 	failover: boolean,
+	/**  Runs use it when nothing else names an account. */
+	isDefault: boolean,
 	tokenSet: boolean,
 	/**  `••••` and the token's last four characters. */
 	tokenHint?: string | null,
@@ -1188,6 +1387,8 @@ export type ClaudeAccount_Serialize = {
 	expired: boolean,
 	/**  A queued run may move onto it when fail-over is on. */
 	failover: boolean,
+	/**  Runs use it when nothing else names an account. */
+	isDefault: boolean,
 	tokenSet: boolean,
 	/**  `••••` and the token's last four characters. */
 	tokenHint: string | null,
@@ -2275,6 +2476,13 @@ export type Manifest_Deserialize = {
 	 */
 	agents?: string | null,
 	/**
+	 *  DevSpace's Apps, as a glob of `app.json` files relative to `root`,
+	 *  e.g. `../apps/*\/app.json`: each names an App (its UI is built into
+	 *  DevSpace), the runner agents of this project it runs and the tools it
+	 *  uses, and keeps its data in its folder's `out/`.
+	 */
+	apps?: string | null,
+	/**
 	 *  A folder of pipelines, one `<id>.json` each, relative to `root`, e.g.
 	 *  `../pipelines`. New pipelines go in the folder of the first project
 	 *  (by id) that has one.
@@ -2337,6 +2545,13 @@ export type Manifest_Serialize = {
 	 *  runner, named after its folder.
 	 */
 	agents: string | null,
+	/**
+	 *  DevSpace's Apps, as a glob of `app.json` files relative to `root`,
+	 *  e.g. `../apps/*\/app.json`: each names an App (its UI is built into
+	 *  DevSpace), the runner agents of this project it runs and the tools it
+	 *  uses, and keeps its data in its folder's `out/`.
+	 */
+	apps: string | null,
 	/**
 	 *  A folder of pipelines, one `<id>.json` each, relative to `root`, e.g.
 	 *  `../pipelines`. New pipelines go in the folder of the first project
@@ -3187,6 +3402,12 @@ export type Project_Serialize = {
 /**  The scanned projects changed: refetch them. */
 export type ProjectsChanged = null;
 
+export type PullReason = 
+/**  The user's review is requested (directly or through a team). */
+"review" | 
+/**  It's assigned to the user. */
+"assigned";
+
 export type Queue = {
 	limits: RunLimits,
 	/**  Agent runs going now. */
@@ -3521,7 +3742,8 @@ export type Run_Deserialize = {
 	reportStatus?: string | null,
 	/**
 	 *  The Claude account an agent run used (its slot): the one it was
-	 *  started on, or the one fail-over moved it to. `None` for scripts.
+	 *  started on, or the one fail-over moved it to. `None` for scripts and
+	 *  for runs on Claude Code's own login.
 	 */
 	account?: string | null,
 };
@@ -3556,7 +3778,8 @@ export type Run_Serialize = {
 	reportStatus: string | null,
 	/**
 	 *  The Claude account an agent run used (its slot): the one it was
-	 *  started on, or the one fail-over moved it to. `None` for scripts.
+	 *  started on, or the one fail-over moved it to. `None` for scripts and
+	 *  for runs on Claude Code's own login.
 	 */
 	account: string | null,
 };
@@ -4283,6 +4506,99 @@ export type VersionRuns = {
 export type ViewKind = "logins" | "client" | "repo" | 
 /**  A repo in Phase 16's flat layout, not yet grouped into a client. */
 "legacy";
+
+export type WaitingPull = WaitingPull_Serialize | WaitingPull_Deserialize;
+
+export type WaitingPull_Deserialize = {
+	number: number,
+	title: string,
+	/**  The author's login. */
+	author: string,
+	branch: string,
+	url: string,
+	/**  ISO, as GitHub gives it. */
+	updatedAt: string,
+	isDraft: boolean,
+	headSha: string,
+	/**  Why it's waiting on the user: one or both. */
+	reasons: PullReason[],
+	/**  The Jira key in its title or branch, the repo's own project first. */
+	ticketKey?: string | null,
+};
+
+export type WaitingPull_Serialize = {
+	number: number,
+	title: string,
+	/**  The author's login. */
+	author: string,
+	branch: string,
+	url: string,
+	/**  ISO, as GitHub gives it. */
+	updatedAt: string,
+	isDraft: boolean,
+	headSha: string,
+	/**  Why it's waiting on the user: one or both. */
+	reasons: PullReason[],
+	/**  The Jira key in its title or branch, the repo's own project first. */
+	ticketKey: string | null,
+};
+
+/**  The PRs waiting on the user, repo by repo. */
+export type WaitingPulls = WaitingPulls_Serialize | WaitingPulls_Deserialize;
+
+/**  The PRs waiting on the user, repo by repo. */
+export type WaitingPulls_Deserialize = {
+	repos: WaitingRepo_Deserialize[],
+	/**  When they were read (ISO, UTC). */
+	fetchedAt: string,
+};
+
+/**  The PRs waiting on the user, repo by repo. */
+export type WaitingPulls_Serialize = {
+	repos: WaitingRepo_Serialize[],
+	/**  When they were read (ISO, UTC). */
+	fetchedAt: string,
+};
+
+/**
+ *  One GitHub repository's waiting PRs. Repos of DevSpace's clients that
+ *  share a GitHub repository are read once, under the first of them.
+ */
+export type WaitingRepo = WaitingRepo_Serialize | WaitingRepo_Deserialize;
+
+/**
+ *  One GitHub repository's waiting PRs. Repos of DevSpace's clients that
+ *  share a GitHub repository are read once, under the first of them.
+ */
+export type WaitingRepo_Deserialize = {
+	/**  The repo's name in DevSpace's clients: what a run's `client` takes. */
+	repo: string,
+	/**  The client it's grouped under; `null` for a flat file. */
+	client?: string | null,
+	/**  `owner/name` on GitHub. */
+	slug: string,
+	/**  Newest update first. */
+	pulls: WaitingPull_Deserialize[],
+	/**  Why it couldn't be read (its `pulls` are then empty). */
+	error?: string | null,
+};
+
+/**
+ *  One GitHub repository's waiting PRs. Repos of DevSpace's clients that
+ *  share a GitHub repository are read once, under the first of them.
+ */
+export type WaitingRepo_Serialize = {
+	/**  The repo's name in DevSpace's clients: what a run's `client` takes. */
+	repo: string,
+	/**  The client it's grouped under; `null` for a flat file. */
+	client: string | null,
+	/**  `owner/name` on GitHub. */
+	slug: string,
+	/**  Newest update first. */
+	pulls: WaitingPull_Serialize[],
+	/**  Why it couldn't be read (its `pulls` are then empty). */
+	error: string | null,
+};
 
 /**  Since Monday 00:00, local time, as Spend counts its weeks. */
 export type WeekSummary = WeekSummary_Serialize | WeekSummary_Deserialize;

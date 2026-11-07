@@ -5,7 +5,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "src-tauri", "src/lib/bindings.ts"] },
+  { ignores: ["dist", "src-tauri", "src/lib/bindings.ts", "apps/*/out"] },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
@@ -19,7 +19,7 @@ export default tseslint.config(
   },
   {
     // Test helpers mix components and functions; they're never hot-reloaded.
-    files: ["src/test/**", "**/*.test.{ts,tsx}"],
+    files: ["src/test/**", "**/*.test.{ts,tsx}", "apps/*/ui/testing.ts"],
     rules: { "react-refresh/only-export-components": "off" },
   },
 );

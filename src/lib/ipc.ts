@@ -139,6 +139,12 @@ import {
   type ImportChoice_Deserialize,
   type ImportResult,
   type KeyState,
+  type AppSummary_Serialize,
+  type WaitingPulls_Serialize,
+  type WaitingRepo_Serialize,
+  type WaitingPull_Serialize,
+  type ChatContext_Deserialize,
+  type ChatEvent,
 } from "./bindings";
 import { IpcError } from "./ipc-error";
 
@@ -243,6 +249,7 @@ export const ipc = {
   removeClaudeAccount: (name: string) => unwrap(commands.removeClaudeAccount(name)),
   /** Turns fail-over on or off; returns the setting as saved. */
   setClaudeFailover: (on: boolean) => unwrap(commands.setClaudeFailover(on)),
+  setClaudeDefaultAccount: (name: string | null) => unwrap(commands.setClaudeDefaultAccount(name)),
 
   listOutputs: (projectId: string) => unwrap(commands.listOutputs(projectId)),
   readOutput: (projectId: string, id: string) => unwrap(commands.readOutput(projectId, id)),
@@ -450,6 +457,62 @@ export const ipc = {
   markRunSeen: (id: string) => unwrap(commands.markRunSeen(id)),
   /** The run's Refused tab was opened. */
   markRefusalsSeen: (id: string) => unwrap(commands.markRefusalsSeen(id)),
+
+  /** Every App the manifests' `apps` globs find, with what's wrong with each. */
+  listApps: () => unwrap(commands.listApps()),
+  /** A text file in the App's data folder; `null` when there's none. */
+  readAppFile: (projectId: string, appId: string, path: string) =>
+    unwrap(commands.readAppFile(projectId, appId, path)),
+  /** With a `version`, a changed file is a `conflict` error; `null` creates or overwrites. */
+  writeAppFile: (
+    projectId: string,
+    appId: string,
+    path: string,
+    text: string,
+    version: string | null,
+  ) => unwrap(commands.writeAppFile(projectId, appId, path, text, version)),
+  /** A folder in the App's data folder (`""` for the folder itself); none when it isn't there. */
+  listAppFiles: (projectId: string, appId: string, dir: string) =>
+    unwrap(commands.listAppFiles(projectId, appId, dir)),
+  /** A file's absolute path in the App's data folder, to give it to a run. */
+  appFilePath: (projectId: string, appId: string, path: string) =>
+    unwrap(commands.appFilePath(projectId, appId, path)),
+  /** A folder under one of the App's agents' `reports/` or `pulls/`. */
+  listAgentOutputs: (projectId: string, appId: string, agentId: string, dir: string) =>
+    unwrap(commands.listAgentOutputs(projectId, appId, agentId, dir)),
+  /** A file under one of the App's agents' `reports/` or `pulls/`; `null` when there's none. */
+  readAgentOutput: (projectId: string, appId: string, agentId: string, path: string) =>
+    unwrap(commands.readAgentOutput(projectId, appId, agentId, path)),
+  /**
+   * Open PRs waiting on your review (requested or assigned) in every repo of DevSpace's
+   * clients with a GitHub `origin`, read with your own `gh`. Kept for 5 minutes; `refresh`
+   * reads again. A repo that can't be read says why in its `error`.
+   */
+  waitingPullRequests: (refresh: boolean) => unwrap(commands.waitingPullRequests(refresh)),
+  /**
+   * Asks Claude about a suggested comment: one turn of the chat in the App's data folder at
+   * `chatPath` (`chats/…/<id>.json`), read-only, with the runner's guardrails. Resolves once
+   * the question is saved and Claude has started; the answer streams to `onEvent` (`text`
+   * deltas, then `done` or `error`). Refused while the chat has a turn going.
+   */
+  appChatSend: (
+    projectId: string,
+    appId: string,
+    agentId: string,
+    chatPath: string,
+    context: ChatContext,
+    message: string,
+    onEvent: (event: ChatEvent) => void,
+  ) => {
+    const channel = new Channel<ChatEvent>();
+    channel.onmessage = onEvent;
+    return unwrap(
+      commands.appChatSend(projectId, appId, agentId, chatPath, context, message, channel),
+    );
+  },
+  /** Stops the chat's turn; `false` when none was going. */
+  appChatStop: (projectId: string, appId: string, chatPath: string) =>
+    unwrap(commands.appChatStop(projectId, appId, chatPath)),
 };
 
 // Commands return the serialized shapes; name them plainly for the UI.
@@ -568,6 +631,14 @@ export type ActiveRun = ActiveRun_Serialize;
 export type AccountState = AccountState_Serialize;
 export type ComingUp = ComingUp_Serialize;
 export type WeekSummary = WeekSummary_Serialize;
+export type AppSummary = AppSummary_Serialize;
+export type { AppAgent, AppTool, AppFileText, AppFileSaved, AppFileEntry } from "./bindings";
+export type WaitingPulls = WaitingPulls_Serialize;
+export type WaitingRepo = WaitingRepo_Serialize;
+export type WaitingPull = WaitingPull_Serialize;
+export type ChatContext = ChatContext_Deserialize;
+export type { ChatEvent };
+export type { PullReason } from "./bindings";
 export type {
   AppError,
   DeletedAgent,

@@ -519,6 +519,9 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
         Some(Workspace::Ticket) => {
             "A fresh worktree on its own branch, `agent/<id>/<KEY>`, in DevSpace's data folder. It may commit there; nothing is ever pushed.".to_string()
         }
+        Some(Workspace::PullRequest) => {
+            "A detached worktree at the pull request's head, in DevSpace's data folder, with the PR, its threads and its diff read for it (it can read them, not change them). Anything changed in the worktree is reset after the run; nothing is ever pushed or posted.".to_string()
+        }
         _ => "A fresh, detached worktree of the default branch, in DevSpace's data folder. Edit and Write in it are denied.".to_string(),
     };
     vec![

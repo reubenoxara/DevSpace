@@ -1,0 +1,7 @@
+{
+  "name": "Code review",
+  "description": "Review a ticket's pull request, go through the suggested comments on the diff, and post the ones you approve as a draft review.",
+  "icon": "git-pull-request",
+  "agents": ["code-review"],
+  "tools": ["code-review/post-review", "code-review/submit-review"]
+}

@@ -40,6 +40,8 @@ pub const MODEL_KEY: &str = "MODEL";
 pub const EFFORT_KEY: &str = "EFFORT";
 pub const ADDED_KEY: &str = "ADDED";
 pub const FAILOVER_KEY: &str = "FAILOVER";
+/// `1` on the one account runs use when nothing names one.
+pub const DEFAULT_KEY: &str = "DEFAULT";
 /// The efforts Claude Code's `--effort` takes, as the agent settings form
 /// offers them.
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -77,6 +79,9 @@ pub struct Account {
     /// YYYY-MM-DD.
     pub added: Option<String>,
     pub failover: bool,
+    /// The account runs use when neither the run, the agent nor the client
+    /// names one (Settings › Claude accounts).
+    pub is_default: bool,
 }
 
 impl std::fmt::Debug for Account {
@@ -88,6 +93,7 @@ impl std::fmt::Debug for Account {
             .field("effort", &self.effort)
             .field("added", &self.added)
             .field("failover", &self.failover)
+            .field("is_default", &self.is_default)
             .finish()
     }
 }
@@ -108,6 +114,7 @@ impl Account {
             added: get(ADDED_KEY).filter(|d| parse_date(d).is_some()),
             // On unless it says otherwise.
             failover: get(FAILOVER_KEY).is_none_or(|v| v != "0"),
+            is_default: get(DEFAULT_KEY).is_some_and(|v| v == "1"),
             name,
         }
     }
@@ -146,6 +153,8 @@ pub struct ClaudeAccount {
     pub expired: bool,
     /// A queued run may move onto it when fail-over is on.
     pub failover: bool,
+    /// Runs use it when nothing else names an account.
+    pub is_default: bool,
     pub token_set: bool,
     /// `••••` and the token's last four characters.
     pub token_hint: Option<String>,
@@ -178,7 +187,6 @@ pub struct ModelChoice {
     pub label: String,
 }
 
-/// `MODELS` for the UI.
 /// A model's name from `MODELS`, else the model as it was saved.
 pub fn model_label(model: &str) -> String {
     MODELS
@@ -199,6 +207,7 @@ fn check_account_name(name: &str) -> ClientsResult<()> {
     Ok(())
 }
 
+/// `MODELS` for the UI.
 pub fn model_choices() -> Vec<ModelChoice> {
     MODELS
         .iter()
@@ -315,6 +324,36 @@ impl Store {
             .collect()
     }
 
+    /// The account runs use when nothing names one, if one is set.
+    pub fn default_account(&self) -> Option<Account> {
+        self.accounts().ok()?.into_iter().find(|a| a.is_default)
+    }
+
+    /// Makes `name` the default account (`None` for Claude Code's own
+    /// login): `DEFAULT=1` on its file, and off on every other.
+    pub fn set_default_account(&self, name: Option<&str>) -> ClientsResult<Option<String>> {
+        let chosen = match name.map(str::trim).filter(|n| !n.is_empty()) {
+            None => None,
+            Some(n) => Some(
+                self.find_account(n)
+                    .ok_or_else(|| ClientsError::NotFound(format!("Claude account called {n}")))?,
+            ),
+        };
+        for n in self.account_names() {
+            let path = self.account_path(&n);
+            let mut file = Self::read_file(&path)?;
+            let on = chosen.as_deref() == Some(n.as_str());
+            let was = values_of(&file)
+                .get(DEFAULT_KEY)
+                .is_some_and(|v| v.trim() == "1");
+            if on != was {
+                file.set(DEFAULT_KEY, if on { "1" } else { "0" })?;
+                envfile::write_atomic(&path, &file.render(), 0o600)?;
+            }
+        }
+        Ok(chosen)
+    }
+
     /// The clients and repos whose own settings name `account`.
     fn account_users(&self, account: &str) -> Vec<String> {
         let names_it = |path: &Path| {
@@ -355,6 +394,7 @@ impl Store {
             expires_soon: days.is_some_and(|d| d <= EXPIRY_WARNING_DAYS),
             expired: days.is_some_and(|d| d < 0),
             failover: account.failover,
+            is_default: account.is_default,
             token_set: account.token.is_some(),
             token_hint: account
                 .token

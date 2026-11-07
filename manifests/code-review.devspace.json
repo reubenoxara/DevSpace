@@ -55,6 +55,76 @@
       ]
     },
     {
+      "id": "post-review",
+      "name": "Create draft review",
+      "kind": "script",
+      "description": "Creates a pending review on the PR from a review file the code review App writes: the comments you approved, replies under existing threads and the review's text. Checks nothing mentions Claude, Anthropic or AI first.",
+      "publishes": true,
+      "confirm": "Creates a pending review on the PR with the comments you approved. Only you can see it until you submit it on GitHub.",
+      "command": ["node", "post-review.ts", "{review}"],
+      "params": [
+        {
+          "name": "review",
+          "type": "file",
+          "label": "Review",
+          "required": true
+        }
+      ],
+      "env": [
+        {
+          "name": "DRY_RUN",
+          "type": "boolean",
+          "label": "Dry run",
+          "description": "Show what would be posted, post nothing."
+        }
+      ]
+    },
+    {
+      "id": "submit-review",
+      "name": "Submit review",
+      "kind": "script",
+      "description": "Submits a draft review created by Create draft review, from the result file it wrote, as a comment, an approval or a request for changes. Checks the draft is still pending and its text mentions nothing of Claude, Anthropic or AI first.",
+      "publishes": true,
+      "confirm": "Submits your draft review on GitHub. Everyone on the PR will see it.",
+      "command": ["node", "submit-review.ts", "{result}", "{event}"],
+      "params": [
+        {
+          "name": "result",
+          "type": "file",
+          "label": "Draft review",
+          "required": true
+        },
+        {
+          "name": "event",
+          "type": "enum",
+          "label": "Submit as",
+          "required": true,
+          "options": [
+            {
+              "value": "COMMENT",
+              "label": "Comment"
+            },
+            {
+              "value": "APPROVE",
+              "label": "Approve"
+            },
+            {
+              "value": "REQUEST_CHANGES",
+              "label": "Request changes"
+            }
+          ]
+        }
+      ],
+      "env": [
+        {
+          "name": "DRY_RUN",
+          "type": "boolean",
+          "label": "Dry run",
+          "description": "Show what would be submitted, submit nothing."
+        }
+      ]
+    },
+    {
       "id": "login",
       "name": "Log in a Claude account",
       "kind": "script",

@@ -23,6 +23,12 @@
       "repo": "mattpocock/skills",
       "path": ".",
       "commit": "4ae2317ddb22b046e26455e4f9c9b3aaaf62212d"
+    },
+    {
+      "name": "agent-skills",
+      "repo": "addyosmani/agent-skills",
+      "path": ".",
+      "commit": "301b02b12bff98e4688e6984af6556802322bbde"
     }
   ]
 }

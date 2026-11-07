@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { NavLink } from "react-router";
 import {
   Activity,
@@ -5,16 +6,20 @@ import {
   Boxes,
   CalendarClock,
   House,
+  LayoutGrid,
   Settings,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
+import { AppIcon } from "@/apps/kit/icons";
+import { useApps } from "@/apps/kit/queries";
 import { useNeedsYouCount } from "@/features/home/queries";
 import { useAppInfo } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
   { to: "/", label: "Home", icon: House },
+  { to: "/apps", label: "Apps", icon: LayoutGrid },
   { to: "/tools", label: "Scripts", icon: Boxes },
   { to: "/agents", label: "Agents", icon: Bot },
   { to: "/pipelines", label: "Pipelines", icon: Workflow },
@@ -25,6 +30,7 @@ const NAV: { to: string; label: string; icon: LucideIcon }[] = [
 export function Sidebar() {
   const { data: info } = useAppInfo();
   const needsYou = useNeedsYouCount();
+  const apps = useApps().data ?? [];
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-bg-subtle select-none">
@@ -38,7 +44,26 @@ export function Sidebar() {
 
       <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5 px-2">
         {NAV.map((item) => (
-          <SidebarLink key={item.to} {...item} count={item.to === "/" ? needsYou : 0} />
+          <Fragment key={item.to}>
+            <SidebarLink {...item} count={item.to === "/" ? needsYou : 0} />
+            {/* Each App beneath Apps. */}
+            {item.to === "/apps" &&
+              apps.map((app) => (
+                <NavLink
+                  key={`${app.projectId}/${app.id}`}
+                  to={`/apps/${encodeURIComponent(app.id)}`}
+                  className={({ isActive }) =>
+                    cn(
+                      "focus-ring flex h-7 items-center gap-2.5 rounded-sm pr-2 pl-8 text-[13px] text-fg-muted transition-colors hover:bg-bg-hover hover:text-fg",
+                      isActive && "bg-bg-hover font-medium text-fg",
+                    )
+                  }
+                >
+                  <AppIcon name={app.icon} />
+                  <span className="truncate">{app.name}</span>
+                </NavLink>
+              ))}
+          </Fragment>
         ))}
       </nav>
 
@@ -67,7 +92,7 @@ function SidebarLink({
   return (
     <NavLink
       to={to}
-      end={to === "/"}
+      end={to === "/" || to === "/apps"}
       className={({ isActive }) =>
         cn(
           "focus-ring flex h-8 items-center gap-2.5 rounded-sm px-2 text-sm text-fg-muted transition-colors hover:bg-bg-hover hover:text-fg",

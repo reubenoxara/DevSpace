@@ -146,7 +146,8 @@ pub struct Run {
     /// succeed with a report that says it couldn't finish its work.
     pub report_status: Option<String>,
     /// The Claude account an agent run used (its slot): the one it was
-    /// started on, or the one fail-over moved it to. `None` for scripts.
+    /// started on, or the one fail-over moved it to. `None` for scripts and
+    /// for runs on Claude Code's own login.
     pub account: Option<String>,
 }
 
@@ -279,7 +280,10 @@ fn row_to_run(row: &Row) -> rusqlite::Result<Run> {
         ended_at: row.get(16)?,
         schedule_id: row.get(17)?,
         report_status: None,
-        account: row.get(18)?,
+        // `default` is the queue's name for no account: none to show.
+        account: row
+            .get::<_, Option<String>>(18)?
+            .filter(|a| a != crate::runs::slots::DEFAULT_ACCOUNT),
     })
     .map(|mut run| {
         run.report_status = report_status(&run.log_path);

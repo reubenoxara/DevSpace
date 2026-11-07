@@ -2,7 +2,7 @@
 //   vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 //   beforeEach(resetIpc);
 // then set responses with `ipc.listProjects.mockResolvedValue(…)`, and push run
-// output or status with `emitRunEvent(…)`.
+// output or status with `emitRunEvent(…)`, and a chat's answer with `emitChatEvent(…)`.
 import { vi } from "vitest";
 import { makeHome } from "./fixtures";
 import type {
@@ -80,6 +80,13 @@ import type {
   ImportChoice,
   ImportPlan,
   ImportResult,
+  AppSummary,
+  AppFileEntry,
+  AppFileSaved,
+  AppFileText,
+  WaitingPulls,
+  ChatContext,
+  ChatEvent,
 } from "@/lib/ipc";
 
 export { IpcError } from "@/lib/ipc-error";
@@ -235,6 +242,7 @@ export const ipc = {
   renameClaudeAccount: vi.fn<(name: string, to: string) => Promise<ClaudeAccount>>(),
   removeClaudeAccount: vi.fn<(name: string) => Promise<null>>(),
   setClaudeFailover: vi.fn<(on: boolean) => Promise<boolean>>(),
+  setClaudeDefaultAccount: vi.fn<(name: string | null) => Promise<ClaudeAccountList>>(),
   connectorLibrary: vi.fn<(projectId: string) => Promise<ConnectorInfo[]>>(),
   testConnector:
     vi.fn<(projectId: string, service: ConnectorServiceId, client: string) => Promise<string>>(),
@@ -298,6 +306,48 @@ export const ipc = {
   homeSummary: vi.fn<() => Promise<HomeSummary>>(),
   markRunSeen: vi.fn<(id: string) => Promise<boolean>>(),
   markRefusalsSeen: vi.fn<(id: string) => Promise<boolean>>(),
+  listApps: vi.fn<() => Promise<AppSummary[]>>(),
+  readAppFile:
+    vi.fn<(projectId: string, appId: string, path: string) => Promise<AppFileText | null>>(),
+  writeAppFile:
+    vi.fn<
+      (
+        projectId: string,
+        appId: string,
+        path: string,
+        text: string,
+        version: string | null,
+      ) => Promise<AppFileSaved>
+    >(),
+  listAppFiles: vi.fn<(projectId: string, appId: string, dir: string) => Promise<AppFileEntry[]>>(),
+  appFilePath: vi.fn<(projectId: string, appId: string, path: string) => Promise<string>>(),
+  listAgentOutputs:
+    vi.fn<
+      (projectId: string, appId: string, agentId: string, dir: string) => Promise<AppFileEntry[]>
+    >(),
+  readAgentOutput:
+    vi.fn<
+      (
+        projectId: string,
+        appId: string,
+        agentId: string,
+        path: string,
+      ) => Promise<AppFileText | null>
+    >(),
+  waitingPullRequests: vi.fn<(refresh: boolean) => Promise<WaitingPulls>>(),
+  appChatSend:
+    vi.fn<
+      (
+        projectId: string,
+        appId: string,
+        agentId: string,
+        chatPath: string,
+        context: ChatContext,
+        message: string,
+        onEvent: (event: ChatEvent) => void,
+      ) => Promise<null>
+    >(),
+  appChatStop: vi.fn<(projectId: string, appId: string, chatPath: string) => Promise<boolean>>(),
 };
 
 export const appInfo: AppInfo = {
@@ -321,9 +371,17 @@ export function emitNavigate(path: string) {
   for (const go of navigateListeners) go(path);
 }
 
+const chatListeners = new Map<string, (e: ChatEvent) => void>();
+
+/** Sends an event to the chat at `chatPath` (the turn `appChatSend` last started there). */
+export function emitChatEvent(chatPath: string, event: ChatEvent) {
+  chatListeners.get(chatPath)?.(event);
+}
+
 /** Resets every mock to an empty app: no workspaces, projects or runs. */
 export function resetIpc() {
   listeners.clear();
+  chatListeners.clear();
   navigateListeners.clear();
   ipc.appInfo.mockReset().mockResolvedValue(appInfo);
   ipc.listWorkspaces.mockReset().mockResolvedValue([]);
@@ -450,6 +508,7 @@ export function resetIpc() {
   ipc.renameClaudeAccount.mockReset();
   ipc.removeClaudeAccount.mockReset().mockResolvedValue(null);
   ipc.setClaudeFailover.mockReset().mockImplementation((on) => Promise.resolve(on));
+  ipc.setClaudeDefaultAccount.mockReset();
   ipc.connectorLibrary.mockReset().mockResolvedValue([]);
   ipc.testConnector.mockReset();
   ipc.pluginLibrary.mockReset().mockResolvedValue({
@@ -519,4 +578,29 @@ export function resetIpc() {
   ipc.homeSummary.mockReset().mockResolvedValue(makeHome());
   ipc.markRunSeen.mockReset().mockResolvedValue(false);
   ipc.markRefusalsSeen.mockReset().mockResolvedValue(false);
+  // No Apps; an App's data folder and its agents' outputs are empty.
+  ipc.listApps.mockReset().mockResolvedValue([]);
+  ipc.readAppFile.mockReset().mockResolvedValue(null);
+  ipc.writeAppFile
+    .mockReset()
+    .mockImplementation((_project, appId, path) =>
+      Promise.resolve({ version: "v1", absPath: `/apps/${appId}/out/${path}` }),
+    );
+  ipc.listAppFiles.mockReset().mockResolvedValue([]);
+  ipc.appFilePath
+    .mockReset()
+    .mockImplementation((_project, appId, path) => Promise.resolve(`/apps/${appId}/out/${path}`));
+  ipc.listAgentOutputs.mockReset().mockResolvedValue([]);
+  ipc.readAgentOutput.mockReset().mockResolvedValue(null);
+  ipc.waitingPullRequests
+    .mockReset()
+    .mockResolvedValue({ repos: [], fetchedAt: "2026-11-07T09:00:00Z" });
+  // A chat turn starts and waits for `emitChatEvent`.
+  ipc.appChatSend
+    .mockReset()
+    .mockImplementation((_project, _app, _agent, chatPath, _context, _message, onEvent) => {
+      chatListeners.set(chatPath, onEvent);
+      return Promise.resolve(null);
+    });
+  ipc.appChatStop.mockReset().mockResolvedValue(true);
 }

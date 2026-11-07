@@ -96,7 +96,8 @@ pub fn resume(conn: &Connection, account: &str) -> rusqlite::Result<()> {
 
 /// The slot of a run of `tool`: for agents, the Claude account named by
 /// its `CLAUDE_ACCOUNT` input, else by a runner agent's `agent.json`, else
-/// by the client's settings, else `default`; scripts get none and never wait.
+/// by the client's settings, else (runner agents) DevSpace's default
+/// account, else `default`; scripts get none and never wait.
 /// Agent mode picks its account in the same order.
 pub fn account_for(
     project: &crate::manifest::Project,
@@ -140,10 +141,26 @@ pub fn account_for(
             .ok()?
             .account
     };
+    // As agent mode chooses it: the run's, the agent's, the client's, else
+    // DevSpace's default account, else Claude Code's own login.
+    // Only runner agents use DevSpace's default; hand-written ones log in
+    // their own way.
+    let runner_agent = matches!(
+        tool.command.get(1),
+        Some(crate::manifest::types::CommandPart::Arg(mode)) if mode == crate::agents::AGENT_ARG
+    );
+    let from_default = || {
+        runner_agent
+            .then(|| crate::clients::Store::user().default_account())
+            .flatten()
+            .map(|a| a.name)
+    };
     Some(
         named
             .or_else(from_agent)
             .or_else(from_client)
+            .filter(|a| !a.eq_ignore_ascii_case(DEFAULT_ACCOUNT))
+            .or_else(from_default)
             .unwrap_or_else(|| DEFAULT_ACCOUNT.to_string()),
     )
 }

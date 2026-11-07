@@ -58,6 +58,12 @@ pub struct Manifest {
     /// runner, named after its folder.
     #[serde(default)]
     pub agents: Option<String>,
+    /// DevSpace's Apps, as a glob of `app.json` files relative to `root`,
+    /// e.g. `../apps/*/app.json`: each names an App (its UI is built into
+    /// DevSpace), the runner agents of this project it runs and the tools it
+    /// uses, and keeps its data in its folder's `out/`.
+    #[serde(default)]
+    pub apps: Option<String>,
     /// A folder of pipelines, one `<id>.json` each, relative to `root`, e.g.
     /// `../pipelines`. New pipelines go in the folder of the first project
     /// (by id) that has one.

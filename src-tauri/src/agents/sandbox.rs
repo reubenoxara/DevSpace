@@ -13,19 +13,9 @@ use std::path::{Path, PathBuf};
 /// The `sandbox-exec` binary, part of macOS.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-/// Login folders under the home folder no command may read.
-const HOME_SECRETS: &[&str] = &[
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".config/gh",
-    ".claude",
-    ".pi/agent/auth.json",
-    ".docker",
-    ".kube",
-    ".netrc",
-    "Library/Keychains",
-];
+/// Login folders under the home folder no command may read: the same list
+/// every agent's deny list carries.
+use super::run::HOME_SECRETS;
 
 /// A string quoted for a sandbox profile.
 fn quote(s: &str) -> String {
@@ -83,11 +73,12 @@ fn real(p: &Path) -> String {
 /// network; no keychain.
 pub fn profile(deny: &[String], writable: &[PathBuf], home: &Path) -> String {
     let mut unreadable: Vec<String> = deny.to_vec();
-    unreadable.extend(
-        HOME_SECRETS
-            .iter()
-            .map(|s| home.join(s).to_string_lossy().into_owned()),
-    );
+    for s in HOME_SECRETS {
+        let p = home.join(s).to_string_lossy().into_owned();
+        if !unreadable.contains(&p) {
+            unreadable.push(p);
+        }
+    }
     let rule = |p: &str| {
         if is_glob(p) {
             let dir = literal_dir(p);

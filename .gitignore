@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# An App's data (review decisions, notes) holds client data: never in git.
+apps/*/out/

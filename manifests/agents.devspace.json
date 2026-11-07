@@ -5,6 +5,7 @@
   "name": "Agents",
   "description": "DevSpace's own agents, run by its runner with every guardrail: tickets fetched for them, a worktree, the sandbox, no MCP or web.",
   "agents": "*/agent.json",
+  "apps": "../apps/*/app.json",
   "pipelines": "../pipelines",
   "clients": ["../../Agents/jira-pickup/clients/*.env"],
   "configFiles": [

@@ -84,5 +84,7 @@ describe("scrubbing a large session", () => {
     // jsdom is several times slower than the app's WebKit view; this only
     // catches a redraw that has become far too slow.
     expect(median).toBeLessThan(250);
-  });
+    // Building and scrubbing the large session takes a few seconds, more with
+    // every test file running beside it; the median above is the real check.
+  }, 30_000);
 });

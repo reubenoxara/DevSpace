@@ -88,6 +88,18 @@ pub fn remove_claude_account(app: AppHandle, name: String) -> AppResult<()> {
     Ok(())
 }
 
+/// Makes `name` the account runner agents and chats use when nothing names
+/// one; `null` goes back to Claude Code's own login.
+#[tauri::command]
+#[specta::specta]
+pub fn set_claude_default_account(
+    app: AppHandle,
+    name: Option<String>,
+) -> AppResult<ClaudeAccountList> {
+    store(&app).set_default_account(name.as_deref())?;
+    list_claude_accounts(app)
+}
+
 /// Turns fail-over on or off: whether a queued runner agent run on a paused
 /// account moves to another account that has room.
 #[tauri::command]

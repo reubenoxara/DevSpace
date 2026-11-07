@@ -108,6 +108,7 @@ const WORKSPACE_DETAIL: Record<AgentDef["workspace"], string> = {
   none: "No repository",
   readOnly: "Read-only worktree",
   ticket: "Its own branch",
+  pullRequest: "A pull request",
 };
 
 /** A sub-agent's `tools:` from its front matter; `null` when it has every tool. */

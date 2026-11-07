@@ -51,7 +51,11 @@ export function useRescanProjects() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ipc.rescanProjects,
-    onSuccess: (projects) => client.setQueryData(queryKeys.projects, projects),
+    onSuccess: (projects) => {
+      client.setQueryData(queryKeys.projects, projects);
+      // Apps are found by the same scan.
+      void client.invalidateQueries({ queryKey: [...queryKeys.projects, "apps"] });
+    },
   });
 }
 

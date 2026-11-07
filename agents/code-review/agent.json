@@ -1,0 +1,29 @@
+{
+  "name": "Code review",
+  "description": "Reads a ticket's pull request and writes a private report with a verdict and suggested review comments. Posts nothing.",
+  "workspace": "pullRequest",
+  "context": { "ticket": true, "images": true },
+  "inputs": [
+    {
+      "name": "notes",
+      "label": "Discussed notes",
+      "kind": "file",
+      "description": "What you've agreed with the developer about this PR. They settle the points they cover. The code review App fills this in."
+    }
+  ],
+  "permissions": "readOnly",
+  "plugins": [
+    { "name": "mattpocock-skills", "only": ["skills/code-review"] },
+    {
+      "name": "agent-skills",
+      "only": [
+        "skills/code-review-and-quality",
+        "skills/security-and-hardening",
+        "skills/performance-optimization"
+      ]
+    }
+  ],
+  "onlyNamedSubagents": true,
+  "maxTurns": 80,
+  "reportFields": ["status", "verdict"]
+}

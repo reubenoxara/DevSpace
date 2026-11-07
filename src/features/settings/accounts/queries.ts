@@ -60,6 +60,15 @@ export function useRemoveClaudeAccount() {
   });
 }
 
+/** The account runs and chats use when nothing names one; `null` for Claude Code's own login. */
+export function useSetClaudeDefaultAccount() {
+  const refresh = useRefresh(false);
+  return useMutation({
+    mutationFn: (name: string | null) => ipc.setClaudeDefaultAccount(name),
+    onSuccess: refresh,
+  });
+}
+
 export function useSetClaudeFailover() {
   const refresh = useRefresh(false);
   return useMutation({

@@ -47,10 +47,13 @@ import {
   useRemoveClaudeAccount,
   useRenameClaudeAccount,
   useSaveClaudeAccount,
+  useSetClaudeDefaultAccount,
   useSetClaudeFailover,
 } from "./queries";
 
 const DEFAULT = "__default__";
+/** The default-account choice for Claude Code's own login. */
+const OWN_LOGIN = "__own_login__";
 const DESCRIPTION = (
   <>
     Your Claude subscriptions, each with a year-long token from{" "}
@@ -107,6 +110,7 @@ type Open = { kind: "edit" | "rename" | "remove"; account: ClaudeAccount } | nul
 function ClaudeAccounts({ onAdd }: { onAdd: () => void }) {
   const list = useClaudeAccounts();
   const failover = useSetClaudeFailover();
+  const setDefault = useSetClaudeDefaultAccount();
   const [open, setOpen] = useState<Open>(null);
   const close = (o: boolean) => {
     if (!o) setOpen(null);
@@ -117,9 +121,44 @@ function ClaudeAccounts({ onAdd }: { onAdd: () => void }) {
     return <p className="text-sm text-error">Couldn't read the accounts: {list.error.message}</p>;
   }
   const { accounts, models, efforts, displayDir } = list.data;
+  const chosenDefault = accounts.find((a) => a.isDefault)?.name ?? OWN_LOGIN;
 
   return (
     <div className="flex flex-col gap-4">
+      {accounts.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="claude-default-account">Default account</Label>
+          <Select
+            value={chosenDefault}
+            disabled={setDefault.isPending}
+            onValueChange={(v) =>
+              setDefault.mutate(v === OWN_LOGIN ? null : v, {
+                onError: (err) =>
+                  toast("Couldn't change the default account", {
+                    description: err.message,
+                    variant: "error",
+                  }),
+              })
+            }
+          >
+            <SelectTrigger id="claude-default-account" className="w-72">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={OWN_LOGIN}>Claude Code&apos;s own login</SelectItem>
+              {accounts.map((a) => (
+                <SelectItem key={a.name} value={a.name}>
+                  <span className="font-mono">{a.name}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <span className="text-xs text-fg-muted">
+            Runner agents and Ask about a comment use it when neither the run, the agent nor the
+            client names an account.
+          </span>
+        </div>
+      )}
       <div className="flex items-start gap-3">
         <Switch
           id="claude-failover"
@@ -212,6 +251,7 @@ function AccountRow({
       <TableCell>
         <div className="flex items-center gap-2">
           <span className="font-mono text-fg">{a.name}</span>
+          {a.isDefault && <Badge>Default</Badge>}
           {a.pausedUntil && (
             <Badge variant="warning" title={formatDateTime(a.pausedUntil)}>
               Paused until {formatClock(a.pausedUntil)}

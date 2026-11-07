@@ -19,6 +19,7 @@ function account(overrides: Partial<ClaudeAccount> = {}): ClaudeAccount {
     expiresSoon: false,
     expired: false,
     failover: true,
+    isDefault: false,
     tokenSet: true,
     tokenHint: "••••wxyz",
     pausedUntil: null,
@@ -126,6 +127,32 @@ describe("Settings › Claude accounts", () => {
       effort: "",
       token: TOKEN,
     });
+  });
+
+  it("sets the default account, and marks it in the table", async () => {
+    const user = userEvent.setup();
+    list([account(), account({ name: "home", isDefault: true, version: "h1" })]);
+    ipc.setClaudeDefaultAccount.mockResolvedValue({
+      accounts: [account({ isDefault: true }), account({ name: "home", version: "h1" })],
+      failover: false,
+      models: [],
+      efforts: [],
+      displayDir: "~",
+    });
+    renderApp("/settings/claude-accounts");
+
+    const picker = await screen.findByRole("combobox", { name: "Default account" });
+    expect(picker).toHaveTextContent("home");
+    const table = screen.getByRole("table", { name: "Claude accounts" });
+    expect(within(table).getByRole("row", { name: "home" })).toHaveTextContent("Default");
+    expect(within(table).getByRole("row", { name: "work" })).not.toHaveTextContent("Default");
+
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "Claude Code's own login" }));
+    expect(ipc.setClaudeDefaultAccount).toHaveBeenCalledWith(null);
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: "work" }));
+    expect(ipc.setClaudeDefaultAccount).toHaveBeenLastCalledWith("work");
   });
 
   it("turns fail-over on, and an account's own switch off", async () => {

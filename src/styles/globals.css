@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Apps' pages live beside their app.json (apps/<id>/ui), outside src. */
+@source "../../apps/*/ui";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 

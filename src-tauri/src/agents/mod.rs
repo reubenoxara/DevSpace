@@ -13,9 +13,11 @@ pub mod connect;
 pub mod connectors;
 pub mod edit;
 pub mod evaluate;
+pub mod guard;
 pub mod lastrun;
 pub mod pi;
 pub mod plugins;
+pub mod pull;
 pub mod run;
 pub mod sandbox;
 pub mod tools;
@@ -32,6 +34,12 @@ use crate::manifest::types::{CommandPart, Manifest, Param, ParamType, Tool, Tool
 
 /// The binary argument for agent mode.
 pub const AGENT_ARG: &str = "__agent";
+
+/// Env inputs a pull request agent's tool has (`Workspace::PullRequest`):
+/// review the whole PR, not just the commits since the last review; and fold
+/// the notes into the existing report without reviewing again.
+pub const FULL_ENV: &str = "FULL";
+pub const REVISE_ENV: &str = "REVISE";
 
 /// Env inputs every runner agent's tool has: the Claude account, model and
 /// effort for one run, each empty for the agent's, account's or Claude
@@ -52,7 +60,8 @@ pub struct AgentDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant_of: Option<String>,
     /// Where it works: no repository, a read-only worktree of the client's
-    /// default branch, or a worktree on its own branch for the ticket.
+    /// default branch, a worktree on its own branch for the ticket, or a
+    /// detached worktree at a pull request's head (reviews).
     #[serde(default)]
     pub workspace: Workspace,
     /// What the runner fetches for it before it starts.
@@ -156,6 +165,10 @@ pub enum Workspace {
     #[default]
     ReadOnly,
     Ticket,
+    /// A detached worktree at a pull request's head, with the PR, its threads
+    /// and its diff fetched for the agent; the target names a ticket, a PR
+    /// (`pr456`) or both. Reset after every run.
+    PullRequest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
@@ -624,7 +637,8 @@ pub fn add_tools(
 
 fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
     let arg = |s: &str| CommandPart::Arg(s.to_string());
-    let needs_target = agent.def.context.ticket;
+    let pull_request = agent.def.workspace == Workspace::PullRequest;
+    let needs_target = agent.def.context.ticket || pull_request;
     let mut command = vec![
         arg(&exe.to_string_lossy()),
         arg(AGENT_ARG),
@@ -641,7 +655,15 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         ]));
     }
     let mut params = vec![param("client", ParamType::Client, "Client", true)];
-    if needs_target {
+    if pull_request {
+        let mut target = param("target", ParamType::String, "Ticket or PR", true);
+        target.placeholder = Some("ABC-123, pr456 or ABC-123 pr456".into());
+        target.description = Some(
+            "A ticket key (its open PR is found by the key in its title or branch), a PR as pr<n>, or both when the ticket has more than one open PR."
+                .into(),
+        );
+        params.push(target);
+    } else if needs_target {
         let mut target = param("target", ParamType::String, "Ticket", true);
         target.placeholder = Some("DE-3215".into());
         target.description = Some("The Jira ticket to work on.".into());
@@ -675,6 +697,15 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         "Fetch the ticket and prepare the worktree and settings, but don't start the agent.".into(),
     );
     let mut env = vec![dry];
+    if pull_request {
+        let mut full = param(FULL_ENV, ParamType::Boolean, "Full review", false);
+        full.description =
+            Some("Review the whole PR, not just the commits since the last review.".into());
+        let mut revise = param(REVISE_ENV, ParamType::Boolean, "Revise", false);
+        revise.description =
+            Some("Fold the notes into the existing report without reviewing again.".into());
+        env.extend([full, revise]);
+    }
     env.extend(claude_inputs(
         &crate::clients::Store::user().account_names(),
     ));
