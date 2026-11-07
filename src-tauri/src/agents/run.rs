@@ -611,6 +611,27 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
                     "Worktree kept from the run this one resumes, with its commits.".into(),
                 );
             } else {
+                // A fresh run starts again from origin, but an earlier run's
+                // commits (waiting for review or publishing, say) are kept
+                // on a branch of their own rather than lost.
+                if let Some(b) = &branch
+                    && wt.join(".git").exists()
+                    && r.current_branch(setup, &wt).as_deref() == Some(b.as_str())
+                    && !r.commits_since_base(setup, &wt).trim().is_empty()
+                {
+                    let kept = format!("{b}-kept-{}", chrono_stamp());
+                    match r.git(setup, &client, &["branch", &kept, b]) {
+                        Ok(()) => say(
+                            out,
+                            format!("The earlier run's commits are kept on {kept}."),
+                        ),
+                        Err(e) => {
+                            return Err(format!(
+                                "The worktree has an earlier run's commits that couldn't be kept ({e}), so it wasn't started again."
+                            ));
+                        }
+                    }
+                }
                 r.worktree(setup, &client, &wt, branch.as_deref())?;
             }
             // What later pipeline steps need from this run: the worktree, its
@@ -1011,6 +1032,26 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         if let Some(dir) = &setup.run_dir {
             let _ = keep_refusals(&refusals, dir);
         }
+    }
+    // The PR description the agent wrote beside its report, as the runner's
+    // own field: a later step publishes this file and no other, whatever the
+    // report says.
+    if let Some(dir) = &setup.run_dir
+        && let Ok(text) = fs::read_to_string(dir.join(RUN_FIELDS))
+        && let Ok(Value::Object(mut fields)) = serde_json::from_str::<Value>(&text)
+    {
+        let pr = report.with_extension("pr.md");
+        let plain = fs::symlink_metadata(&pr).is_ok_and(|m| m.file_type().is_file());
+        fields.insert(
+            "prFile".into(),
+            if plain {
+                pr.to_string_lossy().into_owned()
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+        let _ = keep_run_fields(&Value::Object(fields), dir);
     }
     // What the connectors did: Before reads, skipped services and the calls
     // made during the run.
@@ -3293,9 +3334,19 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "DE-1: fix");
 
-        // A fresh run (not resuming) starts again from origin.
+        // No PR description: prFile is the runner's, and empty.
+        let fields: Value =
+            serde_json::from_str(&fs::read_to_string(run_dir.join(RUN_FIELDS)).unwrap()).unwrap();
+        assert_eq!(fields["prFile"], "");
+
+        // A fresh run (not resuming) starts again from origin, keeping the
+        // earlier commits on a branch of their own.
         w.setup.resume = None;
-        run(&args(&w, Some("DE-1")), &w.setup, &mut Vec::new()).unwrap();
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        assert!(
+            String::from_utf8_lossy(&out).contains("commits are kept on agent/triage/DE-1-kept-")
+        );
         let log = Command::new("git")
             .arg("-C")
             .arg(&wt)
@@ -3303,6 +3354,18 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             .output()
             .unwrap();
         assert_ne!(String::from_utf8_lossy(&log.stdout).trim(), "DE-1: fix");
+        let kept = Command::new("git")
+            .arg("-C")
+            .arg(&wt)
+            .args([
+                "log",
+                "--format=%s",
+                "-1",
+                "--branches=agent/triage/DE-1-kept-*",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&kept.stdout).trim(), "DE-1: fix");
     }
 
     #[test]

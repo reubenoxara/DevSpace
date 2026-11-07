@@ -166,25 +166,40 @@ pub fn schedule_last_run(
     }
 }
 
-/// The fields of the step's latest successful run in this pipeline.
+/// The fields of the step's latest successful run in this pipeline whose
+/// pipeline run had the same values for every input given here, so one
+/// lane's output never fills in another's (DE-2's worktree for DE-1).
 fn last_fields(
     conn: &Connection,
     pipeline_id: &str,
     step_id: &str,
+    inputs: &BTreeMap<String, String>,
 ) -> rusqlite::Result<Option<super::Fields>> {
-    use rusqlite::OptionalExtension;
-    let run_id: Option<String> = conn
-        .query_row(
-            "SELECT s.run_id FROM pipeline_steps s JOIN pipeline_runs r ON r.id = s.pipeline_run_id
-             WHERE r.pipeline_id = ?1 AND s.step_id = ?2 AND s.status = 'succeeded' AND s.run_id IS NOT NULL
-             ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
-            params![pipeline_id, step_id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(run_id
-        .and_then(|id| crate::runs::get(conn, &id).ok().flatten())
-        .map(|run| super::fields_of(&run)))
+    let mut stmt = conn.prepare(
+        "SELECT s.run_id, r.inputs FROM pipeline_steps s JOIN pipeline_runs r ON r.id = s.pipeline_run_id
+         WHERE r.pipeline_id = ?1 AND s.step_id = ?2 AND s.status = 'succeeded' AND s.run_id IS NOT NULL
+         ORDER BY r.created_at DESC, r.id DESC",
+    )?;
+    let rows = stmt.query_map(params![pipeline_id, step_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (run_id, ran_with) = row?;
+        let ran_with: BTreeMap<String, String> =
+            serde_json::from_str(&ran_with).unwrap_or_default();
+        let same = inputs
+            .iter()
+            .filter(|(_, v)| !v.trim().is_empty())
+            .all(|(k, v)| {
+                ran_with
+                    .get(k)
+                    .is_some_and(|r| r.trim().eq_ignore_ascii_case(v.trim()))
+            });
+        if same {
+            return Ok(crate::runs::get(conn, &run_id)?.map(|run| super::fields_of(&run)));
+        }
+    }
+    Ok(None)
 }
 
 /// `text` with every earlier step's `{<step>.<field>}` filled in from
@@ -203,7 +218,7 @@ fn fill_earlier(text: &str, fields: &BTreeMap<String, super::Fields>) -> Result<
         match inner.split_once('.') {
             Some((step, field)) if step != "inputs" && !inner.contains(char::is_whitespace) => {
                 let value = fields.get(step).and_then(|f| f.get(field)).ok_or_else(|| {
-                    format!("{{{inner}}} has no earlier value: run the whole pipeline once first.")
+                    format!("{{{inner}}} has no earlier value for these inputs: run the whole pipeline with them first.")
                 })?;
                 out.push_str(value);
             }
@@ -242,7 +257,7 @@ pub fn start_step_only(
         .ok_or_else(|| AppError::NotFound(format!("step {step_id}")))?;
     let mut fields = BTreeMap::new();
     for earlier in super::ancestors(&p.def, step_id) {
-        if let Some(f) = last_fields(conn, id, earlier)? {
+        if let Some(f) = last_fields(conn, id, earlier, inputs)? {
             fields.insert(earlier.to_string(), f);
         }
     }
@@ -293,6 +308,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn takes_earlier_fields_only_from_a_run_with_the_same_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&dir.path().join("t.db")).unwrap();
+        let def = PipelineDef {
+            name: "P".into(),
+            description: None,
+            inputs: vec![],
+            steps: vec![super::super::tests::step("pickup", &[], &[])],
+        };
+        for (ticket, wt) in [("DE-1", "/wt/one"), ("DE-2", "/wt/two")] {
+            let run_dir = dir.path().join(ticket);
+            std::fs::create_dir_all(&run_dir).unwrap();
+            std::fs::write(
+                run_dir.join(crate::agents::run::RUN_FIELDS),
+                format!(r#"{{"worktree":"{wt}"}}"#),
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO runs (id, tool_id, trigger, status, inputs_json, log_path)
+                 VALUES (?1, 't', 'manual', 'succeeded', '{}', ?2)",
+                params![
+                    format!("run-{ticket}"),
+                    run_dir.join("output.log").to_string_lossy()
+                ],
+            )
+            .unwrap();
+            let id = super::super::create_run(
+                &conn,
+                "pick",
+                &def,
+                &BTreeMap::from([("ticket".to_string(), ticket.to_string())]),
+                None,
+            )
+            .unwrap();
+            super::super::set_step(
+                &conn,
+                &id,
+                "pickup",
+                super::super::StepStatus::Succeeded,
+                Some(&format!("run-{ticket}")),
+                None,
+            )
+            .unwrap();
+        }
+        let for_ticket = |t: &str| {
+            last_fields(
+                &conn,
+                "pick",
+                "pickup",
+                &BTreeMap::from([("ticket".to_string(), t.to_string())]),
+            )
+            .unwrap()
+            .and_then(|f| f.get("worktree").cloned())
+        };
+        // DE-2 ran last, but DE-1 gets its own worktree.
+        assert_eq!(for_ticket("de-1").as_deref(), Some("/wt/one"));
+        assert_eq!(for_ticket("DE-2").as_deref(), Some("/wt/two"));
+        assert_eq!(for_ticket("DE-3"), None);
+    }
+
+    #[test]
     fn fills_in_earlier_steps_and_keeps_the_runs_inputs() {
         let fields = BTreeMap::from([(
             "triage".to_string(),
@@ -305,7 +381,7 @@ mod tests {
         assert!(
             fill_earlier("{review.verdict}", &fields)
                 .unwrap_err()
-                .contains("run the whole pipeline once first")
+                .contains("run the whole pipeline with them first")
         );
     }
 }

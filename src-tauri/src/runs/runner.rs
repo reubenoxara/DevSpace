@@ -132,6 +132,11 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
             said.clear();
             continue;
         }
+        // A run holding the key may have died without ending: reconciling
+        // marks it lost, so this one doesn't wait for it for ever.
+        if matches!(decision, super::slots::Decision::Held { .. }) {
+            let _ = super::reconcile(&conn);
+        }
         let message = decision.describe();
         if message != said {
             let _ = write!(log, "\x1b[2m{message}\x1b[0m\r\n");

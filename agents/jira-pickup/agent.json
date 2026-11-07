@@ -8,6 +8,6 @@
   "plugins": [{ "name": "mattpocock-skills", "only": ["skills/tdd", "skills/diagnosing-bugs", "skills/code-review", "skills/pr"] }],
   "onlyNamedSubagents": true,
   "maxTurns": 80,
-  "reportFields": ["outcome", "remoteBranch", "commits", "prTitle", "prFile"],
+  "reportFields": ["outcome", "remoteBranch", "commits", "prTitle"],
   "concurrency": { "key": "{client}/{target}" }
 }

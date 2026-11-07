@@ -581,11 +581,10 @@ pub fn lines_for(def: &super::AgentDef, client: &Client) -> Vec<ConnectorLine> {
             ),
             Service::Github => (
                 false,
-                client.repo_dir.as_ref().map(|d| {
-                    Repo::open(&Setup::from_env(), d)
-                        .map(|r| r.slug)
-                        .unwrap_or_else(|_| crate::paths::tilde(d))
-                }),
+                client
+                    .repo_dir
+                    .as_ref()
+                    .map(|d| origin_slug(d).unwrap_or_else(|| crate::paths::tilde(d))),
             ),
             Service::Database => (
                 false,
@@ -610,6 +609,31 @@ pub fn lines_for(def: &super::AgentDef, client: &Client) -> Vec<ConnectorLine> {
         });
     }
     out
+}
+
+/// `owner/repo` from the clone's `origin`, read locally (no network, so the
+/// Run form never waits on GitHub).
+fn origin_slug(dir: &Path) -> Option<String> {
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["config", "--get", "remote.origin.url"])
+        .output()
+        .ok()?;
+    slug_of(String::from_utf8_lossy(&o.stdout).trim())
+}
+
+/// `owner/repo` from `git@github.com:owner/repo.git` or
+/// `https://github.com/owner/repo(.git)`.
+fn slug_of(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("git@github.com:")
+        .or_else(|| url.split_once("github.com/").map(|(_, r)| r))?;
+    let rest = rest.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = rest.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    (!owner.is_empty() && !repo.is_empty() && parts.next().is_none())
+        .then(|| format!("{owner}/{repo}"))
 }
 
 /// `acme.atlassian.net` from `https://acme.atlassian.net/…`.
@@ -690,6 +714,16 @@ mod tests {
         for secret in ["jira-secret", "sigrid-secret", "db-secret", "reader"] {
             assert!(!json.contains(secret), "{secret} in {json}");
         }
+
+        assert_eq!(
+            slug_of("git@github.com:ChillInsurance/CMS-Backend.git").as_deref(),
+            Some("ChillInsurance/CMS-Backend")
+        );
+        assert_eq!(
+            slug_of("https://github.com/acme/shop").as_deref(),
+            Some("acme/shop")
+        );
+        assert_eq!(slug_of("https://gitlab.com/acme/shop"), None);
 
         // A repo without Sigrid: skipped, not missing.
         let fp = Client::from_vars(

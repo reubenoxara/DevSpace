@@ -241,6 +241,10 @@ fn fire_pipeline(
         .unwrap_or_else(|_| target.id.clone());
     // Tickets from a Jira query: each one not run before and with no open
     // PR gets a lane.
+    // A failure is recorded with the schedule's own inputs, not the picked
+    // tickets, so a start that fails doesn't count them as attempted.
+    let schedule_inputs = target.inputs.clone();
+    let mut picked_keys: Vec<String> = Vec::new();
     let mut target = target.clone();
     if let Some(q) = target.query.clone() {
         match pick_tickets(conn, db_path, &target, &q) {
@@ -252,6 +256,7 @@ fn fire_pipeline(
                     return Ok(Outcome::NothingPicked(picked.skipped));
                 }
                 log(&format!("picked {}", picked.keys.join(", ")));
+                picked_keys = picked.keys.clone();
                 target.inputs.insert(q.input.clone(), picked.keys.join(" "));
                 target.lanes = Some(q.input.clone());
             }
@@ -299,11 +304,16 @@ fn fire_pipeline(
                 ),
                 e => e.to_string(),
             };
+            let reason = if picked_keys.is_empty() {
+                reason
+            } else {
+                format!("{reason} (it had picked {})", picked_keys.join(", "))
+            };
             let id = start::record_failure(
                 conn,
                 &target.id,
                 &name,
-                &target.inputs,
+                &schedule_inputs,
                 Some(&schedule.id),
                 &reason,
             )
