@@ -216,4 +216,83 @@ describe("Schedules", () => {
       expect(ipc.saveSchedule.mock.lastCall?.[0]).toMatchObject({ id: "s1", skipIfRunning: false }),
     );
   });
+
+  it("schedules an agent from the Schedules page, leaving out tools that ask questions", async () => {
+    const user = userEvent.setup();
+    ipc.listProjects.mockResolvedValue([
+      makeProject({
+        manifest: makeManifest({
+          tools: [
+            makeTool(),
+            makeTool({ id: "sync", name: "Sync board", kind: "script", params: [], env: [] }),
+            makeTool({ id: "ticket", name: "One ticket", interactive: true }),
+          ],
+        }),
+      }),
+    ]);
+    ipc.lastInputs.mockResolvedValue({ params: { client: "FP_BAU" }, env: {} });
+    renderApp("/schedules");
+
+    await user.click(await screen.findByRole("button", { name: "New schedule" }));
+    const picker = await screen.findByRole("dialog", { name: "New schedule" });
+    expect(within(picker).getByRole("button", { name: "Continue" })).toBeDisabled();
+    await user.click(within(picker).getByRole("combobox", { name: "Run" }));
+    expect(await screen.findByRole("option", { name: /Sync board/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /One ticket/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.click(screen.getByRole("option", { name: /Pick up tickets/ }));
+    await user.click(within(picker).getByRole("button", { name: "Continue" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+    expect(within(dialog).getByText(/Pick up tickets runs on its own/)).toBeInTheDocument();
+    await user.click(await within(dialog).findByRole("button", { name: "Add schedule" }));
+    await waitFor(() =>
+      expect(ipc.saveSchedule.mock.lastCall?.[0]).toMatchObject({
+        id: null,
+        projectId: "jira-pickup",
+        toolId: "pickup",
+        inputs: { params: { client: "FP_BAU" } },
+      }),
+    );
+  });
+
+  it("schedules a pipeline from the Schedules page", async () => {
+    const user = userEvent.setup();
+    ipc.listPipelines.mockResolvedValue([
+      {
+        id: "p1",
+        projectId: "jira-pickup",
+        file: "~/p1.json",
+        def: {
+          name: "Pick up a ticket",
+          description: null,
+          inputs: [{ name: "note", label: "Note", required: false }],
+          steps: [],
+        },
+        version: "1",
+        updatedAt: "2026-11-05T10:00:00.000Z",
+        problems: [],
+      },
+    ]);
+    renderApp("/schedules");
+
+    await user.click(await screen.findByRole("button", { name: "New schedule" }));
+    const picker = await screen.findByRole("dialog", { name: "New schedule" });
+    await user.click(within(picker).getByRole("combobox", { name: "Run" }));
+    await user.click(await screen.findByRole("option", { name: /Pick up a ticket/ }));
+    await user.click(within(picker).getByRole("button", { name: "Continue" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+    await user.click(within(dialog).getByRole("button", { name: "Add schedule" }));
+    await waitFor(() =>
+      expect(ipc.saveSchedule.mock.lastCall?.[0]).toMatchObject({
+        id: null,
+        projectId: "",
+        toolId: "",
+        pipeline: { id: "p1" },
+      }),
+    );
+  });
 });
