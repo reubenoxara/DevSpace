@@ -80,8 +80,8 @@ function ServiceChoices({
   ticket: boolean;
   onChange: (uses: ConnectorUses) => void;
 }) {
-  const ready = info?.clients.filter((c) => c.ready).length ?? 0;
-  const total = info?.clients.length ?? 0;
+  const connected = info?.clients.filter((c) => c.connected) ?? [];
+  const notReady = connected.filter((c) => !c.ready).length;
   const [showRepos, setShowRepos] = useState(false);
   // The repos under their client, those without one last.
   const byClient = new Map<string, NonNullable<typeof info>["clients"]>();
@@ -110,10 +110,12 @@ function ServiceChoices({
             onClick={() => setShowRepos((v) => !v)}
             className={cn(
               "focus-ring rounded-sm text-xs hover:underline",
-              ready < total ? "text-warning" : "text-fg-subtle",
+              notReady > 0 ? "text-warning" : "text-fg-subtle",
             )}
           >
-            Set up for {ready} of {total} {total === 1 ? "repo" : "repos"}
+            {connected.length === 0
+              ? "Not connected on any repo"
+              : `Connected on ${connected.length} ${connected.length === 1 ? "repo" : "repos"}${notReady > 0 ? `, ${notReady} not set up` : ""}`}
           </button>
         )}
       </div>
@@ -133,16 +135,18 @@ function ServiceChoices({
                       aria-hidden
                       className={cn(
                         "size-1.5 shrink-0 translate-y-[-1px] rounded-full",
-                        r.ready ? "bg-success" : "bg-warning",
+                        !r.connected ? "bg-fg-subtle" : r.ready ? "bg-success" : "bg-warning",
                       )}
                     />
                     <span className="font-mono">{r.client}</span>
                     <span className="text-xs text-fg-muted">
-                      {r.ready
-                        ? "set up"
-                        : group.id === "sigrid" && r.missing.includes("SIGRID_SYSTEM")
-                          ? "no SIGRID_SYSTEM: its Sigrid reads are skipped"
-                          : `needs ${r.missing.join(", ")}`}
+                      {!r.connected
+                        ? "not connected: its reads are skipped"
+                        : r.ready
+                          ? "set up"
+                          : group.id === "sigrid" && r.missing.includes("SIGRID_SYSTEM")
+                            ? "no SIGRID_SYSTEM: its Sigrid reads are skipped"
+                            : `needs ${r.missing.join(", ")}`}
                     </span>
                   </li>
                 ))}

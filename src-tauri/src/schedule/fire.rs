@@ -357,6 +357,7 @@ fn pick_tickets(
         .ok_or("the schedule needs a client to read its Jira")?;
     let store = crate::clients::Store::in_data_dir(db_path.parent().unwrap_or(Path::new(".")));
     let client = run::Client::from_store(&store, client_name)?;
+    client.require(crate::agents::Service::Jira)?;
     let setup = run::Setup::from_env();
     let live = connect::Live {
         setup: &setup,

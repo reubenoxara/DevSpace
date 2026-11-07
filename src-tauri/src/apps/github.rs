@@ -299,13 +299,18 @@ pub fn read(store: &Store, gh: &Gh, slugs: &mut HashMap<PathBuf, String>) -> Wai
     }
 }
 
-/// Every repo in the store with a `REPO_DIR` that's a git repository, in
-/// the store's order. Only `REPO_DIR` and `JIRA_PROJECT` are kept.
+/// Every repo in the store connected to GitHub with a `REPO_DIR` that's a
+/// git repository, in the store's order. Only `REPO_DIR` and `JIRA_PROJECT` are kept.
 fn targets(store: &Store) -> Vec<Target> {
     store
         .repos()
         .into_iter()
         .filter_map(|entry| {
+            // Only repos the user connected GitHub to.
+            let connected = store.connected(&entry.name).ok()??;
+            if !connected.contains(&crate::agents::Service::Github) {
+                return None;
+            }
             let values = store.values(&entry.name).ok()??.1;
             let get = |k: &str| {
                 values

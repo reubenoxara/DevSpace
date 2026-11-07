@@ -58,6 +58,8 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::clients::import_clients,
             commands::clients::connector_settings,
             commands::clients::test_client_connector,
+            commands::clients::connect_repo,
+            commands::clients::disconnect_repo,
             commands::accounts::list_claude_accounts,
             commands::accounts::add_claude_account,
             commands::accounts::save_claude_account,
@@ -341,6 +343,12 @@ pub fn run() {
 
             // Runs whose runner died while the app was closed show as lost.
             runs::reconcile(&*app.state::<db::Db>().lock()?)?;
+            // Repos without a list of connectors yet get the services they
+            // have every setting for, written down once.
+            let store = clients::Store::in_data_dir(&app.state::<paths::AppPaths>().data_dir);
+            if let Err(e) = store.write_missing_connections() {
+                eprintln!("DevSpace: couldn't write the repos' connectors: {e}");
+            }
             // Read the login shell now, so the first run doesn't wait for it,
             // and trim run history to the retention setting.
             let handle = app.handle().clone();

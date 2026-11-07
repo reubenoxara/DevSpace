@@ -379,30 +379,44 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     say(out, format!("Client settings: {}", client.source));
     // What the connectors did, for the run page's Reads section.
     let mut run_reads = super::reads::RunReads::default();
-    // Sigrid's reads need the repo's system: a repo without one runs
-    // without them, quietly, so one agent can tick them for every client.
-    let without_sigrid;
-    let def = if !super::sigrid::set_up(&client)
-        && def
-            .connectors
-            .keys()
-            .any(|c| c.service() == super::Service::Sigrid)
-    {
-        say(
-            out,
-            "Sigrid: not set up for this repo (no SIGRID_SYSTEM), so its reads are skipped.".into(),
-        );
-        run_reads.skipped.push(super::reads::SkippedService {
-            service: super::Service::Sigrid,
-            reason: "Not set up for this repo (no SIGRID_SYSTEM).".into(),
-        });
-        let mut d = def.clone();
-        d.connectors
-            .retain(|c, _| c.service() != super::Service::Sigrid);
-        without_sigrid = d;
-        &without_sigrid
-    } else {
+    // An agent reads only the services its repo is connected to, so one
+    // agent can tick a service for every client: on a repo without it, its
+    // reads are skipped with a line. Sigrid's also need the repo's system.
+    let mut skip: Vec<(super::Service, String)> = Vec::new();
+    for service in super::Service::ALL {
+        if !def.connectors.keys().any(|c| c.service() == service) {
+            continue;
+        }
+        let name = super::connectors::service_name(service);
+        if !client.allows(service) {
+            skip.push((service, format!("{name} isn't connected on this repo.")));
+        } else if service == super::Service::Sigrid && !super::sigrid::set_up(&client) {
+            skip.push((
+                service,
+                "Not set up for this repo (no SIGRID_SYSTEM).".into(),
+            ));
+        }
+    }
+    let trimmed;
+    let def = if skip.is_empty() {
         def
+    } else {
+        let mut d = def.clone();
+        for (service, reason) in skip {
+            say(
+                out,
+                format!(
+                    "{}: {reason} Its reads are skipped.",
+                    super::connectors::service_name(service)
+                ),
+            );
+            d.connectors.retain(|c, _| c.service() != service);
+            run_reads
+                .skipped
+                .push(super::reads::SkippedService { service, reason });
+        }
+        trimmed = d;
+        &trimmed
     };
 
     // The repository and its default branch, from the client's REPO_DIR.
@@ -417,14 +431,17 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         .unwrap_or_else(|| args.client.to_lowercase());
     // The pull request it reviews: named, or found by the ticket's key.
     let pick = match (&pr_target, &repo) {
-        (Some(t), Some(r)) => Some(super::pull::pick(
-            setup,
-            &r.slug,
-            t,
-            setup.revise,
-            &work.join("reports"),
-            &prefix,
-        )?),
+        (Some(t), Some(r)) => Some({
+            client.require(Service::Github)?;
+            super::pull::pick(
+                setup,
+                &r.slug,
+                t,
+                setup.revise,
+                &work.join("reports"),
+                &prefix,
+            )?
+        }),
         _ => None,
     };
     let key = pick.as_ref().map(|p| p.key.clone()).or(key);
@@ -509,6 +526,7 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             say(out, format!("No ticket: {k} stands in for one"));
         } else {
             say(out, format!("Fetching {k} from Jira…"));
+            client.require(Service::Jira)?;
             client.fetch_ticket(setup, k, &file)?;
             if def.context.images {
                 let dir = work.join("tickets").join(k);
@@ -1385,6 +1403,9 @@ pub struct Client {
     pub sandbox_domains: Vec<String>,
     /// Where the settings came from, in words, for the run's output.
     pub source: String,
+    /// The services the repo is connected to (DevSpace's clients); `None`
+    /// for a tool's own client file, which reads whatever it has settings for.
+    pub connected: Option<std::collections::BTreeSet<Service>>,
 }
 
 impl Client {
@@ -1427,11 +1448,11 @@ impl Client {
                     })
                 })
                 .unwrap_or_else(|| store.dir.clone());
-            return Ok(Self::from_vars(
-                resolved.plain(),
-                home,
-                store_source(&resolved),
-            ));
+            let mut client = Self::from_vars(resolved.plain(), home, store_source(&resolved));
+            client.connected = store
+                .connected(&resolved.name)
+                .map_err(|e| format!("Couldn't read {name}'s connectors: {e}"))?;
+            return Ok(client);
         }
         let file = file.ok_or_else(|| {
             format!("No settings for client `{name}`: add it in Settings › Clients.")
@@ -1462,11 +1483,10 @@ impl Client {
             .resolve(name)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("There's no {name} repo in DevSpace's clients."))?;
-        Ok(Self::from_vars(
-            resolved.plain(),
-            store.dir.clone(),
-            store_source(&resolved),
-        ))
+        let mut client =
+            Self::from_vars(resolved.plain(), store.dir.clone(), store_source(&resolved));
+        client.connected = store.connected(&resolved.name).map_err(|e| e.to_string())?;
+        Ok(client)
     }
 
     pub(crate) fn from_vars(
@@ -1496,7 +1516,25 @@ impl Client {
             home,
             vars,
             source,
+            connected: None,
         }
+    }
+
+    /// Whether a run on this repo may read `service`: it's connected, or
+    /// the settings are a tool's own file, which has no connections.
+    pub fn allows(&self, service: Service) -> bool {
+        self.connected.as_ref().is_none_or(|c| c.contains(&service))
+    }
+
+    /// Refuses a read of `service` the repo isn't connected to.
+    pub fn require(&self, service: Service) -> Result<(), String> {
+        if self.allows(service) {
+            return Ok(());
+        }
+        Err(format!(
+            "{} isn't connected on this repo: add it under Connectors on the repo's page in Settings › Clients.",
+            super::connectors::service_name(service)
+        ))
     }
 
     pub(crate) fn var(&self, key: &str) -> Result<&str, String> {
@@ -3621,7 +3659,7 @@ echo '{{"type":"agent_settled","aborted":false}}'"#,
         let mut out = Vec::new();
         run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
         let out = String::from_utf8_lossy(&out);
-        assert!(out.contains("Sigrid: not set up for this repo"), "{out}");
+        assert!(out.contains("Sigrid: Not set up for this repo"), "{out}");
         assert!(!out.contains("couldn't fetch Sigrid"), "{out}");
         let kept = super::super::reads::read(&run_dir).unwrap();
         assert_eq!(kept.skipped.len(), 1);

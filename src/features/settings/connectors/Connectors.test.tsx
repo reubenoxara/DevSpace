@@ -67,6 +67,7 @@ const jira: ConnectorSettings = {
       ],
     },
   ],
+  otherRepos: [{ repo: "FP_1P", client: "FP" }],
 };
 
 const figma: ConnectorSettings = {
@@ -79,6 +80,7 @@ const figma: ConnectorSettings = {
   loginSet: false,
   loginsVersion: "l1",
   repos: [],
+  otherRepos: [],
 };
 
 describe("Settings › Connectors", () => {
@@ -87,14 +89,14 @@ describe("Settings › Connectors", () => {
     ipc.connectorSettings.mockResolvedValue([jira, figma]);
   });
 
-  it("lists each service with whether your login is set and how many repos are set up", async () => {
+  it("lists each service with whether your login is set and how many repos it's connected to", async () => {
     renderApp("/settings");
 
     const card = await screen.findByRole("region", { name: "Connectors" });
     const jiraRow = await within(card).findByRole("link", { name: "Jira" });
     expect(jiraRow).toHaveAttribute("href", "/settings/connectors/jira");
     expect(jiraRow).toHaveTextContent("Login set");
-    expect(jiraRow).toHaveTextContent("1 of 2 repos");
+    expect(jiraRow).toHaveTextContent("2 repos");
     expect(within(card).getByRole("link", { name: "Figma" })).toHaveTextContent("Login missing");
   });
 
@@ -133,6 +135,18 @@ describe("Settings › Connectors", () => {
     await user.click(within(chill).getByRole("button", { name: "Test Chill_Backend" }));
     expect(ipc.testClientConnector).toHaveBeenCalledWith("Chill_Backend", "jira");
     expect(await within(chill).findByText("Signed in to Jira as Someone.")).toBeInTheDocument();
+  });
+
+  it("lists only connected repos, and adds it to another from the repo's page", async () => {
+    const user = userEvent.setup();
+    const { router } = renderApp("/settings/connectors/jira");
+
+    const repos = await screen.findByRole("region", { name: "Repos" });
+    expect(within(repos).queryByRole("listitem", { name: "FP_1P" })).not.toBeInTheDocument();
+    await user.click(within(repos).getByRole("button", { name: "Add to a repo" }));
+    await user.click(await screen.findByRole("menuitem", { name: /FP_1P/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/settings/clients/FP/FP_1P"));
+    expect(router.state.location.search).toBe("?connect=jira");
   });
 
   it("saves a missing login from an empty password field", async () => {

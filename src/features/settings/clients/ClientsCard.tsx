@@ -65,7 +65,7 @@ export function ClientsCard() {
                     <TableHead>Jira project</TableHead>
                     <TableHead>Repository</TableHead>
                     <TableHead>Account</TableHead>
-                    <TableHead>Connectors set</TableHead>
+                    <TableHead>Connectors</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -151,7 +151,7 @@ function ClientRows({ client: c }: { client: ClientSummary }) {
 }
 
 function RepoRow({ repo: r, nested = false }: { repo: RepoSummary; nested?: boolean }) {
-  const ready = r.connectors.filter((x) => x.ready);
+  const ready = r.connectors.filter((x) => x.connected);
   return (
     <TableRow>
       <TableCell className={nested ? "pl-8" : undefined}>
@@ -173,7 +173,13 @@ function RepoRow({ repo: r, nested = false }: { repo: RepoSummary; nested?: bool
         ) : (
           <span className="flex flex-wrap gap-1" aria-label={`${r.name}'s connectors`}>
             {ready.map((x) => (
-              <Badge key={x.service}>{x.name}</Badge>
+              <Badge
+                key={x.service}
+                variant={x.ready ? undefined : "warning"}
+                title={x.ready ? undefined : `Needs ${x.missing.join(", ")}`}
+              >
+                {x.name}
+              </Badge>
             ))}
           </span>
         )}

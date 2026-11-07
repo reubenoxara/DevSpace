@@ -487,6 +487,13 @@ fn connector_settings_say_where_each_repos_values_come_from() {
             Some(ValueSource::Repo)
         ]
     );
+    // Api has no Jira site, so it isn't connected: offered, not listed.
+    assert!(jira.repos.iter().all(|r| r.repo != "Api"));
+    assert!(jira.other_repos.iter().any(|r| r.repo == "Api"));
+    // Connected but missing a setting: listed, with what it needs.
+    store.connect("Api", Service::Jira, &[], &[], &[]).unwrap();
+    let all = crate::agents::connectors::settings(&store).unwrap();
+    let jira = all.iter().find(|c| c.id == Service::Jira).unwrap();
     let api = jira.repos.iter().find(|r| r.repo == "Api").unwrap();
     assert_eq!(api.missing, ["JIRA_URL"]);
     let figma = all.iter().find(|c| c.id == Service::Figma).unwrap();

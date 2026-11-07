@@ -35,6 +35,9 @@ pub struct ReadInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ClientLogin {
     pub client: String,
+    /// The repo is connected to the service (a tool's own client file reads
+    /// whatever it has settings for, so it counts as connected).
+    pub connected: bool,
     pub ready: bool,
     /// The settings it still needs, e.g. `FIGMA_TOKEN`.
     pub missing: Vec<String>,
@@ -265,7 +268,18 @@ pub struct ConnectorSettings {
     pub login_set: bool,
     /// `logins.env`'s version, to save the login against.
     pub logins_version: String,
+    /// The repos it's connected to.
     pub repos: Vec<RepoConnector>,
+    /// The repos it isn't connected to, to add it to one.
+    pub other_repos: Vec<RepoRef>,
+}
+
+/// A repo, with its client.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoRef {
+    pub repo: String,
+    pub client: Option<String>,
 }
 
 fn reads_of(service: Service) -> Vec<ReadInfo> {
@@ -288,7 +302,8 @@ pub fn settings(store: &Store) -> ClientsResult<Vec<ConnectorSettings>> {
     let mut resolved = Vec::new();
     for entry in store.repos() {
         if let Some(r) = store.resolve(&entry.name)? {
-            resolved.push(r);
+            let connected = store.connected(&r.name)?.unwrap_or_default();
+            resolved.push((r, connected));
         }
     }
     Ok(Service::ALL
@@ -324,9 +339,18 @@ pub fn settings(store: &Store) -> ClientsResult<Vec<ConnectorSettings>> {
                 login_set: login_keys.iter().all(|k| k.from.is_some()),
                 login_keys,
                 logins_version: logins.version.clone(),
+                other_repos: resolved
+                    .iter()
+                    .filter(|(_, c)| !c.contains(&service))
+                    .map(|(r, _)| RepoRef {
+                        repo: r.name.clone(),
+                        client: r.client.clone(),
+                    })
+                    .collect(),
                 repos: resolved
                     .iter()
-                    .map(|r| {
+                    .filter(|(_, c)| c.contains(&service))
+                    .map(|(r, _)| {
                         let keys: Vec<KeySource> = needs(service)
                             .iter()
                             .map(|k| KeySource {
@@ -388,6 +412,7 @@ pub fn library(
                             .collect();
                         ClientLogin {
                             client: name.clone(),
+                            connected: client.as_ref().is_some_and(|c| c.allows(service)),
                             ready: missing.is_empty(),
                             missing,
                         }
@@ -550,53 +575,15 @@ pub fn lines_for(def: &super::AgentDef, client: &Client) -> Vec<ConnectorLine> {
             .filter(|k| client.var(k).is_err())
             .map(|k| k.to_string())
             .collect();
-        let host = |key: &str| client.var(key).ok().and_then(host_of);
-        let (skipped, detail) = match service {
-            Service::Sigrid if !super::sigrid::set_up(client) => {
-                (true, Some("not set up for this repo, skipped".to_string()))
-            }
-            Service::Sigrid => (
-                false,
-                super::sigrid::scope(client).ok().map(|(c, s, sub)| {
-                    format!(
-                        "{c} · {s}{}",
-                        sub.map(|x| format!(" / {x}")).unwrap_or_default()
-                    )
-                }),
-            ),
-            Service::Jira => (
-                false,
-                host("JIRA_URL").map(|h| match client.var("JIRA_PROJECT") {
-                    Ok(p) => format!("{h} · {p}"),
-                    Err(_) => h,
-                }),
-            ),
-            Service::Confluence => (
-                false,
-                client
-                    .var("CONFLUENCE_URL")
-                    .ok()
-                    .and_then(host_of)
-                    .or_else(|| host("JIRA_URL").map(|h| format!("{h}/wiki"))),
-            ),
-            Service::Github => (
-                false,
-                client
-                    .repo_dir
-                    .as_ref()
-                    .map(|d| origin_slug(d).unwrap_or_else(|| crate::paths::tilde(d))),
-            ),
-            Service::Database => (
-                false,
-                client
-                    .var("DATABASE_URL")
-                    .ok()
-                    .and_then(|u| super::connect::PgUrl::parse(u).ok())
-                    .map(|u| format!("{} · {}", u.host, u.database)),
-            ),
-            Service::Figma | Service::Slack => {
-                (false, missing.is_empty().then(|| "your login".to_string()))
-            }
+        let (skipped, detail) = if !client.allows(service) {
+            (
+                true,
+                Some("not connected on this repo, skipped".to_string()),
+            )
+        } else if service == Service::Sigrid && !super::sigrid::set_up(client) {
+            (true, Some("not set up for this repo, skipped".to_string()))
+        } else {
+            (false, detail(service, client))
         };
         out.push(ConnectorLine {
             service,
@@ -609,6 +596,42 @@ pub fn lines_for(def: &super::AgentDef, client: &Client) -> Vec<ConnectorLine> {
         });
     }
     out
+}
+
+/// Where a service reads for a repo, e.g. `chill.atlassian.net · CDC` or
+/// `chillinsurance · cms / backend`. Hosts and names only, never a secret.
+pub fn detail(service: Service, client: &Client) -> Option<String> {
+    let host = |key: &str| client.var(key).ok().and_then(host_of);
+    match service {
+        Service::Sigrid => super::sigrid::scope(client).ok().map(|(c, s, sub)| {
+            format!(
+                "{c} · {s}{}",
+                sub.map(|x| format!(" / {x}")).unwrap_or_default()
+            )
+        }),
+        Service::Jira => host("JIRA_URL").map(|h| match client.var("JIRA_PROJECT") {
+            Ok(p) => format!("{h} · {p}"),
+            Err(_) => h,
+        }),
+        Service::Confluence => client
+            .var("CONFLUENCE_URL")
+            .ok()
+            .and_then(host_of)
+            .or_else(|| host("JIRA_URL").map(|h| format!("{h}/wiki"))),
+        Service::Github => client
+            .repo_dir
+            .as_ref()
+            .map(|d| origin_slug(d).unwrap_or_else(|| crate::paths::tilde(d))),
+        Service::Database => client
+            .var("DATABASE_URL")
+            .ok()
+            .and_then(|u| super::connect::PgUrl::parse(u).ok())
+            .map(|u| format!("{} · {}", u.host, u.database)),
+        Service::Figma | Service::Slack => needs(service)
+            .iter()
+            .all(|k| client.var(k).is_ok())
+            .then(|| "your login".to_string()),
+    }
 }
 
 /// `owner/repo` from the clone's `origin`, read locally (no network, so the
@@ -740,6 +763,35 @@ mod tests {
             sigrid.detail.as_deref(),
             Some("not set up for this repo, skipped")
         );
+
+        // Connected to Jira alone: everything else is skipped, settings or not.
+        let mut only_jira = Client::from_vars(
+            vars(&[
+                ("JIRA_URL", "https://chill.atlassian.net"),
+                ("JIRA_EMAIL", "me@example.com"),
+                ("JIRA_API_TOKEN", "jira-secret-token-1111"),
+                ("DATABASE_URL", "postgres://reader:pw-3333@db.example/cms"),
+            ]),
+            "/".into(),
+            "t".into(),
+        );
+        only_jira.connected = Some([Service::Jira].into());
+        let lines = lines_for(&def, &only_jira);
+        let skipped: Vec<(Service, bool)> = lines.iter().map(|l| (l.service, l.skipped)).collect();
+        assert_eq!(
+            skipped,
+            [
+                (Service::Jira, false),
+                (Service::Figma, true),
+                (Service::Database, true),
+                (Service::Sigrid, true)
+            ]
+        );
+        assert_eq!(
+            lines[2].detail.as_deref(),
+            Some("not connected on this repo, skipped")
+        );
+        assert!(only_jira.require(Service::Github).is_err());
     }
 
     #[test]

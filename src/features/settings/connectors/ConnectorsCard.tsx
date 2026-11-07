@@ -96,7 +96,7 @@ function ReposReady({ connector: c }: { connector: ConnectorSettings }) {
   const total = c.repos.length;
   return (
     <span className={cn("w-28 text-right", ready < total && "text-warning")}>
-      {ready} of {total} {total === 1 ? "repo" : "repos"}
+      {total === 0 ? "No repos" : `${total} ${total === 1 ? "repo" : "repos"}`}
     </span>
   );
 }

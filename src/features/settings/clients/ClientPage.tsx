@@ -171,12 +171,12 @@ function ReposTable({ client, repos }: { client: string; repos: RepoSummary[] })
           <TableHead>Jira project</TableHead>
           <TableHead>Repository</TableHead>
           <TableHead>Account</TableHead>
-          <TableHead>Connectors set</TableHead>
+          <TableHead>Connectors</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {repos.map((r) => {
-          const ready = r.connectors.filter((x) => x.ready);
+          const ready = r.connectors.filter((x) => x.connected);
           return (
             <TableRow key={r.name}>
               <TableCell>
@@ -198,7 +198,13 @@ function ReposTable({ client, repos }: { client: string; repos: RepoSummary[] })
                 ) : (
                   <span className="flex flex-wrap gap-1">
                     {ready.map((x) => (
-                      <Badge key={x.service}>{x.name}</Badge>
+                      <Badge
+                        key={x.service}
+                        variant={x.ready ? undefined : "warning"}
+                        title={x.ready ? undefined : `Needs ${x.missing.join(", ")}`}
+                      >
+                        {x.name}
+                      </Badge>
                     ))}
                   </span>
                 )}

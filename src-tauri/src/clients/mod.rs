@@ -31,10 +31,11 @@
 //! list.
 
 pub mod accounts;
+pub mod connections;
 pub mod grouping;
 pub mod import;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -365,6 +366,9 @@ pub struct KeyGroup {
     pub id: String,
     pub label: String,
     pub keys: Vec<KnownKey>,
+    /// The connector these settings belong to: a repo's page shows them in
+    /// its Connectors section, not in its settings.
+    pub service: Option<Service>,
 }
 
 /// Which of the store's files a view is of.
@@ -394,6 +398,7 @@ pub fn groups_for(kind: ViewKind) -> Vec<KeyGroup> {
     kind.groups()
         .iter()
         .map(|(id, label, keys)| KeyGroup {
+            service: connections::service_of_group(id),
             id: id.to_string(),
             label: label.to_string(),
             keys: keys
@@ -440,12 +445,30 @@ pub struct SourcedVar {
 pub struct ConnectorStatus {
     pub service: Service,
     pub name: String,
+    /// The user added it to this repo (Settings › Clients › the repo): runs
+    /// on the repo read only the services it's connected to. Always false
+    /// on the logins' and a client's own page.
+    pub connected: bool,
     pub ready: bool,
     /// The settings it still needs, e.g. `FIGMA_TOKEN`.
     pub missing: Vec<String>,
+    /// Its settings on the repo itself, e.g. `SIGRID_SYSTEM`.
+    pub repo_keys: Vec<KnownKey>,
+    /// Its settings on the client, shared by the client's repos.
+    pub client_keys: Vec<KnownKey>,
+    /// Where it reads for this repo, e.g. `chillinsurance · cms / backend`;
+    /// on a repo's own page only. Never a secret.
+    pub detail: Option<String>,
 }
 
-fn connector_statuses(values: &BTreeMap<String, String>) -> Vec<ConnectorStatus> {
+fn connector_statuses(
+    values: &BTreeMap<String, String>,
+    connected: Option<&BTreeSet<Service>>,
+    with_detail: bool,
+) -> Vec<ConnectorStatus> {
+    let client = with_detail.then(|| {
+        crate::agents::run::Client::from_vars(values.clone(), PathBuf::new(), String::new())
+    });
     Service::ALL
         .iter()
         .map(|&service| {
@@ -457,8 +480,20 @@ fn connector_statuses(values: &BTreeMap<String, String>) -> Vec<ConnectorStatus>
             ConnectorStatus {
                 service,
                 name: crate::agents::connectors::service_name(service).into(),
+                connected: connected.is_some_and(|c| c.contains(&service)),
                 ready: missing.is_empty(),
                 missing,
+                repo_keys: connections::repo_keys(service)
+                    .iter()
+                    .map(|k| connections::known(k))
+                    .collect(),
+                client_keys: connections::client_keys(service)
+                    .iter()
+                    .map(|k| connections::known(k))
+                    .collect(),
+                detail: client
+                    .as_ref()
+                    .and_then(|c| crate::agents::connectors::detail(service, c)),
             }
         })
         .collect()
@@ -949,7 +984,7 @@ impl Store {
                 None => tilde(Path::new(&d)),
             }),
             account: plain("CLAUDE_ACCOUNT"),
-            connectors: connector_statuses(&values),
+            connectors: connector_statuses(&values, self.connected(&entry.name)?.as_ref(), false),
         })
     }
 
@@ -998,8 +1033,14 @@ impl Store {
     ) -> ClientsResult<ClientView> {
         let file = Self::read_file(path)?;
         let own = values_of(&file);
+        let repo = matches!(kind, ViewKind::Repo | ViewKind::Legacy);
+        let connected = match &name {
+            Some(n) if repo => self.connected(n)?,
+            _ => None,
+        };
         let inherited = under
             .iter()
+            .filter(|(k, _)| *k != connections::KEY)
             .filter(|(k, (v, _))| !v.is_empty() && own.get(*k).is_none_or(|o| o.is_empty()))
             .map(|(k, (v, from))| SourcedVar {
                 var: config::env_var(k, v, is_secret(k, v), None),
@@ -1016,10 +1057,14 @@ impl Store {
             version: config::version(path),
             exists: is_regular_file(path),
             display_path: tilde(path),
-            vars: config::view_vars_with(&file, is_secret),
+            // Its connections are shown as the Connectors section.
+            vars: config::view_vars_with(&file, is_secret)
+                .into_iter()
+                .filter(|v| v.key != connections::KEY)
+                .collect(),
             inherited,
             groups: groups_for(kind),
-            connectors: connector_statuses(&all),
+            connectors: connector_statuses(&all, connected.as_ref(), repo),
             repos,
             name,
             client,
@@ -1230,7 +1275,13 @@ impl Store {
     /// A new repo under a client, holding the repo-level known keys, empty.
     /// Repo names are unique across every client, ignoring case.
     pub fn create_repo(&self, client: &str, name: &str) -> ClientsResult<ClientView> {
-        self.create_repo_with(client, name, &template(REPO_GROUPS))?;
+        // Connected to nothing until the user adds a service.
+        let text = format!(
+            "{}\n# Connectors\n{}=''\n",
+            template(REPO_GROUPS),
+            connections::KEY
+        );
+        self.create_repo_with(client, name, &text)?;
         self.read_repo(name)
     }
 

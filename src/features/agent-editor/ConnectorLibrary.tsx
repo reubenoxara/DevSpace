@@ -29,7 +29,8 @@ export function ConnectorsSection({ project }: { project: Project }) {
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-md border border-border bg-bg-subtle">
           {(library.data ?? []).map((c) => {
-            const ready = c.clients.filter((x) => x.ready).length;
+            const connected = c.clients.filter((x) => x.connected);
+            const notReady = connected.some((x) => !x.ready);
             return (
               <li key={c.id}>
                 <Link
@@ -44,8 +45,8 @@ export function ConnectorsSection({ project }: { project: Project }) {
                     <span className="truncate text-sm text-fg-muted">{c.description}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-3 text-xs text-fg-muted">
-                    <span className={cn(ready < c.clients.length && "text-warning")}>
-                      {ready}/{c.clients.length} repos
+                    <span className={cn(notReady && "text-warning")}>
+                      {connected.length} {connected.length === 1 ? "repo" : "repos"}
                     </span>
                     <span>
                       {c.usedBy.length

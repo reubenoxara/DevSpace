@@ -121,6 +121,39 @@ pub fn save_repo(
     Ok(store(&app).save_repo(&name, &version, &changes)?)
 }
 
+/// Connects a service to a repo with its settings: `repo` on the repo,
+/// `client` on its client; `also` connects more of the client's repos, for
+/// a service with no settings of a repo's own.
+#[tauri::command]
+#[specta::specta]
+pub fn connect_repo(
+    app: AppHandle,
+    name: String,
+    service: Service,
+    repo: Vec<EnvChange>,
+    client: Vec<EnvChange>,
+    also: Vec<String>,
+) -> AppResult<ClientView> {
+    let view = store(&app).connect(&name, service, &repo, &client, &also)?;
+    rescan(&app);
+    Ok(view)
+}
+
+/// Disconnects a service from a repo; with `clear`, removes its settings on
+/// the repo too (never the client's).
+#[tauri::command]
+#[specta::specta]
+pub fn disconnect_repo(
+    app: AppHandle,
+    name: String,
+    service: Service,
+    clear: bool,
+) -> AppResult<ClientView> {
+    let view = store(&app).disconnect(&name, service, clear)?;
+    rescan(&app);
+    Ok(view)
+}
+
 /// A new repo under a client, with the repo-level settings empty.
 #[tauri::command]
 #[specta::specta]

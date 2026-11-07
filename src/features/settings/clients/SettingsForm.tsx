@@ -94,27 +94,30 @@ export function SettingsForm({ view, onReload }: { view: ClientView; onReload: (
     <div className="flex flex-col gap-6">
       {conflict && <ConflictBanner name={label} onReload={onReload} />}
 
-      {view.groups.map((group) => (
-        <div key={group.id} className="flex flex-col gap-2">
-          <h2 className="text-base font-semibold tracking-tight">{group.label}</h2>
-          <Table aria-label={`${group.label} settings`}>
-            <TableBody>
-              {group.keys.map((k) => (
-                <SettingRow
-                  key={k.key}
-                  variable={vars.get(k.key) ?? empty(k.key, k.secret)}
-                  present={vars.has(k.key)}
-                  description={k.description}
-                  inherited={inherited.get(k.key)}
-                  accounts={k.key === ACCOUNT_KEY ? accountNames : undefined}
-                  edit={edits[k.key]}
-                  onEdit={(edit) => setEdit(k.key, edit)}
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ))}
+      {/* A repo's connector settings are in its Connectors section. */}
+      {view.groups
+        .filter((group) => !(view.kind === "repo" && group.service))
+        .map((group) => (
+          <div key={group.id} className="flex flex-col gap-2">
+            <h2 className="text-base font-semibold tracking-tight">{group.label}</h2>
+            <Table aria-label={`${group.label} settings`}>
+              <TableBody>
+                {group.keys.map((k) => (
+                  <SettingRow
+                    key={k.key}
+                    variable={vars.get(k.key) ?? empty(k.key, k.secret)}
+                    present={vars.has(k.key)}
+                    description={k.description}
+                    inherited={inherited.get(k.key)}
+                    accounts={k.key === ACCOUNT_KEY ? accountNames : undefined}
+                    edit={edits[k.key]}
+                    onEdit={(edit) => setEdit(k.key, edit)}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        ))}
 
       <div className="flex flex-col gap-2">
         <h2 className="text-base font-semibold tracking-tight">Other</h2>

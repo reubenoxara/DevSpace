@@ -45,8 +45,8 @@ const figma: ConnectorInfo = {
     },
   ],
   clients: [
-    { client: "FP_BAU", ready: true, missing: [] },
-    { client: "CHILL_FE_CMS", ready: false, missing: ["FIGMA_TOKEN"] },
+    { client: "FP_BAU", connected: true, ready: true, missing: [] },
+    { client: "CHILL_FE_CMS", connected: false, ready: false, missing: ["FIGMA_TOKEN"] },
   ],
   usedBy: [{ agent: "bug-triage", before: 1, during: 0 }],
 };
@@ -61,6 +61,7 @@ const figmaSettings: ConnectorSettings = {
   loginSet: false,
   loginsVersion: "l1",
   repos: [],
+  otherRepos: [],
 };
 
 beforeEach(() => {
@@ -78,7 +79,7 @@ describe("Connector library", () => {
     renderApp("/agents");
     const section = await screen.findByRole("region", { name: "Connectors" });
     const link = await within(section).findByRole("link", { name: /Figma/ });
-    expect(link).toHaveTextContent("1/2 repos");
+    expect(link).toHaveTextContent("1 repo");
     expect(link).toHaveTextContent("1 agent");
     expect(link).toHaveAttribute("href", "/settings/connectors/figma");
     await user.click(link);

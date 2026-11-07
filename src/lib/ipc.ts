@@ -132,8 +132,8 @@ import {
   type GroupingRepo,
   type GroupingClient,
   type GroupingResult,
-  type ConnectorStatus,
-  type KeyGroup,
+  type ConnectorStatus_Serialize,
+  type KeyGroup_Serialize,
   type KnownKey,
   type ImportPlan_Serialize,
   type ImportTarget_Serialize,
@@ -240,6 +240,17 @@ export const ipc = {
   /** A test read with a repo's settings in DevSpace's clients. */
   testClientConnector: (name: string, service: ConnectorServiceId) =>
     unwrap(commands.testClientConnector(name, service)),
+  /** Connects a service to a repo with its settings (`repo` on the repo, `client` on its client). */
+  connectRepo: (
+    name: string,
+    service: ConnectorServiceId,
+    repo: EnvChange[],
+    client: EnvChange[],
+    also: string[],
+  ) => unwrap(commands.connectRepo(name, service, repo, client, also)),
+  /** Disconnects a service from a repo; `clear` removes its settings on the repo too. */
+  disconnectRepo: (name: string, service: ConnectorServiceId, clear: boolean) =>
+    unwrap(commands.disconnectRepo(name, service, clear)),
 
   /** Settings › Claude accounts: every account (tokens as a hint at most) and the fail-over setting. */
   listClaudeAccounts: () => unwrap(commands.listClaudeAccounts()),
@@ -581,7 +592,9 @@ export type ImportKey = ImportKey_Serialize;
 export type ImportOption = ImportOption_Serialize;
 export type ImportSource = ImportSource_Serialize;
 export type ImportChoice = ImportChoice_Deserialize;
-export type { ConnectorStatus, KeyGroup, KnownKey, ImportResult, KeyState };
+export type ConnectorStatus = ConnectorStatus_Serialize;
+export type KeyGroup = KeyGroup_Serialize;
+export type { KnownKey, ImportResult, KeyState };
 export type JsonView = JsonView_Serialize;
 export type Outputs = Outputs_Serialize;
 export type OutputFile = OutputFile_Serialize;

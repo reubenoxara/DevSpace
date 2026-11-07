@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { FolderInput, PencilLine, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogBody,
@@ -22,20 +21,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StatusDot } from "@/components/ui/status-dot";
 import { toast } from "@/components/ui/toast-store";
-import type { ClientView, ConnectorStatus } from "@/lib/ipc";
-import { cn } from "@/lib/utils";
+import type { ClientView } from "@/lib/ipc";
 import { ConfirmDialog, NameDialog } from "./dialogs";
 import { GROUP_PATH, clientPath, repoPath, sameName } from "./names";
-import {
-  useClients,
-  useDeleteRepo,
-  useMoveRepo,
-  useRenameRepo,
-  useRepo,
-  useTestClientConnector,
-} from "./queries";
+import { useClients, useDeleteRepo, useMoveRepo, useRenameRepo, useRepo } from "./queries";
+import { RepoConnectors } from "./RepoConnectors";
 import { SettingsForm } from "./SettingsForm";
 
 export function RepoCrumb() {
@@ -118,7 +109,7 @@ function RepoBody({ view, onReload }: { view: ClientView; onReload: () => void }
     >
       <div className="flex flex-col gap-8">
         <p className="font-mono text-xs text-fg-subtle">{view.displayPath}</p>
-        <Connectors name={name} connectors={view.connectors} />
+        <RepoConnectors view={view} />
         {/* A new version (after a save or a reload) starts a fresh draft. */}
         <SettingsForm key={view.version} view={view} onReload={onReload} />
       </div>
@@ -128,75 +119,6 @@ function RepoBody({ view, onReload }: { view: ClientView; onReload: () => void }
       {dialog === "rename" && <RenameRepoDialog view={view} onOpenChange={close} />}
       {dialog === "delete" && <DeleteRepoDialog view={view} onOpenChange={close} />}
     </Page>
-  );
-}
-
-/** Which connectors have what they read with, each with a test read. */
-function Connectors({ name, connectors }: { name: string; connectors: ConnectorStatus[] }) {
-  const test = useTestClientConnector();
-  const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
-  return (
-    <Card role="region" aria-label="Connectors">
-      <CardHeader>
-        <CardTitle>Connectors</CardTitle>
-        <CardDescription>
-          What runner agents can read for this repo. A test makes one harmless read with the saved
-          settings. Your logins are in <Link to="/settings/connectors">Settings › Connectors</Link>.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col divide-y divide-border">
-        {connectors.map((c) => {
-          const result = results[c.service];
-          return (
-            <div key={c.service} className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0">
-              <div className="flex items-center gap-4">
-                <span className="w-28 text-sm font-medium">{c.name}</span>
-                <span className="flex-1">
-                  {c.ready ? (
-                    <StatusDot status="succeeded" label="Set" />
-                  ) : (
-                    <StatusDot
-                      status="idle"
-                      label={`Needs ${c.missing.join(", ")}`}
-                      className="text-fg-muted"
-                    />
-                  )}
-                </span>
-                <Button
-                  size="sm"
-                  disabled={!c.ready || (test.isPending && test.variables.service === c.service)}
-                  aria-label={`Test ${c.name}`}
-                  onClick={() =>
-                    test.mutate(
-                      { name, service: c.service },
-                      {
-                        onSuccess: (text) =>
-                          setResults((r) => ({ ...r, [c.service]: { ok: true, text } })),
-                        onError: (err) =>
-                          setResults((r) => ({
-                            ...r,
-                            [c.service]: { ok: false, text: err.message },
-                          })),
-                      },
-                    )
-                  }
-                >
-                  Test
-                </Button>
-              </div>
-              {result && (
-                <p
-                  role="status"
-                  className={cn("pl-32 text-xs", result.ok ? "text-success" : "text-error")}
-                >
-                  {result.text}
-                </p>
-              )}
-            </div>
-          );
-        })}
-      </CardContent>
-    </Card>
   );
 }
 

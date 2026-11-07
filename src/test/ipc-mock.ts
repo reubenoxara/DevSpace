@@ -251,6 +251,18 @@ export const ipc = {
   importClients: vi.fn<(version: string, choices: ImportChoice[]) => Promise<ImportResult>>(),
   connectorSettings: vi.fn<() => Promise<ConnectorSettings[]>>(),
   testClientConnector: vi.fn<(name: string, service: ConnectorServiceId) => Promise<string>>(),
+  connectRepo:
+    vi.fn<
+      (
+        name: string,
+        service: ConnectorServiceId,
+        repo: EnvChange[],
+        client: EnvChange[],
+        also: string[],
+      ) => Promise<ClientView>
+    >(),
+  disconnectRepo:
+    vi.fn<(name: string, service: ConnectorServiceId, clear: boolean) => Promise<ClientView>>(),
   listClaudeAccounts: vi.fn<() => Promise<ClaudeAccountList>>(),
   addClaudeAccount: vi.fn<(name: string, token: string) => Promise<ClaudeAccount>>(),
   saveClaudeAccount:
@@ -516,6 +528,8 @@ export function resetIpc() {
   ipc.importClients.mockReset();
   ipc.connectorSettings.mockReset().mockResolvedValue([]);
   ipc.testClientConnector.mockReset();
+  ipc.connectRepo.mockReset();
+  ipc.disconnectRepo.mockReset();
   ipc.listClaudeAccounts.mockReset().mockResolvedValue({
     accounts: [],
     failover: false,

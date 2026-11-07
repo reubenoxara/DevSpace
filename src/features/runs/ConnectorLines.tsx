@@ -59,7 +59,8 @@ function Line({ line, client }: { line: ConnectorLine; client: string }) {
       <span className="w-24 shrink-0 font-medium">{line.name}</span>
       {line.skipped ? (
         <span className="text-fg-muted">
-          Not set up for <span className="font-mono">{client}</span>, skipped
+          {line.detail?.startsWith("not connected") ? "Not connected on" : "Not set up for"}{" "}
+          <span className="font-mono">{client}</span>, skipped
         </span>
       ) : line.ready ? (
         <span className="font-mono text-fg-muted">{line.detail ?? "Ready"}</span>

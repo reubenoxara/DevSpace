@@ -72,6 +72,17 @@ export const commands = {
 	/**  A connector's test read with a repo's settings in DevSpace's clients. */
 	testClientConnector: (name: string, service: ConnectorServiceId) => typedError<string, AppError>(__TAURI_INVOKE("test_client_connector", { name, service })),
 	/**
+	 *  Connects a service to a repo with its settings: `repo` on the repo,
+	 *  `client` on its client; `also` connects more of the client's repos, for
+	 *  a service with no settings of a repo's own.
+	 */
+	connectRepo: (name: string, service: ConnectorServiceId, repo: EnvChange[], client: EnvChange[], also: string[]) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("connect_repo", { name, service, repo, client, also })),
+	/**
+	 *  Disconnects a service from a repo; with `clear`, removes its settings on
+	 *  the repo too (never the client's).
+	 */
+	disconnectRepo: (name: string, service: ConnectorServiceId, clear: boolean) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("disconnect_repo", { name, service, clear })),
+	/**
 	 *  Every account (model, effort, when its token expires, whether it's
 	 *  paused, who names it) and the fail-over setting; tokens as hints only.
 	 */
@@ -1510,6 +1521,11 @@ export type ClientList_Serialize = {
 /**  Whether a client has what a service reads with. */
 export type ClientLogin = {
 	client: string,
+	/**
+	 *  The repo is connected to the service (a tool's own client file reads
+	 *  whatever it has settings for, so it counts as connected).
+	 */
+	connected: boolean,
 	ready: boolean,
 	/**  The settings it still needs, e.g. `FIGMA_TOKEN`. */
 	missing: string[],
@@ -1579,9 +1595,9 @@ export type ClientView_Deserialize = {
 	 *  where from.
 	 */
 	inherited: SourcedVar_Deserialize[],
-	groups: KeyGroup[],
+	groups: KeyGroup_Deserialize[],
 	/**  With everything it gets from elsewhere. */
-	connectors: ConnectorStatus[],
+	connectors: ConnectorStatus_Deserialize[],
 	/**  A client's repos; empty for anything else. */
 	repos: RepoSummary_Deserialize[],
 };
@@ -1603,9 +1619,9 @@ export type ClientView_Serialize = {
 	 *  where from.
 	 */
 	inherited: SourcedVar_Serialize[],
-	groups: KeyGroup[],
+	groups: KeyGroup_Serialize[],
 	/**  With everything it gets from elsewhere. */
-	connectors: ConnectorStatus[],
+	connectors: ConnectorStatus_Serialize[],
 	/**  A client's repos; empty for anything else. */
 	repos: RepoSummary_Serialize[],
 };
@@ -1904,7 +1920,10 @@ export type ConnectorSettings_Deserialize = {
 	loginSet: boolean,
 	/**  `logins.env`'s version, to save the login against. */
 	loginsVersion: string,
+	/**  The repos it's connected to. */
 	repos: RepoConnector_Deserialize[],
+	/**  The repos it isn't connected to, to add it to one. */
+	otherRepos: RepoRef_Deserialize[],
 };
 
 /**  One service on Settings › Connectors. */
@@ -1924,16 +1943,61 @@ export type ConnectorSettings_Serialize = {
 	loginSet: boolean,
 	/**  `logins.env`'s version, to save the login against. */
 	loginsVersion: string,
+	/**  The repos it's connected to. */
 	repos: RepoConnector_Serialize[],
+	/**  The repos it isn't connected to, to add it to one. */
+	otherRepos: RepoRef_Serialize[],
 };
 
 /**  Whether a connector has what it reads with: booleans and key names only. */
-export type ConnectorStatus = {
+export type ConnectorStatus = ConnectorStatus_Serialize | ConnectorStatus_Deserialize;
+
+/**  Whether a connector has what it reads with: booleans and key names only. */
+export type ConnectorStatus_Deserialize = {
 	service: ConnectorServiceId,
 	name: string,
+	/**
+	 *  The user added it to this repo (Settings › Clients › the repo): runs
+	 *  on the repo read only the services it's connected to. Always false
+	 *  on the logins' and a client's own page.
+	 */
+	connected: boolean,
 	ready: boolean,
 	/**  The settings it still needs, e.g. `FIGMA_TOKEN`. */
 	missing: string[],
+	/**  Its settings on the repo itself, e.g. `SIGRID_SYSTEM`. */
+	repoKeys: KnownKey[],
+	/**  Its settings on the client, shared by the client's repos. */
+	clientKeys: KnownKey[],
+	/**
+	 *  Where it reads for this repo, e.g. `chillinsurance · cms / backend`;
+	 *  on a repo's own page only. Never a secret.
+	 */
+	detail?: string | null,
+};
+
+/**  Whether a connector has what it reads with: booleans and key names only. */
+export type ConnectorStatus_Serialize = {
+	service: ConnectorServiceId,
+	name: string,
+	/**
+	 *  The user added it to this repo (Settings › Clients › the repo): runs
+	 *  on the repo read only the services it's connected to. Always false
+	 *  on the logins' and a client's own page.
+	 */
+	connected: boolean,
+	ready: boolean,
+	/**  The settings it still needs, e.g. `FIGMA_TOKEN`. */
+	missing: string[],
+	/**  Its settings on the repo itself, e.g. `SIGRID_SYSTEM`. */
+	repoKeys: KnownKey[],
+	/**  Its settings on the client, shared by the client's repos. */
+	clientKeys: KnownKey[],
+	/**
+	 *  Where it reads for this repo, e.g. `chillinsurance · cms / backend`;
+	 *  on a repo's own page only. Never a secret.
+	 */
+	detail: string | null,
 };
 
 /**  When a connector's read happens. */
@@ -2558,10 +2622,28 @@ export type JsonView_Serialize = {
 	secretKeys: string[],
 };
 
-export type KeyGroup = {
+export type KeyGroup = KeyGroup_Serialize | KeyGroup_Deserialize;
+
+export type KeyGroup_Deserialize = {
 	id: string,
 	label: string,
 	keys: KnownKey[],
+	/**
+	 *  The connector these settings belong to: a repo's page shows them in
+	 *  its Connectors section, not in its settings.
+	 */
+	service?: ConnectorServiceId | null,
+};
+
+export type KeyGroup_Serialize = {
+	id: string,
+	label: string,
+	keys: KnownKey[],
+	/**
+	 *  The connector these settings belong to: a repo's page shows them in
+	 *  its Connectors section, not in its settings.
+	 */
+	service: ConnectorServiceId | null,
 };
 
 /**  Where one of the settings a repo needs for a service comes from. */
@@ -3822,6 +3904,21 @@ export type RepoConnector_Serialize = {
 	keys: KeySource_Serialize[],
 };
 
+/**  A repo, with its client. */
+export type RepoRef = RepoRef_Serialize | RepoRef_Deserialize;
+
+/**  A repo, with its client. */
+export type RepoRef_Deserialize = {
+	repo: string,
+	client?: string | null,
+};
+
+/**  A repo, with its client. */
+export type RepoRef_Serialize = {
+	repo: string,
+	client: string | null,
+};
+
 /**  One repo in a list. Only settings that aren't secret are shown. */
 export type RepoSummary = RepoSummary_Serialize | RepoSummary_Deserialize;
 
@@ -3834,7 +3931,7 @@ export type RepoSummary_Deserialize = {
 	/**  `REPO_DIR`, with the home folder as `~`. */
 	repo?: string | null,
 	account?: string | null,
-	connectors: ConnectorStatus[],
+	connectors: ConnectorStatus_Deserialize[],
 };
 
 /**  One repo in a list. Only settings that aren't secret are shown. */
@@ -3846,7 +3943,7 @@ export type RepoSummary_Serialize = {
 	/**  `REPO_DIR`, with the home folder as `~`. */
 	repo: string | null,
 	account: string | null,
-	connectors: ConnectorStatus[],
+	connectors: ConnectorStatus_Serialize[],
 };
 
 export type Retention = {

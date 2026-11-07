@@ -1,8 +1,14 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router";
-import { Check, CircleAlert, Plug } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router";
+import { Check, CircleAlert, Plug, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Page } from "@/components/ui/page";
@@ -103,10 +109,14 @@ export function ConnectorPage() {
         </section>
 
         <section aria-label="Repos" className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-fg">Repos</h2>
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-sm font-medium text-fg">Connected repos</h2>
+            <AddToRepo connector={connector} />
+          </div>
           {connector.repos.length === 0 ? (
             <p className="text-sm text-fg-muted">
-              No repos yet. Add them under a client in Settings › Clients.
+              Not connected to any repo yet. Runs read {connector.name} only on the repos it's added
+              to.
             </p>
           ) : (
             <ul className="divide-y divide-border rounded-md border border-border bg-bg-subtle">
@@ -213,6 +223,37 @@ function LoginForm({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Opens a repo's page with this service's connect dialog. */
+function AddToRepo({ connector }: { connector: ConnectorSettings }) {
+  const navigate = useNavigate();
+  if (connector.otherRepos.length === 0) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm">
+          <Plus strokeWidth={1.5} />
+          Add to a repo
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {connector.otherRepos.map((r) => (
+          <DropdownMenuItem
+            key={r.repo}
+            onSelect={() =>
+              navigate(`${repoPath(r.client, r.repo)}?connect=${encodeURIComponent(connector.id)}`)
+            }
+          >
+            <span className="font-mono">
+              {r.client && <span className="text-fg-subtle">{r.client} › </span>}
+              {r.repo}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

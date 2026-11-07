@@ -173,6 +173,38 @@ export function useTestClientConnector() {
   });
 }
 
+/** Connects a service to a repo, saving its settings. */
+export function useConnectRepo(name: string) {
+  const client = useQueryClient();
+  const refresh = useRefreshClients();
+  return useMutation({
+    mutationFn: (a: {
+      service: ConnectorServiceId;
+      repo: EnvChange[];
+      client: EnvChange[];
+      also: string[];
+    }) => ipc.connectRepo(name, a.service, a.repo, a.client, a.also),
+    onSuccess: (view) => {
+      client.setQueryData(clientKeys.repo(name), view);
+      refresh();
+    },
+  });
+}
+
+/** Disconnects a service from a repo. */
+export function useDisconnectRepo(name: string) {
+  const client = useQueryClient();
+  const refresh = useRefreshClients();
+  return useMutation({
+    mutationFn: (a: { service: ConnectorServiceId; clear: boolean }) =>
+      ipc.disconnectRepo(name, a.service, a.clear),
+    onSuccess: (view) => {
+      client.setQueryData(clientKeys.repo(name), view);
+      refresh();
+    },
+  });
+}
+
 /** Settings › Connectors: each service's login, reads and repos. */
 export function useConnectorSettings() {
   return useQuery({

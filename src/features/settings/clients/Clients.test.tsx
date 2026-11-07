@@ -18,18 +18,38 @@ import { renderApp } from "@/test/render";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 
-const connectors = (ready: string[]): ConnectorStatus[] =>
+const known = (key: string, secret = false) => ({ key, description: `What ${key} is`, secret });
+
+/** The services; those in `ready` are connected and set up. */
+const connectors = (ready: string[], connected: string[] = ready): ConnectorStatus[] =>
   (
     [
-      ["jira", "Jira", ["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"]],
-      ["github", "GitHub", ["REPO_DIR"]],
-      ["figma", "Figma", ["FIGMA_TOKEN"]],
+      [
+        "jira",
+        "Jira",
+        ["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+        ["JIRA_PROJECT"],
+        ["JIRA_URL"],
+      ],
+      ["github", "GitHub", ["REPO_DIR"], [], []],
+      ["figma", "Figma", ["FIGMA_TOKEN"], [], []],
+      [
+        "sigrid",
+        "Sigrid",
+        ["SIGRID_TOKEN", "SIGRID_CUSTOMER", "SIGRID_SYSTEM"],
+        ["SIGRID_SYSTEM", "SIGRID_SUBSYSTEM"],
+        ["SIGRID_CUSTOMER"],
+      ],
     ] as const
-  ).map(([service, name, keys]) => ({
+  ).map(([service, name, keys, repoKeys, clientKeys]) => ({
     service,
     name,
+    connected: connected.includes(service),
     ready: ready.includes(service),
     missing: ready.includes(service) ? [] : [...keys],
+    repoKeys: repoKeys.map((k) => known(k)),
+    clientKeys: clientKeys.map((k) => known(k)),
+    detail: ready.includes(service) && service === "jira" ? "chill.atlassian.net · CHB" : null,
   }));
 
 const repoGroups: KeyGroup[] = [
@@ -37,6 +57,7 @@ const repoGroups: KeyGroup[] = [
     id: "jira",
     label: "Jira",
     keys: [{ key: "JIRA_PROJECT", description: "The project key", secret: false }],
+    service: "jira",
   },
   {
     id: "repository",
@@ -45,6 +66,7 @@ const repoGroups: KeyGroup[] = [
       { key: "REPO_DIR", description: "Where the repo is", secret: false },
       { key: "DATABASE_URL", description: "Staging, read-only", secret: true },
     ],
+    service: null,
   },
 ];
 
@@ -53,11 +75,13 @@ const clientGroups: KeyGroup[] = [
     id: "jira",
     label: "Jira",
     keys: [{ key: "JIRA_URL", description: "The site", secret: false }],
+    service: "jira",
   },
   {
     id: "claude",
     label: "Claude",
     keys: [{ key: "CLAUDE_ACCOUNT", description: "Its repos' account", secret: false }],
+    service: null,
   },
 ];
 
@@ -376,10 +400,80 @@ describe("A repo's page", () => {
     renderApp("/settings/clients/Chill/Chill_Backend");
 
     const card = await screen.findByRole("region", { name: "Connectors" });
-    expect(within(card).getByRole("button", { name: "Test Figma" })).toBeDisabled();
+    // Only what it's connected to is listed.
+    expect(within(card).queryByRole("button", { name: "Test Figma" })).not.toBeInTheDocument();
+    expect(within(card).getByText("chill.atlassian.net · CHB")).toBeInTheDocument();
     await user.click(within(card).getByRole("button", { name: "Test Jira" }));
     expect(ipc.testClientConnector).toHaveBeenCalledWith("Chill_Backend", "jira");
     expect(await within(card).findByText("Signed in to Jira as Someone.")).toBeInTheDocument();
+  });
+
+  it("connects Sigrid with its settings on the repo and the client", async () => {
+    const user = userEvent.setup();
+    const connected = repoView({
+      connectors: connectors(["jira", "github"], ["jira", "github", "sigrid"]),
+    });
+    ipc.readRepo.mockResolvedValueOnce(repoView()).mockResolvedValue(connected);
+    ipc.connectRepo.mockResolvedValue(connected);
+    renderApp("/settings/clients/Chill/Chill_Backend");
+
+    const card = await screen.findByRole("region", { name: "Connectors" });
+    await user.click(within(card).getByRole("button", { name: "Add connector" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Sigrid" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect Sigrid to Chill_Backend" });
+    expect(dialog).toHaveTextContent("Shared with Chill's other repos");
+    expect(dialog).toHaveTextContent("Your Sigrid login isn't set: add SIGRID_TOKEN");
+    await user.type(within(dialog).getByLabelText("SIGRID_SYSTEM"), "cms");
+    await user.type(within(dialog).getByLabelText("SIGRID_SUBSYSTEM"), "backend");
+    await user.type(within(dialog).getByLabelText("SIGRID_CUSTOMER"), "chillinsurance");
+    await user.click(within(dialog).getByRole("button", { name: "Connect" }));
+
+    expect(ipc.connectRepo).toHaveBeenCalledWith(
+      "Chill_Backend",
+      "sigrid",
+      [
+        { kind: "set", key: "SIGRID_SYSTEM", value: "cms" },
+        { kind: "set", key: "SIGRID_SUBSYSTEM", value: "backend" },
+      ],
+      [{ kind: "set", key: "SIGRID_CUSTOMER", value: "chillinsurance" }],
+      [],
+    );
+    expect(await within(card).findByRole("button", { name: "Remove Sigrid" })).toBeInTheDocument();
+    // Its settings aren't in the repo's settings form too.
+    expect(screen.queryByRole("table", { name: "Jira settings" })).not.toBeInTheDocument();
+  });
+
+  it("adds a login-only service to the client's other repos too", async () => {
+    const user = userEvent.setup();
+    ipc.listClients.mockResolvedValue(makeList());
+    ipc.readRepo.mockResolvedValue(repoView());
+    ipc.connectRepo.mockResolvedValue(repoView());
+    renderApp("/settings/clients/Chill/Chill_Backend?connect=figma");
+
+    const dialog = await screen.findByRole("dialog", { name: "Connect Figma to Chill_Backend" });
+    await user.click(await within(dialog).findByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "Connect" }));
+    expect(ipc.connectRepo).toHaveBeenCalledWith(
+      "Chill_Backend",
+      "figma",
+      [],
+      [],
+      ["Chill_Frontend"],
+    );
+  });
+
+  it("removes a connector, keeping its settings unless asked", async () => {
+    const user = userEvent.setup();
+    ipc.readRepo.mockResolvedValue(repoView());
+    ipc.disconnectRepo.mockResolvedValue(repoView({ connectors: connectors(["github"]) }));
+    renderApp("/settings/clients/Chill/Chill_Backend");
+
+    const card = await screen.findByRole("region", { name: "Connectors" });
+    await user.click(within(card).getByRole("button", { name: "Remove Jira" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Jira from Chill_Backend?" });
+    expect(within(dialog).getByRole("checkbox")).not.toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(ipc.disconnectRepo).toHaveBeenCalledWith("Chill_Backend", "jira", false);
   });
 
   it("moves a repo to the Trash and goes back to its client", async () => {
