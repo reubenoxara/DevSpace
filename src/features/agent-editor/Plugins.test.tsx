@@ -331,4 +331,66 @@ describe("Agent tab's plugins", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
   });
+
+  it("opens a skill to read how it works, with its files and scripts", async () => {
+    const user = userEvent.setup();
+    const plugin = makePlugin();
+    plugin.contents!.scripts[0].tickedBy = ["bug-triage"];
+    ipc.pluginLibrary.mockResolvedValue(library([plugin]));
+    ipc.pluginItem.mockResolvedValue({
+      plugin: "kit",
+      kind: "skills",
+      item: plugin.contents!.skills[0]!,
+      files: [
+        {
+          path: "SKILL.md",
+          size: 120,
+          text: "---\nname: tdd\ndescription: Test first.\n---\n# Test first\n\nRead [the notes](refs/notes.md) before you start.\n",
+          truncated: false,
+        },
+        { path: "refs/notes.md", size: 20, text: "Red, green, refactor.", truncated: false },
+        { path: "check.cjs", size: 30, text: "console.log('ok');\n", truncated: false },
+        { path: "logo.png", size: 900, text: null, truncated: false },
+      ],
+      scripts: plugin.contents!.scripts.slice(0, 1),
+      usedBy: ["bug-triage"],
+    });
+    const { router } = renderApp("/agents/agents/plugins/kit");
+
+    const skills = await screen.findByRole("region", { name: "Skills" });
+    await user.click(within(skills).getByRole("link", { name: "tdd" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/agents/agents/plugins/kit/skills/tdd"),
+    );
+    expect(ipc.pluginItem).toHaveBeenCalledWith("agents", "kit", "skills/tdd");
+    expect(await screen.findByRole("heading", { name: "tdd" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
+      "DevSpace/Agents/kit/tdd",
+    );
+    expect(screen.getByText("Loaded by")).toBeInTheDocument();
+
+    // SKILL.md, rendered, its front matter apart.
+    const skill = screen.getByRole("article", { name: "SKILL.md" });
+    expect(within(skill).getByRole("heading", { name: "Test first" })).toBeInTheDocument();
+    expect(within(skill).getByText("description")).toBeInTheDocument();
+    expect(skill).not.toHaveTextContent("---");
+
+    // A link to a file beside it opens that file.
+    await user.click(within(skill).getByRole("link", { name: "the notes" }));
+    expect(await screen.findByRole("article", { name: "refs/notes.md" })).toHaveTextContent(
+      "Red, green, refactor.",
+    );
+    expect(router.state.location.search).toBe("?file=refs%2Fnotes.md");
+
+    // Code as text, a binary file not at all.
+    const files = screen.getByRole("navigation", { name: "Files" });
+    await user.click(within(files).getByRole("button", { name: "logo.png" }));
+    expect(screen.getByRole("article", { name: "logo.png" })).toHaveTextContent(/isn't text/);
+    const scripts = screen.getByRole("region", { name: "Scripts" });
+    expect(scripts).toHaveTextContent("Ticked by bug-triage");
+    await user.click(within(scripts).getByRole("button", { name: "check.cjs" }));
+    expect(screen.getByRole("article", { name: "check.cjs" })).toHaveTextContent(
+      "console.log('ok');",
+    );
+  });
 });

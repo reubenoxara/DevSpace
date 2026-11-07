@@ -21,6 +21,8 @@ import {
   type RoleKind,
   type SpottedRole_Serialize,
   type PluginLibrary_Serialize,
+  type PluginItemView_Serialize,
+  type ItemFile_Serialize,
   type PluginUpdate,
   type PluginUse_Serialize,
   type RunRefusals_Serialize,
@@ -376,6 +378,9 @@ export const ipc = {
   saveTool: (projectId: string, file: string, version: string, text: string | null) =>
     unwrap(commands.saveTool(projectId, file, version, text)),
   pluginLibrary: (projectId: string) => unwrap(commands.pluginLibrary(projectId)),
+  /** A downloaded plugin's skill, sub-agent or command (`skills/tdd`), with its files to read. */
+  pluginItem: (projectId: string, name: string, id: string) =>
+    unwrap(commands.pluginItem(projectId, name, id)),
   findPlugins: (repo: string) => unwrap(commands.findPlugins(repo)),
   addPlugin: (projectId: string, repo: string, name: string) =>
     unwrap(commands.addPlugin(projectId, repo, name)),
@@ -610,6 +615,8 @@ export type { AgentConnector, AgentInputKind, ConnectorServiceId, ConnectorWhen,
 export type ConnectorInfo = ConnectorInfo_Serialize;
 export type AgentInput = AgentInput_Serialize;
 export type PluginLibrary = PluginLibrary_Serialize;
+export type PluginItemView = PluginItemView_Serialize;
+export type ItemFile = ItemFile_Serialize;
 export type PluginInfo = PluginInfo_Serialize;
 export type PluginItem = PluginItem_Serialize;
 export type { PluginScript, RefusedScript };

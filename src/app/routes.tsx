@@ -10,6 +10,7 @@ import { ToolsPage } from "@/features/tools/ToolsPage";
 import { AgentCrumb, ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { AgentsPage } from "@/features/agent-editor/AgentsPage";
 import { PluginCrumb, PluginPage } from "@/features/agent-editor/PluginLibrary";
+import { PluginItemCrumb, PluginItemPage } from "@/features/agent-editor/PluginItemPage";
 import { CustomToolCrumb, CustomToolPage } from "@/features/agent-editor/ToolLibrary";
 import { EvaluationCrumb, EvaluationPage } from "@/features/agent-editor/Evaluate";
 import { PipelinesPage } from "@/features/pipelines/PipelinesPage";
@@ -74,8 +75,15 @@ export const routes: RouteObject[] = [
           },
           {
             path: ":projectId/plugins/:name",
-            element: <PluginPage />,
             handle: { crumb: PluginCrumb },
+            children: [
+              { index: true, element: <PluginPage /> },
+              {
+                path: ":kind/:item",
+                element: <PluginItemPage />,
+                handle: { crumb: PluginItemCrumb },
+              },
+            ],
           },
           // The same page as a tool's, with the Agent tab.
           { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: AgentCrumb } },

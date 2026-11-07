@@ -15,6 +15,7 @@ import type {
   AgentTemplate,
   FoundPlugins,
   PluginLibrary,
+  PluginItemView,
   PluginUpdate,
   RunRefusals,
   AttemptComparison,
@@ -284,6 +285,7 @@ export const ipc = {
       ) => Promise<ToolLibrary>
     >(),
   pluginLibrary: vi.fn<(projectId: string) => Promise<PluginLibrary>>(),
+  pluginItem: vi.fn<(projectId: string, name: string, id: string) => Promise<PluginItemView>>(),
   findPlugins: vi.fn<(repo: string) => Promise<FoundPlugins>>(),
   addPlugin: vi.fn<(projectId: string, repo: string, name: string) => Promise<PluginLibrary>>(),
   downloadPlugin: vi.fn<(projectId: string, name: string) => Promise<PluginLibrary>>(),
@@ -551,6 +553,7 @@ export function resetIpc() {
   ipc.setClaudeDefaultAccount.mockReset();
   ipc.connectorLibrary.mockReset().mockResolvedValue([]);
   ipc.testConnector.mockReset();
+  ipc.pluginItem.mockReset();
   ipc.pluginLibrary.mockReset().mockResolvedValue({
     displayFile: "~/Workspace/oxara/DevSpace/agents/plugins.json",
     plugins: [],

@@ -739,6 +739,114 @@ pub fn library(root: &Path, store: &Path) -> PluginResult<Vec<PluginInfo>> {
         .collect())
 }
 
+/// One file of a plugin's skill, sub-agent or command, as its page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemFile {
+    /// Its path in the skill's folder (`SKILL.md`, `references/api.md`), or
+    /// the file's name for a sub-agent or command.
+    pub path: String,
+    pub size: u32,
+    /// Its text, up to [`ITEM_FILE_MAX`]; `None` for a binary file or one
+    /// past the page's total.
+    pub text: Option<String>,
+    pub truncated: bool,
+}
+
+/// Most of one file shown on an item's page, and of all its files together.
+pub const ITEM_FILE_MAX: usize = 256 * 1024;
+const ITEM_TOTAL_MAX: usize = 2 * 1024 * 1024;
+/// Most files listed from one skill's folder, and how deep.
+const ITEM_FILES: usize = 80;
+const ITEM_DEPTH: usize = 3;
+
+/// The files of `id` (`skills/tdd`, `agents/reviewer`, `commands/build`) in
+/// the downloaded plugin `name`, to read on its page: real files only, never
+/// through a symbolic link or into a hidden folder, its main file first.
+/// Nothing in it is run.
+pub fn item_files(root: &Path, store: &Path, name: &str, id: &str) -> PluginResult<Vec<ItemFile>> {
+    let pin = read_pins(root)?
+        .into_iter()
+        .find(|p| p.name == name)
+        .ok_or_else(|| PluginError::NotFound(format!("No plugin {name} in the library.")))?;
+    let dir = store_dir(store, &pin);
+    if !is_real_dir(&dir) {
+        return Err(PluginError::Invalid(format!(
+            "{name} isn't downloaded: download it first."
+        )));
+    }
+    let manifest = plugin_manifest(&dir);
+    let not_found = || PluginError::NotFound(format!("{name} has no {id}."));
+    let (kind, item) = id.split_once('/').ok_or_else(not_found)?;
+    let mut files: Vec<(String, PathBuf)> = match kind {
+        "skills" => {
+            let (_, folder) = skill_dirs(&dir, &manifest, is_skills_repo(&pin, &dir))
+                .into_iter()
+                .find(|(n, _)| n == item)
+                .ok_or_else(not_found)?;
+            let mut out = Vec::new();
+            walk_item(&folder, "", 1, &mut out);
+            out
+        }
+        "agents" | "commands" => {
+            let (_, file) = md_files(&dir, kind, &manifest, kind)
+                .into_iter()
+                .find(|(n, _)| n == item)
+                .ok_or_else(not_found)?;
+            let shown = file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            vec![(shown, file)]
+        }
+        _ => return Err(not_found()),
+    };
+    // SKILL.md, then the other Markdown, then the rest, each by path.
+    files.sort_by_key(|(p, _)| (p != "SKILL.md", !p.ends_with(".md"), p.clone()));
+    let mut total = 0;
+    Ok(files
+        .into_iter()
+        .map(|(path, full)| {
+            let bytes = fs::read(&full).unwrap_or_default();
+            let size = bytes.len().min(u32::MAX as usize) as u32;
+            let head = &bytes[..bytes.len().min(ITEM_FILE_MAX)];
+            let binary = head.contains(&0);
+            let text = (!binary && total < ITEM_TOTAL_MAX).then(|| {
+                total += head.len();
+                String::from_utf8_lossy(head).into_owned()
+            });
+            ItemFile {
+                truncated: text.is_some() && bytes.len() > ITEM_FILE_MAX,
+                path,
+                size,
+                text,
+            }
+        })
+        .collect())
+}
+
+/// A skill folder's real files, never into hidden folders or `node_modules`.
+fn walk_item(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+    let mut entries: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        if out.len() >= ITEM_FILES {
+            return;
+        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        let path = e.path();
+        let rel = format!("{prefix}{name}");
+        if is_real_file(&path) {
+            out.push((rel, path));
+        } else if depth < ITEM_DEPTH && is_real_dir(&path) {
+            walk_item(&path, &format!("{rel}/"), depth + 1, out);
+        }
+    }
+}
+
 /// Adds `name` from `repo` at its latest commit, and downloads it.
 pub fn add(root: &Path, git: &Git, repo: &str, name: &str) -> PluginResult<Pin> {
     let mut pins = read_pins(root)?;
@@ -1645,6 +1753,39 @@ mod tests {
         assert_eq!(c.skills[1].description.as_deref(), Some("Test first."));
         assert_eq!(c.skills[0].warnings.len(), 2);
         assert!(c.skills[1].warnings.is_empty());
+    }
+
+    #[test]
+    fn reads_an_items_files_for_its_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, store) = (tmp.path().join("agents"), tmp.path().join("store"));
+        let pin = Pin {
+            name: "kit".into(),
+            repo: "acme/kit".into(),
+            path: "kit".into(),
+            commit: "a".repeat(40),
+        };
+        fs::create_dir_all(&root).unwrap();
+        write_pins(&root, std::slice::from_ref(&pin)).unwrap();
+        let err = item_files(&root, &store, "kit", "skills/tdd").unwrap_err();
+        assert!(err.to_string().contains("download it first"), "{err}");
+
+        let dir = store_dir(&store, &pin);
+        plugin(&dir);
+        write(&dir.join("skills/tdd/.secret/x.md"), "hidden");
+        write(&dir.join("skills/tdd/logo.png"), "\u{0}png");
+        let files = item_files(&root, &store, "kit", "skills/tdd").unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        // SKILL.md first, Markdown next; never the link or a hidden folder.
+        assert_eq!(paths, ["SKILL.md", "refs/notes.md", "check.js", "logo.png"]);
+        assert!(files[0].text.as_deref().unwrap().contains("Write a test."));
+        assert_eq!(files[3].text, None, "binary");
+
+        let agent = item_files(&root, &store, "kit", "agents/reviewer").unwrap();
+        assert_eq!(agent[0].path, "reviewer.md");
+        assert!(item_files(&root, &store, "kit", "skills/nope").is_err());
+        assert!(item_files(&root, &store, "kit", "hooks/start").is_err());
+        assert!(item_files(&root, &store, "kit", "skills/../hooks").is_err());
     }
 
     #[test]

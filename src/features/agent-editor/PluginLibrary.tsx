@@ -30,6 +30,7 @@ import {
   useRemovePlugin,
   useUpdatePlugin,
 } from "./queries";
+import { pluginItemPath } from "./pluginItem";
 
 /** The plugin library on the Agents page. */
 export function PluginsSection({ project }: { project: Project }) {
@@ -245,7 +246,18 @@ function AddPluginDialog({ projectId, onClose }: { projectId: string; onClose: (
 }
 
 export function PluginCrumb() {
-  const { name } = useParams();
+  const { projectId = "", name = "", item } = useParams();
+  // A link back while one of its skills is open.
+  if (item) {
+    return (
+      <Link
+        to={pluginPath(projectId, name)}
+        className="focus-ring rounded-sm text-fg-muted transition-colors hover:text-fg"
+      >
+        {name}
+      </Link>
+    );
+  }
   return (
     <span data-tauri-drag-region className="font-medium text-fg">
       {name}
@@ -289,6 +301,7 @@ export function PluginPage() {
     );
   }
 
+  const itemAt = (id: string) => pluginItemPath(projectId, plugin.name, id);
   const failed = (what: string) => (err: Error) =>
     toast(what, { description: err.message, variant: "error" });
 
@@ -362,9 +375,9 @@ export function PluginPage() {
         ) : (
           plugin.contents && (
             <>
-              <ItemList title="Skills" items={plugin.contents.skills} />
-              <ItemList title="Sub-agents" items={plugin.contents.agents} />
-              <ItemList title="Commands" items={plugin.contents.commands} />
+              <ItemList title="Skills" items={plugin.contents.skills} at={itemAt} />
+              <ItemList title="Sub-agents" items={plugin.contents.agents} at={itemAt} />
+              <ItemList title="Commands" items={plugin.contents.commands} at={itemAt} />
               <ScriptList scripts={plugin.contents.scripts} />
               <section aria-label="Never loaded" className="flex flex-col gap-2">
                 <h2 className="flex items-center gap-2 text-sm font-medium text-fg">
@@ -469,7 +482,16 @@ export function PluginPage() {
   );
 }
 
-function ItemList({ title, items }: { title: string; items: PluginItem[] }) {
+function ItemList({
+  title,
+  items,
+  at,
+}: {
+  title: string;
+  items: PluginItem[];
+  /** The item's page, to read how it works. */
+  at: (id: string) => string;
+}) {
   if (items.length === 0) return null;
   return (
     <section aria-label={title} className="flex flex-col gap-2">
@@ -479,7 +501,12 @@ function ItemList({ title, items }: { title: string; items: PluginItem[] }) {
       <ul className="divide-y divide-border rounded-md border border-border bg-bg-subtle">
         {items.map((item) => (
           <li key={item.id} className="flex flex-col gap-1 px-4 py-2.5">
-            <span className="font-mono text-[13px] text-fg">{item.name}</span>
+            <Link
+              to={at(item.id)}
+              className="focus-ring self-start rounded-sm font-mono text-[13px] text-fg hover:underline"
+            >
+              {item.name}
+            </Link>
             {item.description && (
               <span className="line-clamp-2 text-sm text-fg-muted">{item.description}</span>
             )}

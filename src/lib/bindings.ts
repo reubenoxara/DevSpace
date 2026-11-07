@@ -295,6 +295,8 @@ export const commands = {
 	checkPluginUpdate: (projectId: string, name: string) => typedError<PluginUpdate, AppError>(__TAURI_INVOKE("check_plugin_update", { projectId, name })),
 	updatePlugin: (projectId: string, name: string, commit: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("update_plugin", { projectId, name, commit })),
 	removePlugin: (projectId: string, name: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("remove_plugin", { projectId, name })),
+	/**  A downloaded plugin's skill, sub-agent or command, with its files. */
+	pluginItem: (projectId: string, name: string, id: string) => typedError<PluginItemView_Serialize, AppError>(__TAURI_INVOKE("plugin_item", { projectId, name, id })),
 	/**  The project's services and whether each is running. */
 	listServices: (projectId: string) => typedError<ServiceInfo_Serialize[], AppError>(__TAURI_INVOKE("list_services", { projectId })),
 	startService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("start_service", { projectId, serviceId })),
@@ -2556,6 +2558,41 @@ export type InputValue = boolean | number | null | string | string[];
 /**  One thing in an orchestration: an orchestrator run, or a request. */
 export type Item = Item_Serialize | Item_Deserialize;
 
+/**  One file of a plugin's skill, sub-agent or command, as its page shows it. */
+export type ItemFile = ItemFile_Serialize | ItemFile_Deserialize;
+
+/**  One file of a plugin's skill, sub-agent or command, as its page shows it. */
+export type ItemFile_Deserialize = {
+	/**
+	 *  Its path in the skill's folder (`SKILL.md`, `references/api.md`), or
+	 *  the file's name for a sub-agent or command.
+	 */
+	path: string,
+	size: number,
+	/**
+	 *  Its text, up to [`ITEM_FILE_MAX`]; `None` for a binary file or one
+	 *  past the page's total.
+	 */
+	text?: string | null,
+	truncated: boolean,
+};
+
+/**  One file of a plugin's skill, sub-agent or command, as its page shows it. */
+export type ItemFile_Serialize = {
+	/**
+	 *  Its path in the skill's folder (`SKILL.md`, `references/api.md`), or
+	 *  the file's name for a sub-agent or command.
+	 */
+	path: string,
+	size: number,
+	/**
+	 *  Its text, up to [`ITEM_FILE_MAX`]; `None` for a binary file or one
+	 *  past the page's total.
+	 */
+	text: string | null,
+	truncated: boolean,
+};
+
 export type ItemKind = 
 /**  One of the orchestrator's own runs: the first, then one per round. */
 "orchestrator" | "run" | "ask";
@@ -3477,6 +3514,37 @@ export type PluginInfo_Serialize = {
 } & Pin;
 
 export type PluginItem = PluginItem_Serialize | PluginItem_Deserialize;
+
+/**  One skill, sub-agent or command of a plugin, to read how it works. */
+export type PluginItemView = PluginItemView_Serialize | PluginItemView_Deserialize;
+
+/**  One skill, sub-agent or command of a plugin, to read how it works. */
+export type PluginItemView_Deserialize = {
+	plugin: string,
+	item: PluginItem_Deserialize,
+	/**  `skills`, `agents` or `commands`. */
+	kind: string,
+	/**  Its files, the main one first. */
+	files: ItemFile_Deserialize[],
+	/**  A skill's scripts, with the agents that tick each. */
+	scripts: PluginScript[],
+	/**  The project's agents that load it. */
+	usedBy: string[],
+};
+
+/**  One skill, sub-agent or command of a plugin, to read how it works. */
+export type PluginItemView_Serialize = {
+	plugin: string,
+	item: PluginItem_Serialize,
+	/**  `skills`, `agents` or `commands`. */
+	kind: string,
+	/**  Its files, the main one first. */
+	files: ItemFile_Serialize[],
+	/**  A skill's scripts, with the agents that tick each. */
+	scripts: PluginScript[],
+	/**  The project's agents that load it. */
+	usedBy: string[],
+};
 
 export type PluginItem_Deserialize = {
 	/**  `skills/tdd`, `agents/code-reviewer`, `commands/build`. */

@@ -140,6 +140,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::plugins::check_plugin_update,
             commands::plugins::update_plugin,
             commands::plugins::remove_plugin,
+            commands::plugins::plugin_item,
             commands::services::list_services,
             commands::services::start_service,
             commands::services::stop_service,

@@ -5,15 +5,25 @@ import { toast } from "@/components/ui/toast-store";
 import { ipc } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 
-/** Web links open in the default browser; the app window never navigates away. */
-function Link({ href, children }: ComponentProps<"a">) {
+/**
+ * Web links open in the default browser; the app window never navigates away.
+ * `onLocal` takes any other link (a file beside the one shown) and says
+ * whether it handled it.
+ */
+function Link({
+  href,
+  children,
+  onLocal,
+}: ComponentProps<"a"> & { onLocal?: (href: string) => boolean }) {
   const web = !!href && /^https?:\/\//.test(href);
+  const local = !web && !!href && !!onLocal;
   return (
     <a
       href={href}
       title={href}
       onClick={(e) => {
         e.preventDefault();
+        if (local && onLocal(href)) return;
         if (web)
           void ipc
             .openUrl(href)
@@ -23,7 +33,7 @@ function Link({ href, children }: ComponentProps<"a">) {
       }}
       className={cn(
         "text-accent underline-offset-2",
-        web ? "cursor-pointer hover:underline" : "cursor-default",
+        web || local ? "cursor-pointer hover:underline" : "cursor-default",
       )}
     >
       {children}
@@ -79,10 +89,22 @@ const components: Components = {
 };
 
 /** A report, rendered. Raw HTML in it is shown as text, never run. */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({
+  text,
+  className,
+  onLocalLink,
+}: {
+  text: string;
+  className?: string;
+  /** Takes links that aren't web links; returns whether it handled one. */
+  onLocalLink?: (href: string) => boolean;
+}) {
+  const withLinks: Components = onLocalLink
+    ? { ...components, a: (p) => <Link {...p} onLocal={onLocalLink} /> }
+    : components;
   return (
     <div className={cn("max-w-[78ch] text-sm text-fg select-text", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={withLinks}>
         {text}
       </ReactMarkdown>
     </div>

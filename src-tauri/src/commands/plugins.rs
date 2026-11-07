@@ -9,7 +9,8 @@ use specta::Type;
 use tauri::{AppHandle, Manager};
 
 use crate::agents::plugins::{
-    self, Git, PluginCandidate, PluginInfo, PluginUpdate, repo_from_input,
+    self, Git, ItemFile, PluginCandidate, PluginInfo, PluginItem, PluginScript, PluginUpdate,
+    repo_from_input,
 };
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
@@ -151,4 +152,86 @@ pub async fn remove_plugin(
     let root = root(&app, &project_id)?;
     plugins::remove(&root, &name)?;
     library(&app, &project_id, &root)
+}
+
+/// One skill, sub-agent or command of a plugin, to read how it works.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginItemView {
+    pub plugin: String,
+    pub item: PluginItem,
+    /// `skills`, `agents` or `commands`.
+    pub kind: String,
+    /// Its files, the main one first.
+    pub files: Vec<ItemFile>,
+    /// A skill's scripts, with the agents that tick each.
+    pub scripts: Vec<PluginScript>,
+    /// The project's agents that load it.
+    pub used_by: Vec<String>,
+}
+
+/// A downloaded plugin's skill, sub-agent or command, with its files.
+#[tauri::command]
+#[specta::specta]
+pub async fn plugin_item(
+    app: AppHandle,
+    project_id: String,
+    name: String,
+    id: String,
+) -> AppResult<PluginItemView> {
+    let root = root(&app, &project_id)?;
+    let lib = library(&app, &project_id, &root)?;
+    let plugin = lib
+        .plugins
+        .into_iter()
+        .find(|p| p.pin.name == name)
+        .ok_or_else(|| AppError::NotFound(format!("No plugin {name} in the library.")))?;
+    let contents = plugin
+        .contents
+        .ok_or_else(|| AppError::Invalid(format!("{name} isn't downloaded: download it first.")))?;
+    let (kind, _) = id
+        .split_once('/')
+        .ok_or_else(|| AppError::NotFound(format!("{name} has no {id}.")))?;
+    let list = match kind {
+        "skills" => &contents.skills,
+        "agents" => &contents.agents,
+        "commands" => &contents.commands,
+        _ => return Err(AppError::NotFound(format!("{name} has no {id}."))),
+    };
+    let item = list
+        .iter()
+        .find(|i| i.id == id)
+        .cloned()
+        .ok_or_else(|| AppError::NotFound(format!("{name} has no {id}.")))?;
+    let files = plugins::item_files(&root, &store(&app), &name, &id)?;
+    let scripts = contents
+        .scripts
+        .into_iter()
+        .filter(|s| kind == "skills" && s.skill == item.name)
+        .collect();
+    let (_, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), &project_id)?;
+    let used_by = match manifest.agents.as_deref() {
+        Some(pattern) => crate::agents::find(&root, pattern)
+            .0
+            .into_iter()
+            .filter(|a| {
+                a.def
+                    .plugins
+                    .iter()
+                    .any(|u| u.name == name && u.only.as_ref().is_none_or(|o| o.contains(&id)))
+            })
+            .map(|a| a.id)
+            .collect(),
+        None => Vec::new(),
+    };
+    Ok(PluginItemView {
+        plugin: name,
+        kind: kind.to_string(),
+        item,
+        files,
+        scripts,
+        used_by,
+    })
 }

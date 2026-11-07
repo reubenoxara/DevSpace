@@ -63,7 +63,17 @@ export function useDeleteAgent(projectId: string, agentId: string) {
 
 export const pluginKeys = {
   library: (projectId: string) => ["plugins", projectId] as const,
+  item: (projectId: string, name: string, id: string) =>
+    ["plugins", projectId, "item", name, id] as const,
 };
+
+/** One skill, sub-agent or command of a plugin, with its files. */
+export function usePluginItem(projectId: string, name: string, id: string) {
+  return useQuery({
+    queryKey: pluginKeys.item(projectId, name, id),
+    queryFn: () => ipc.pluginItem(projectId, name, id),
+  });
+}
 
 export function usePluginLibrary(projectId: string | undefined) {
   return useQuery({
