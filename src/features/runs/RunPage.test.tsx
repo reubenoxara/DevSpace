@@ -163,6 +163,35 @@ describe("A run of DevSpace's own agent", () => {
     expect(screen.queryByRole("heading", { name: "Summary" })).not.toBeInTheDocument();
   });
 
+  it("shows what the connectors read, fetched, skipped and called", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(agentRun(ended));
+    ipc.runReport.mockResolvedValue({ text: "status: done\n", truncated: false });
+    ipc.runReads.mockResolvedValue({
+      skipped: [{ service: "sigrid", reason: "Not set up for this repo (no SIGRID_SYSTEM)." }],
+      before: [
+        { status: "read", what: "Linked issue DE-2", read: "jiraIssue", reason: null },
+        { status: "failed", what: "Figma frame 1:2", read: null, reason: "403 Forbidden" },
+      ],
+      during: [
+        { read: "jiraSearch", calls: 3 },
+        { read: "githubFile", calls: 0 },
+      ],
+    });
+    renderApp(`/runs/${RUN_ID}`);
+
+    await user.click(await screen.findByRole("tab", { name: "Reads" }));
+    expect(screen.getByRole("region", { name: "Skipped" })).toHaveTextContent(
+      "SigridNot set up for this repo",
+    );
+    const before = screen.getByRole("region", { name: "Before the run" });
+    expect(before).toHaveTextContent("Linked issue DE-2");
+    expect(before).toHaveTextContent("403 Forbidden");
+    const during = screen.getByRole("region", { name: "During the run" });
+    expect(during).toHaveTextContent("3Jira search calls");
+    expect(during).toHaveTextContent("0GitHub files calls");
+  });
+
   it("lists refused calls with Allow, and padlocks secret reads", async () => {
     const user = userEvent.setup();
     ipc.getRun.mockResolvedValue(agentRun(ended));

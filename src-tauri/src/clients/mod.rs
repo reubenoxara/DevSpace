@@ -62,8 +62,17 @@ pub const ACCOUNTS_DIR: &str = "claude-accounts";
 /// Names no client, repo or account can have, ignoring case: they name the
 /// store's own files and folders.
 pub const RESERVED: &[&str] = &["shared", "logins", "claude-accounts", "client"];
+/// When the Sigrid token in `logins.env` was saved (YYYY-MM-DD): it lasts
+/// a year. Not secret-looking, so it's shown.
+pub const SIGRID_ADDED: &str = "SIGRID_ADDED";
 /// The keys that are the user's own logins to services.
-pub const LOGIN_KEYS: &[&str] = &["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN", "SLACK_TOKEN"];
+pub const LOGIN_KEYS: &[&str] = &[
+    "JIRA_EMAIL",
+    "JIRA_API_TOKEN",
+    "FIGMA_TOKEN",
+    "SLACK_TOKEN",
+    "SIGRID_TOKEN",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientsError {
@@ -185,6 +194,14 @@ pub const LOGIN_GROUPS: &[Group] = &[
         "Slack",
         &[("SLACK_TOKEN", "A Slack app's token with read scopes only")],
     ),
+    (
+        "sigrid",
+        "Sigrid",
+        &[(
+            "SIGRID_TOKEN",
+            "Your Sigrid token, from Sigrid's user settings (it lasts a year)",
+        )],
+    ),
 ];
 
 /// The known keys of a client's `client.env`.
@@ -208,6 +225,14 @@ pub const CLIENT_GROUPS: &[Group] = &[
         &[(
             "CLAUDE_ACCOUNT",
             "The Claude account its repos' agent runs use",
+        )],
+    ),
+    (
+        "sigrid",
+        "Sigrid",
+        &[(
+            "SIGRID_CUSTOMER",
+            "Sigrid's name for the client, e.g. chillinsurance",
         )],
     ),
 ];
@@ -251,6 +276,17 @@ pub const REPO_GROUPS: &[Group] = &[
             "DATABASE_URL",
             "Staging Postgres, for a user that can only read",
         )],
+    ),
+    (
+        "sigrid",
+        "Sigrid",
+        &[
+            ("SIGRID_SYSTEM", "Sigrid's system for this repo, e.g. cms"),
+            (
+                "SIGRID_SUBSYSTEM",
+                "Its subsystem, when the repo is one part of a system, e.g. backend",
+            ),
+        ],
     ),
 ];
 
@@ -1083,7 +1119,17 @@ impl Store {
         version_seen: &str,
         changes: &[EnvChange],
     ) -> ClientsResult<ClientView> {
-        self.save_file(&self.logins_path(), "Your logins", version_seen, changes)?;
+        // A new Sigrid token lasts a year from today: Home warns before then.
+        let mut changes = changes.to_vec();
+        if changes.iter().any(|c| {
+            matches!(c, EnvChange::Set { key, value } if key == "SIGRID_TOKEN" && !value.trim().is_empty())
+        }) {
+            changes.push(EnvChange::Set {
+                key: SIGRID_ADDED.into(),
+                value: accounts::local_date(crate::home::now_secs()),
+            });
+        }
+        self.save_file(&self.logins_path(), "Your logins", version_seen, &changes)?;
         self.read_logins()
     }
 

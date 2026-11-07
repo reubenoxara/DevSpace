@@ -234,6 +234,21 @@ pub struct PullFiles {
     pub revise: bool,
 }
 
+/// The paths a pull request changes, from its JSON (`gh pr view`'s
+/// `files`): empty when it can't be read.
+pub fn changed_files(pull_json: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(pull_json) else {
+        return Vec::new();
+    };
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    v["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f["path"].as_str().map(str::to_string))
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FollowUp {
     /// What changed since the last review.

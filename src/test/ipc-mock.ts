@@ -6,6 +6,8 @@
 import { vi } from "vitest";
 import { makeHome } from "./fixtures";
 import type {
+  ConnectorLine,
+  RunReads,
   DeletedAgent,
   AgentChange,
   AgentFiles,
@@ -204,6 +206,9 @@ export const ipc = {
   listPipelineRuns: vi.fn<(pipelineId: string | null) => Promise<PipelineRun[]>>(),
   pipelineRunView: vi.fn<(id: string) => Promise<PipelineRunView>>(),
   continuePipelineStep: vi.fn<(runId: string, stepId: string) => Promise<null>>(),
+  runReads: vi.fn<(id: string) => Promise<RunReads | null>>(),
+  agentConnectorLines:
+    vi.fn<(projectId: string, agentId: string, client: string) => Promise<ConnectorLine[]>>(),
   decidePipelineStep:
     vi.fn<
       (
@@ -467,6 +472,8 @@ export function resetIpc() {
   ipc.listPipelineRuns.mockReset().mockResolvedValue([]);
   ipc.pipelineRunView.mockReset();
   ipc.continuePipelineStep.mockReset().mockResolvedValue(null);
+  ipc.runReads.mockReset().mockResolvedValue(null);
+  ipc.agentConnectorLines.mockReset().mockResolvedValue([]);
   ipc.decidePipelineStep.mockReset().mockResolvedValue(null);
   ipc.stopPipelineRun.mockReset().mockResolvedValue(null);
   ipc.retryPipelineStep.mockReset().mockResolvedValue(null);

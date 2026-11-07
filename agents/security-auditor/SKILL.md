@@ -26,6 +26,15 @@ The arguments are: `report` (where to write your report), `fields` (the fields y
    - **Budget**: `budget` from `inputs`, a maximum number of agent invocations across all phases, else 20. Apply the skill's strict budget gate before any reconnaissance agent.
    - **Scope**: `scope` from `inputs`, if given: the paths to audit, as a scoped run. Otherwise the whole repository.
 
+## Sigrid's findings
+
+When the repo is set up in Sigrid, DevSpace fetched its open security findings and its dependencies with known vulnerabilities before the run (listed under **Fetched before the run** at the end of this skill). Read them in the reconnaissance phase and treat each as a **candidate**, not a result: Sigrid's findings come from static analysis of the default branch and can be wrong, out of date or already handled elsewhere.
+
+- Give each one to the hunters with the rest of the candidates, and confirm or reject it with your own evidence from the code, as the skill does for any candidate.
+- For a vulnerable dependency, check whether the vulnerable code path is reachable from this repo before rating it.
+- In the report, say for every Sigrid candidate whether it was confirmed, rejected (and why) or left as `needs_validation`, and mark the findings that started from Sigrid with `source: Sigrid` in their evidence.
+- A repo without Sigrid has nothing listed: carry on as normal.
+
 ## What you can't do here, and what to do instead
 
 - **Running the target's code.** You have no way to build, test or run it, and nothing here gives the OS-enforced sandbox the skill asks for. Treat every execution step as unavailable: don't execute target code, and report what would need running as `needs_validation` with a safe validation plan, as the skill says.
@@ -46,6 +55,7 @@ Then:
 
 - `## Summary`: the profile, scope and budget used, the agents spent, the source ref, and the output directory's path.
 - The text of the run's `REPORT.md`, with its headings one level down.
+- `## Sigrid`: each of Sigrid's candidates and what became of it (confirmed, rejected and why, or needs_validation). Leave the section out when nothing came from Sigrid.
 - `## Not covered`: what this run didn't cover (deferred, out of scope, blocked), from the coverage ledger.
 
 ## Rules

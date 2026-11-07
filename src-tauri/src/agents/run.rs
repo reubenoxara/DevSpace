@@ -377,6 +377,33 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         ),
     );
     say(out, format!("Client settings: {}", client.source));
+    // What the connectors did, for the run page's Reads section.
+    let mut run_reads = super::reads::RunReads::default();
+    // Sigrid's reads need the repo's system: a repo without one runs
+    // without them, quietly, so one agent can tick them for every client.
+    let without_sigrid;
+    let def = if !super::sigrid::set_up(&client)
+        && def
+            .connectors
+            .keys()
+            .any(|c| c.service() == super::Service::Sigrid)
+    {
+        say(
+            out,
+            "Sigrid: not set up for this repo (no SIGRID_SYSTEM), so its reads are skipped.".into(),
+        );
+        run_reads.skipped.push(super::reads::SkippedService {
+            service: super::Service::Sigrid,
+            reason: "Not set up for this repo (no SIGRID_SYSTEM).".into(),
+        });
+        let mut d = def.clone();
+        d.connectors
+            .retain(|c, _| c.service() != super::Service::Sigrid);
+        without_sigrid = d;
+        &without_sigrid
+    } else {
+        def
+    };
 
     // The repository and its default branch, from the client's REPO_DIR.
     let repo = match (def.workspace, &client.repo_dir) {
@@ -506,7 +533,9 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
                 let (got, notes) = reads.fetch_before(&ticket, &dir);
                 for n in notes {
                     say(out, format!("  couldn't fetch {n}"));
+                    run_reads.before.push(failed_read(&n));
                 }
+                run_reads.before.extend(got.iter().map(read_ok));
                 say(
                     out,
                     format!(
@@ -518,6 +547,47 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             }
         }
         ticket_file = Some(file);
+    }
+
+    // Sigrid's Before reads come from the repo itself, with or without a
+    // ticket: a pull request's own files, else the whole repo.
+    if def
+        .before()
+        .iter()
+        .any(|c| c.service() == super::Service::Sigrid)
+    {
+        let before: Vec<_> = def
+            .before()
+            .into_iter()
+            .filter(|c| c.service() == super::Service::Sigrid)
+            .collect();
+        let files = pull.as_ref().map(|p| super::pull::changed_files(&p.pull));
+        let live = super::connect::Live {
+            setup,
+            client: &client,
+        };
+        let reads = super::connect::Connectors::new(before, None, &live, client.secrets());
+        let dir = work.join("tickets").join(format!("{name}-sigrid"));
+        let _ = fs::remove_dir_all(&dir);
+        let (got, notes) = reads.fetch_before_sigrid(files.as_deref(), &dir);
+        for n in notes {
+            say(out, format!("  couldn't fetch {n}"));
+            run_reads.before.push(failed_read(&n));
+        }
+        run_reads.before.extend(got.iter().map(read_ok));
+        if !got.is_empty() {
+            say(
+                out,
+                format!(
+                    "Sigrid: {}",
+                    got.iter()
+                        .map(|f| f.what.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            );
+        }
+        fetched.extend(got);
     }
 
     // Where it works.
@@ -905,6 +975,17 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             let _ = keep_refusals(&refusals, dir);
         }
     }
+    // What the connectors did: Before reads, skipped services and the calls
+    // made during the run.
+    if !def.during().is_empty() {
+        let log_text = fs::read_to_string(&log).unwrap_or_default();
+        run_reads.during = super::reads::count_during(&log_text, &def.during());
+    }
+    if let Some(dir) = &setup.run_dir
+        && !run_reads.is_empty()
+    {
+        let _ = super::reads::keep(&run_reads, dir);
+    }
     // The runner pauses the account's queued runs until it resets.
     if let (Some(resets), Some(dir)) = (outcome.rate_limited, &setup.run_dir)
         && dir.join("output.log").is_file()
@@ -1140,6 +1221,27 @@ fn keep_requests(from: &Path, to: &Path) -> usize {
     }
     let _ = fs::remove_dir_all(from);
     n
+}
+
+/// A Before read that worked, for `reads.json`.
+fn read_ok(f: &super::connect::Fetched) -> super::reads::BeforeRead {
+    super::reads::BeforeRead {
+        status: super::reads::BeforeStatus::Read,
+        what: f.what.clone(),
+        read: Some(f.read),
+        reason: None,
+    }
+}
+
+/// A Before read that failed, from its note (`what: why`, already masked).
+fn failed_read(note: &str) -> super::reads::BeforeRead {
+    let (what, reason) = note.split_once(": ").unwrap_or((note, ""));
+    super::reads::BeforeRead {
+        status: super::reads::BeforeStatus::Failed,
+        what: what.to_string(),
+        read: None,
+        reason: (!reason.is_empty()).then(|| reason.to_string()),
+    }
 }
 
 /// Writes the refused calls into the run's folder (one the runner made), for
@@ -3318,6 +3420,36 @@ echo '{{"type":"agent_settled","aborted":false}}'"#,
                     n.starts_with(".pi-") || n.starts_with(".sandbox-")
                 })
         );
+    }
+
+    /// An agent that ticks Sigrid runs for a repo without it: the reads are
+    /// skipped quietly, and the run's Reads record says so.
+    #[test]
+    fn skips_sigrid_for_a_repo_without_it_and_records_the_reads() {
+        let mut w = world(
+            r#"{"name":"Triage","connectors":{"sigridSecurity":"before","sigridRatings":"during"}}"#,
+        );
+        let run_dir = w.dir.join("runs/r1");
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("output.log"), "").unwrap();
+        w.setup.run_dir = Some(run_dir.clone());
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("Sigrid: not set up for this repo"), "{out}");
+        assert!(!out.contains("couldn't fetch Sigrid"), "{out}");
+        let kept = super::super::reads::read(&run_dir).unwrap();
+        assert_eq!(kept.skipped.len(), 1);
+        assert_eq!(kept.skipped[0].service, super::super::Service::Sigrid);
+        assert!(
+            kept.during.is_empty(),
+            "Sigrid's During read was dropped too"
+        );
+        let mcp = fs::read_dir(w.dir.join("agents/triage/out"))
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with(".mcp-"));
+        assert!(!mcp, "no connector server for a run with no reads left");
     }
 
     #[test]

@@ -10,6 +10,8 @@
 //! - GitHub through `gh api -X GET` with the user's own gh login, only inside
 //!   the client's repository.
 //! - Figma through curl with the client's `FIGMA_TOKEN` on stdin.
+//! - Sigrid through curl with the user's `SIGRID_TOKEN` on stdin, `GET` only,
+//!   only the repo's own customer and system (`sigrid`).
 //!
 //! The agent gets results, never a token, and the client's secret values are
 //! masked in every result.
@@ -73,6 +75,16 @@ pub trait Fetch {
     fn slack(&self, method: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
     /// One read-only query against the client's database, as CSV.
     fn db(&self, sql: &str) -> Result<String, String>;
+    /// A GET on Sigrid's API for the repo's own system:
+    /// `/<kind>/<customer>/<system>[/<more>]`.
+    fn sigrid(
+        &self,
+        kind: &str,
+        more: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<Vec<u8>, String>;
+    /// The repo's Sigrid subsystem, if it's one part of a system.
+    fn sigrid_subsystem(&self) -> Option<String>;
 }
 
 /// Entry point for `DevSpace __connector …`; returns the exit status.
@@ -474,6 +486,35 @@ impl Fetch for Live<'_> {
         let max = MAX_IMAGE.to_string();
         curl(self.setup, "", &["-L", "--max-filesize", &max, url])
     }
+
+    fn sigrid(
+        &self,
+        kind: &str,
+        more: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<Vec<u8>, String> {
+        let (customer, system, _) = super::sigrid::scope(self.client)?;
+        let url = super::sigrid::url(kind, &customer, &system, more)?;
+        let token = self.client.var("SIGRID_TOKEN")?;
+        let config = format!(
+            "header = {}\n",
+            curl_quote(&format!("Authorization: Bearer {token}"))
+        );
+        // -G: the query goes in the URL; nothing is ever sent as a body.
+        let mut args = query_args(query);
+        args.extend(["-H".into(), "Accept: application/json".into(), url]);
+        curl(self.setup, &config, &refs(&args)).map_err(|e| {
+            if e.contains("401") || e.contains("403") {
+                format!("Sigrid: {e} (is SIGRID_TOKEN right, and still in its year?)")
+            } else {
+                format!("Sigrid: {e}")
+            }
+        })
+    }
+
+    fn sigrid_subsystem(&self) -> Option<String> {
+        super::sigrid::scope(self.client).ok().and_then(|s| s.2)
+    }
 }
 
 /// What a read returns.
@@ -602,7 +643,135 @@ impl<'a> Connectors<'a> {
             Connector::SlackChannel => self.slack_channel(args),
             Connector::DbSchema => self.db_schema(args),
             Connector::DbQuery => self.db_query(args),
+            Connector::SigridRatings => self.sigrid_ratings(),
+            Connector::SigridChanges => self.sigrid_changes(args),
+            Connector::SigridSecurity => self.sigrid_findings("security", args),
+            Connector::SigridReliability => self.sigrid_findings("reliability", args),
+            Connector::SigridDependencies => self.sigrid_dependencies(),
+            Connector::SigridRefactoring => self.sigrid_refactoring(args),
         }
+    }
+
+    fn sigrid_ratings(&self) -> Result<Out, String> {
+        let maintainability = parse(self.fetch.sigrid(
+            "maintainability",
+            &[],
+            &[("technologyStats", "true".into())],
+        )?)?;
+        // Architecture quality is a capability of its own; without it the
+        // ratings still come back.
+        let architecture = self
+            .fetch
+            .sigrid("architecture-quality", &[], &[])
+            .ok()
+            .and_then(|b| parse(b).ok())
+            .unwrap_or(Value::Null);
+        Ok(Out::Text(pretty(&json!({
+            "maintainability": maintainability,
+            "architecture": architecture,
+        }))))
+    }
+
+    fn sigrid_changes(&self, args: &Value) -> Result<Out, String> {
+        let date = |k: &str| -> Result<String, String> {
+            let d = text_arg(args, k, 10)?;
+            let ok = d.len() == 10
+                && d.chars().enumerate().all(|(i, c)| {
+                    if i == 4 || i == 7 {
+                        c == '-'
+                    } else {
+                        c.is_ascii_digit()
+                    }
+                });
+            if ok {
+                Ok(d.to_string())
+            } else {
+                Err(format!("`{k}` should be a date like 2026-11-01."))
+            }
+        };
+        let kind = args["type"].as_str().unwrap_or("NEW_AND_CHANGED_CODE");
+        if ![
+            "NEW_AND_CHANGED_CODE",
+            "NEW_CODE",
+            "CHANGED_CODE",
+            "REMOVED_CODE",
+        ]
+        .contains(&kind)
+        {
+            return Err(
+                "`type` is NEW_AND_CHANGED_CODE, NEW_CODE, CHANGED_CODE or REMOVED_CODE.".into(),
+            );
+        }
+        let body = self.fetch.sigrid(
+            "delta-quality",
+            &[],
+            &[
+                ("type", kind.to_string()),
+                ("startDate", date("startDate")?),
+                ("endDate", date("endDate")?),
+            ],
+        )?;
+        Ok(Out::Text(pretty(&parse(body)?)))
+    }
+
+    fn sigrid_findings(&self, which: &str, args: &Value) -> Result<Out, String> {
+        let paths: Vec<String> = match &args["paths"] {
+            Value::Array(a) => a
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .take(200)
+                .collect(),
+            Value::String(p) if !p.is_empty() => vec![p.clone()],
+            _ => vec![],
+        };
+        let text = self.sigrid_findings_text(which, &paths)?;
+        Ok(Out::Text(text))
+    }
+
+    /// Open findings of one kind, kept to `paths` when given.
+    fn sigrid_findings_text(&self, which: &str, paths: &[String]) -> Result<String, String> {
+        let kind = format!("{which}-findings");
+        let answer = parse(self.fetch.sigrid(&kind, &[], &[])?)?;
+        let subsystem = self.fetch.sigrid_subsystem();
+        let (open, note) = super::sigrid::open_findings(&answer, subsystem.as_deref(), paths);
+        Ok(super::sigrid::findings_text(which, &open, &note))
+    }
+
+    fn sigrid_dependencies(&self) -> Result<Out, String> {
+        let sbom = parse(self.fetch.sigrid(
+            "osh-findings",
+            &[],
+            &[("vulnerable", "true".into())],
+        )?)?;
+        Ok(Out::Text(pretty(&super::sigrid::vulnerable_dependencies(
+            &sbom,
+        ))))
+    }
+
+    fn sigrid_refactoring(&self, args: &Value) -> Result<Out, String> {
+        let property = text_arg(args, "property", 40)?;
+        if !super::sigrid::PROPERTIES.contains(&property) {
+            return Err(format!(
+                "`property` is one of {}.",
+                super::sigrid::PROPERTIES.join(", ")
+            ));
+        }
+        let count = args["count"].as_u64().unwrap_or(10).clamp(1, 50);
+        let mut query = vec![("count", count.to_string())];
+        if let Some(t) = args["technology"].as_str().filter(|t| !t.is_empty()) {
+            if !t
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err("`technology` is a name like php or typescript.".into());
+            }
+            query.push(("technology", t.to_string()));
+        }
+        let body = self
+            .fetch
+            .sigrid("refactoring-candidates", &[property], &query)?;
+        Ok(Out::Text(pretty(&parse(body)?)))
     }
 
     fn jira_issue(&self, args: &Value) -> Result<Out, String> {
@@ -1216,6 +1385,8 @@ struct TicketLinks {
 pub struct Fetched {
     pub path: PathBuf,
     pub what: String,
+    /// The read that fetched it.
+    pub read: Connector,
 }
 
 impl Connectors<'_> {
@@ -1249,7 +1420,11 @@ impl Connectors<'_> {
                 match crate::envfile::write_bytes_atomic(&path, &bytes, 0o600)
                     .map_err(|e| e.to_string())
                 {
-                    Ok(()) => fetched.push(Fetched { path, what }),
+                    Ok(()) => fetched.push(Fetched {
+                        path,
+                        what,
+                        read: c,
+                    }),
                     Err(e) => notes.push(format!("{what}: {e}")),
                 }
             }
@@ -1340,9 +1515,99 @@ impl Connectors<'_> {
 }
 
 /// The part of the skill that lists what was fetched before the run.
+impl Connectors<'_> {
+    /// Sigrid's reads marked Before, into `dir`: the ratings, open findings
+    /// (in `files` when a pull request names them, else all of them) and
+    /// vulnerable dependencies. They come from the repo, not the ticket.
+    pub fn fetch_before_sigrid(
+        &self,
+        files: Option<&[String]>,
+        dir: &Path,
+    ) -> (Vec<Fetched>, Vec<String>) {
+        let mut fetched = Vec::new();
+        let mut notes = Vec::new();
+        let wanted: Vec<Connector> = self
+            .reads
+            .iter()
+            .copied()
+            .filter(|c| c.service() == super::Service::Sigrid && c.can_be_before())
+            .collect();
+        if wanted.is_empty() {
+            return (fetched, notes);
+        }
+        if fs::create_dir_all(dir).is_err() {
+            notes.push("Couldn't make the folder for Sigrid's reads.".into());
+            return (fetched, notes);
+        }
+        let in_files = files.map(<[String]>::to_vec).unwrap_or_default();
+        let scope = if files.is_some() {
+            " in the pull request's files"
+        } else {
+            ""
+        };
+        for c in wanted {
+            let (file, what, text) = match c {
+                Connector::SigridRatings => (
+                    "sigrid-ratings.json",
+                    "Sigrid's ratings".to_string(),
+                    self.sigrid_ratings().map(|o| match o {
+                        Out::Text(t) => t,
+                        Out::Image { note, .. } => note,
+                    }),
+                ),
+                Connector::SigridSecurity | Connector::SigridReliability => {
+                    let which = if c == Connector::SigridSecurity {
+                        "security"
+                    } else {
+                        "reliability"
+                    };
+                    // A pull request that changes no files has no findings to read.
+                    if files.is_some() && in_files.is_empty() {
+                        continue;
+                    }
+                    (
+                        if which == "security" {
+                            "sigrid-security.json"
+                        } else {
+                            "sigrid-reliability.json"
+                        },
+                        format!("Sigrid's open {which} findings{scope}"),
+                        self.sigrid_findings_text(which, &in_files),
+                    )
+                }
+                Connector::SigridDependencies => (
+                    "sigrid-dependencies.json",
+                    "Sigrid's vulnerable dependencies".to_string(),
+                    self.sigrid_dependencies().map(|o| match o {
+                        Out::Text(t) => t,
+                        Out::Image { note, .. } => note,
+                    }),
+                ),
+                _ => continue,
+            };
+            match text {
+                Ok(t) => {
+                    let path = dir.join(file);
+                    let masked = self.redactor.mask_text(&t);
+                    match crate::envfile::write_atomic(&path, &masked, 0o600) {
+                        Ok(()) => fetched.push(Fetched {
+                            path,
+                            what,
+                            read: c,
+                        }),
+                        Err(e) => notes.push(format!("{what}: {e}")),
+                    }
+                }
+                Err(e) => notes.push(format!("{what}: {}", self.redactor.mask_text(&e))),
+            }
+        }
+        (fetched, notes)
+    }
+}
+
 pub fn before_section(fetched: &[Fetched]) -> String {
     let mut s = String::from(
-        "\n\n## Fetched before the run\n\nDevSpace fetched these from what the ticket links; read the ones that help:\n\n",
+        "\n\n## Fetched before the run\n\nDevSpace fetched these before the run (from what the ticket links, and the repo's own Sigrid ratings and findings); read the ones that help:\n\n",
     );
     for f in fetched {
         s.push_str(&format!("- {}: `{}`\n", f.what, f.path.display()));
@@ -1426,6 +1691,48 @@ fn tool_definition(c: Connector) -> Value {
             "List the tables and columns of the client's staging database (Postgres), optionally one table.",
             json!({ "table": s("Only this table, e.g. orders or shop.orders.") }),
             &[],
+        ),
+        Connector::SigridRatings => (
+            "Sigrid's ratings for this repo (benchmarked stars, 3.0 is market average, 4.0 the target for new code): maintainability, per technology, and architecture quality.",
+            json!({}),
+            &[],
+        ),
+        Connector::SigridChanges => (
+            "Sigrid's quality of new and changed code in this repo between two dates.",
+            json!({
+                "startDate": s("A date like 2026-11-01."),
+                "endDate": s("A date like 2026-11-07."),
+                "type": { "type": "string", "enum": ["NEW_AND_CHANGED_CODE", "NEW_CODE", "CHANGED_CODE", "REMOVED_CODE"], "description": "NEW_AND_CHANGED_CODE when left out." },
+            }),
+            &["startDate", "endDate"],
+        ),
+        Connector::SigridSecurity => (
+            "Sigrid's open security findings in this repo (fixed, accepted and false positives left out), with file, line, severity and type. Give paths to keep to some files or folders.",
+            json!({
+                "paths": { "type": "array", "items": { "type": "string" }, "description": "Files or folders, relative to the repo, e.g. src/api." },
+            }),
+            &[],
+        ),
+        Connector::SigridReliability => (
+            "Sigrid's open reliability findings in this repo, with file, line, severity and type. Give paths to keep to some files or folders.",
+            json!({
+                "paths": { "type": "array", "items": { "type": "string" }, "description": "Files or folders, relative to the repo, e.g. src/api." },
+            }),
+            &[],
+        ),
+        Connector::SigridDependencies => (
+            "This repo's dependencies with known vulnerabilities, from Sigrid's open source health: each with its vulnerabilities' ids, severity, description and recommendation.",
+            json!({}),
+            &[],
+        ),
+        Connector::SigridRefactoring => (
+            "Sigrid's refactoring candidates in this repo: the worst code for one property.",
+            json!({
+                "property": { "type": "string", "enum": super::sigrid::PROPERTIES, "description": "Which property's candidates." },
+                "technology": s("Only this technology, e.g. php or typescript."),
+                "count": { "type": "integer", "minimum": 1, "maximum": 50, "description": "At most this many (10 when left out)." },
+            }),
+            &["property"],
         ),
         Connector::DbQuery => (
             "Run one read-only query against the client's staging database (Postgres): SELECT, WITH, EXPLAIN, SHOW, TABLE or VALUES, one statement, 15 seconds and 500 rows at most. Returns CSV.",
@@ -1917,6 +2224,17 @@ mod tests {
             self.answer(format!("db {sql}"))
                 .map(|b| serde_json::from_slice::<String>(&b).unwrap_or_default())
         }
+        fn sigrid(
+            &self,
+            kind: &str,
+            more: &[&str],
+            query: &[(&str, String)],
+        ) -> Result<Vec<u8>, String> {
+            self.answer(format!("sigrid {kind}/{}?{}", more.join("/"), q(query)))
+        }
+        fn sigrid_subsystem(&self) -> Option<String> {
+            Some("backend".into())
+        }
     }
 
     fn server<'a>(reads: &[Connector], fake: &'a Fake) -> Connectors<'a> {
@@ -2177,6 +2495,192 @@ mod tests {
         assert!(fake.calls.borrow()[0].contains("scale=4"));
         let r = call(&s, "figma_image", json!({ "file": "AbCdEf123456" }));
         assert_eq!(r["isError"], true);
+    }
+
+    #[test]
+    fn reads_sigrid_findings_ratings_and_dependencies() {
+        let fake = Fake::default()
+            .with(
+                "sigrid security-findings/?",
+                json!([
+                    { "id": "a", "filePath": "backend/src/Api.php", "status": "RAW", "severity": "HIGH",
+                      "note": "uses s3cret-token-value" },
+                    { "id": "b", "filePath": "backend/src/Old.php", "status": "FIXED" },
+                    { "id": "c", "filePath": "frontend/x.ts", "status": "RAW" }
+                ]),
+            )
+            .with(
+                "sigrid maintainability/?technologyStats=true",
+                json!({ "maintainability": 3.4 }),
+            )
+            .with(
+                "sigrid osh-findings/?vulnerable=true",
+                json!({ "components": [], "vulnerabilities": [] }),
+            )
+            .with("sigrid refactoring-candidates/unitSize?count=5", json!([{ "name": "f" }]));
+        let s = server(
+            &[
+                Connector::SigridSecurity,
+                Connector::SigridRatings,
+                Connector::SigridDependencies,
+                Connector::SigridRefactoring,
+                Connector::SigridChanges,
+            ],
+            &fake,
+        );
+        let r = call(&s, "sigrid_security", json!({ "paths": ["src"] }));
+        let t = text(&r);
+        assert!(t.contains("1 open security finding"), "{t}");
+        assert!(t.contains("\"src/Api.php\""), "{t}");
+        assert!(!t.contains("Old.php") && !t.contains("frontend"), "{t}");
+        assert!(!t.contains("s3cret-token-value"), "secrets are masked");
+
+        // Architecture quality isn't there: the ratings still come back.
+        let t = text(&call(&s, "sigrid_ratings", json!({})));
+        assert!(t.contains("3.4"), "{t}");
+        assert!(text(&call(&s, "sigrid_dependencies", json!({}))).contains("0 dependencies"));
+
+        let r = call(
+            &s,
+            "sigrid_refactoring",
+            json!({ "property": "unitSize", "count": 5 }),
+        );
+        assert_eq!(r["isError"], false, "{}", text(&r));
+        let r = call(&s, "sigrid_refactoring", json!({ "property": "../users" }));
+        assert_eq!(r["isError"], true);
+        let r = call(
+            &s,
+            "sigrid_changes",
+            json!({ "startDate": "2026-11-01", "endDate": "nope" }),
+        );
+        assert_eq!(r["isError"], true);
+
+        // Only reads it makes, only on the repo's own system.
+        for c in fake.calls.borrow().iter() {
+            assert!(c.starts_with("sigrid "), "{c}");
+        }
+    }
+
+    /// The live read: curl with -G (a GET, the query in the URL), the token
+    /// on stdin and never in argv, and only the repo's own system.
+    #[test]
+    fn the_live_sigrid_read_only_gets_with_the_token_on_stdin() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_curl = tmp.path().join("curl");
+        let args_file = tmp.path().join("args");
+        let stdin_file = tmp.path().join("stdin");
+        fs::write(
+            &fake_curl,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat > '{}'\necho '{{\"maintainability\":3.1}}'\n",
+                args_file.display(),
+                stdin_file.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_curl, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut setup = Setup::from_env();
+        setup.curl = fake_curl.clone();
+        let client = Client::from_vars(
+            [
+                ("SIGRID_TOKEN", "sigrid-secret-token-1234"),
+                ("SIGRID_CUSTOMER", "ChillInsurance"),
+                ("SIGRID_SYSTEM", "cms"),
+                ("SIGRID_SUBSYSTEM", "backend"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            tmp.path().into(),
+            "test".into(),
+        );
+        let live = Live {
+            setup: &setup,
+            client: &client,
+        };
+        let body = live
+            .sigrid(
+                "maintainability",
+                &[],
+                &[("technologyStats", "true".into())],
+            )
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("3.1"));
+        let args = fs::read_to_string(&args_file).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        assert!(args.contains(&"-G"), "{args:?}");
+        assert!(
+            args.contains(&"https://sigrid-says.com/rest/analysis-results/api/v1/maintainability/chillinsurance/cms"),
+            "{args:?}"
+        );
+        for a in &args {
+            assert!(
+                !a.contains("sigrid-secret-token"),
+                "the token is never in argv"
+            );
+            assert!(
+                !["-X", "--request", "-d", "--data", "--data-raw", "-F"].contains(a),
+                "{a}"
+            );
+        }
+        let stdin = fs::read_to_string(&stdin_file).unwrap();
+        assert!(stdin.contains("Authorization: Bearer sigrid-secret-token-1234"));
+        assert_eq!(live.sigrid_subsystem().as_deref(), Some("backend"));
+
+        // A system name that would step outside is refused before curl runs.
+        let bad = Client::from_vars(
+            [
+                ("SIGRID_TOKEN", "t"),
+                ("SIGRID_CUSTOMER", "c"),
+                ("SIGRID_SYSTEM", "../admin"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            tmp.path().into(),
+            "test".into(),
+        );
+        let live = Live {
+            setup: &setup,
+            client: &bad,
+        };
+        assert!(live.sigrid("maintainability", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn fetches_sigrid_before_the_run_for_a_pull_requests_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = Fake::default()
+            .with(
+                "sigrid security-findings/?",
+                json!([
+                    { "id": "a", "filePath": "backend/src/Api.php", "status": "RAW" },
+                    { "id": "c", "filePath": "backend/src/Other.php", "status": "RAW" }
+                ]),
+            )
+            .with("sigrid maintainability/", json!({ "maintainability": 3.0 }));
+        let s = server(
+            &[Connector::SigridSecurity, Connector::SigridRatings],
+            &fake,
+        );
+        let files = vec!["src/Api.php".to_string()];
+        let (got, notes) = s.fetch_before_sigrid(Some(&files), tmp.path());
+        assert!(notes.is_empty(), "{notes:?}");
+        let whats: Vec<&str> = got.iter().map(|f| f.what.as_str()).collect();
+        assert_eq!(
+            whats,
+            [
+                "Sigrid's open security findings in the pull request's files",
+                "Sigrid's ratings"
+            ]
+        );
+        let security = fs::read_to_string(tmp.path().join("sigrid-security.json")).unwrap();
+        assert!(security.contains("Api.php") && !security.contains("Other.php"));
+
+        // A PR that changes no files: no findings to fetch.
+        let (got, _) = s.fetch_before_sigrid(Some(&[]), tmp.path());
+        assert_eq!(got.len(), 1);
     }
 
     #[test]

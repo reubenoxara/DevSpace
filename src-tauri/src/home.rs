@@ -245,7 +245,9 @@ pub fn needs_you(conn: &Connection, runs_dir: &Path, now: i64) -> rusqlite::Resu
     let recent = iso(now - RECENT_DAYS * 86_400);
     let mut out = Vec::new();
     paused(conn, &now_iso, &mut out);
-    expiring_tokens(&store_for(runs_dir), now, &mut out);
+    let store = store_for(runs_dir);
+    expiring_tokens(&store, now, &mut out);
+    expiring_sigrid(&store, now, &mut out);
     gates(conn, &mut out)?;
     orchestration_requests(conn, &mut out)?;
     failed_runs(conn, &recent, &mut out)?;
@@ -328,6 +330,56 @@ fn expiring_tokens(store: &crate::clients::Store, now: i64, out: &mut Vec<NeedsY
             scheduled: false,
         });
     }
+}
+
+/// The user's Sigrid token, when it expires within 30 days or has (a
+/// year after `SIGRID_ADDED`).
+fn expiring_sigrid(store: &crate::clients::Store, now: i64, out: &mut Vec<NeedsYou>) {
+    use crate::clients::accounts::{
+        EXPIRY_WARNING_DAYS, TOKEN_DAYS, format_date, local_date, parse_date,
+    };
+    let Ok(values) = store.logins_values() else {
+        return;
+    };
+    if values
+        .get("SIGRID_TOKEN")
+        .is_none_or(|t| t.trim().is_empty())
+    {
+        return;
+    }
+    let Some(added) = values
+        .get(crate::clients::SIGRID_ADDED)
+        .and_then(|d| parse_date(d))
+    else {
+        return;
+    };
+    let Some(today) = parse_date(&local_date(now)) else {
+        return;
+    };
+    let days = added + TOKEN_DAYS - today;
+    if days > EXPIRY_WARNING_DAYS {
+        return;
+    }
+    let on = format_date(added + TOKEN_DAYS);
+    out.push(NeedsYou {
+        key: "token:sigrid".into(),
+        kind: NeedKind::TokenExpiry,
+        title: if days < 0 {
+            format!("Your Sigrid token expired on {on}")
+        } else {
+            format!("Your Sigrid token expires on {on}")
+        },
+        detail: Some(
+            "Make a new one in Sigrid's user settings and paste it in Settings › Connectors."
+                .into(),
+        ),
+        ticket: None,
+        since: None,
+        until: Some(format!("{on}T00:00:00.000Z")),
+        link: "/settings/connectors/sigrid".into(),
+        action: None,
+        scheduled: false,
+    });
 }
 
 /// Settings › Claude accounts.

@@ -326,6 +326,15 @@ pub fn run_report(app: AppHandle, id: String) -> AppResult<Option<runs::RunRepor
     Ok(runs::report(dir)?)
 }
 
+/// What a runner agent's connectors did in this run (`reads.json`), if
+/// it kept a record.
+#[tauri::command]
+#[specta::specta]
+pub fn run_reads(app: AppHandle, id: String) -> AppResult<Option<crate::agents::reads::RunReads>> {
+    let log_path = run_log_path(&app, &id)?;
+    Ok(log_path.parent().and_then(crate::agents::reads::read))
+}
+
 fn run_log_path(app: &AppHandle, id: &str) -> AppResult<PathBuf> {
     let run = runs::get(&*app.state::<Db>().lock()?, id)?
         .ok_or_else(|| AppError::NotFound(format!("run {id}")))?;

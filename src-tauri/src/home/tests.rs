@@ -910,3 +910,55 @@ fn lists_devspaces_accounts_and_warns_before_their_tokens_expire() {
     );
     assert_eq!(s.needs_you.len(), 2, "the menu bar counts the same rows");
 }
+
+#[test]
+fn warns_before_the_sigrid_token_expires() {
+    let f = fixture();
+    let now = now_secs();
+    let store = crate::clients::Store::in_data_dir(f.runs_dir.parent().unwrap());
+    let token = "sigrid-home-fixture-token-5678";
+    let version = crate::config::version(&store.dir.join("logins.env"));
+    store
+        .save_logins(
+            &version,
+            &[crate::config::EnvChange::Set {
+                key: "SIGRID_TOKEN".into(),
+                value: token.into(),
+            }],
+        )
+        .unwrap();
+    let values = store.logins_values().unwrap();
+    let today = crate::clients::accounts::local_date(now);
+    assert_eq!(
+        values.get(crate::clients::SIGRID_ADDED).map(String::as_str),
+        Some(today.as_str()),
+        "saving a token records the day"
+    );
+    // A token saved today has a year left.
+    assert!(needs_you(&f.conn, &f.runs_dir, now).unwrap().is_empty());
+
+    // Saved 340 days ago: 25 days left.
+    let days = crate::clients::accounts::parse_date(&today).unwrap();
+    let version = crate::config::version(&store.dir.join("logins.env"));
+    store
+        .save_logins(
+            &version,
+            &[crate::config::EnvChange::Set {
+                key: crate::clients::SIGRID_ADDED.into(),
+                value: crate::clients::accounts::format_date(days - 340),
+            }],
+        )
+        .unwrap();
+    let list = needs_you(&f.conn, &f.runs_dir, now).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].key, "token:sigrid");
+    assert_eq!(list[0].link, "/settings/connectors/sigrid");
+    assert_eq!(
+        list[0].title,
+        format!(
+            "Your Sigrid token expires on {}",
+            crate::clients::accounts::format_date(days + 25)
+        )
+    );
+    assert!(!serde_json::to_string(&list).unwrap().contains(token));
+}

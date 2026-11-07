@@ -1,8 +1,11 @@
+import { useState } from "react";
 import { Link } from "react-router";
 import { Segmented } from "@/components/ui/segmented";
 import type { AgentConnector, ConnectorInfo, ConnectorWhen } from "@/lib/ipc";
+import { useProjects } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import {
+  BEFORE_WITHOUT_TICKET,
   CAN_BE_BEFORE,
   CONNECTOR_GROUPS,
   connectorPath,
@@ -28,6 +31,14 @@ export function ConnectorPicker({
 }) {
   const library = useConnectorLibrary(projectId);
   const info = (id: string) => library.data?.find((c) => c.id === id);
+  const projects = useProjects();
+  // Each repo's client, to group the repos under it.
+  const groups = Object.fromEntries(
+    (projects.data?.find((p) => p.id === projectId)?.clientOptions ?? []).map((o) => [
+      o.name,
+      o.group,
+    ]),
+  );
 
   return (
     <section aria-label="Connectors" className="flex max-w-[760px] flex-col gap-4">
@@ -43,6 +54,7 @@ export function ConnectorPicker({
           key={group.id}
           group={group}
           info={info(group.id)}
+          groups={groups}
           value={value}
           ticket={ticket}
           onChange={onChange}
@@ -55,18 +67,31 @@ export function ConnectorPicker({
 function ServiceChoices({
   group,
   info,
+  groups,
   value,
   ticket,
   onChange,
 }: {
   group: (typeof CONNECTOR_GROUPS)[number];
   info: ConnectorInfo | undefined;
+  /** Each repo's client, if it has one. */
+  groups: Record<string, string | null>;
   value: ConnectorUses;
   ticket: boolean;
   onChange: (uses: ConnectorUses) => void;
 }) {
   const ready = info?.clients.filter((c) => c.ready).length ?? 0;
   const total = info?.clients.length ?? 0;
+  const [showRepos, setShowRepos] = useState(false);
+  // The repos under their client, those without one last.
+  const byClient = new Map<string, NonNullable<typeof info>["clients"]>();
+  for (const c of info?.clients ?? []) {
+    const key = groups[c.client] ?? "";
+    byClient.set(key, [...(byClient.get(key) ?? []), c]);
+  }
+  const ordered = [...byClient.entries()].sort(([a], [b]) =>
+    a === "" ? 1 : b === "" ? -1 : a.localeCompare(b),
+  );
 
   return (
     <div
@@ -79,11 +104,53 @@ function ServiceChoices({
           {group.service}
         </Link>
         {info && (
-          <span className={cn("text-xs", ready < total ? "text-warning" : "text-fg-subtle")}>
+          <button
+            type="button"
+            aria-expanded={showRepos}
+            onClick={() => setShowRepos((v) => !v)}
+            className={cn(
+              "focus-ring rounded-sm text-xs hover:underline",
+              ready < total ? "text-warning" : "text-fg-subtle",
+            )}
+          >
             Set up for {ready} of {total} {total === 1 ? "repo" : "repos"}
-          </span>
+          </button>
         )}
       </div>
+      {showRepos && info && (
+        <div
+          role="region"
+          aria-label={`${group.service} by repo`}
+          className="flex flex-col gap-3 border-b border-border bg-bg px-4 py-3"
+        >
+          {ordered.map(([client, repos]) => (
+            <div key={client || "none"} className="flex flex-col gap-1">
+              <span className="text-xs text-fg-muted">{client || "No client"}</span>
+              <ul className="flex flex-col gap-1">
+                {repos.map((r) => (
+                  <li key={r.client} className="flex items-baseline gap-2 text-[13px]">
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "size-1.5 shrink-0 translate-y-[-1px] rounded-full",
+                        r.ready ? "bg-success" : "bg-warning",
+                      )}
+                    />
+                    <span className="font-mono">{r.client}</span>
+                    <span className="text-xs text-fg-muted">
+                      {r.ready
+                        ? "set up"
+                        : group.id === "sigrid" && r.missing.includes("SIGRID_SYSTEM")
+                          ? "no SIGRID_SYSTEM: its Sigrid reads are skipped"
+                          : `needs ${r.missing.join(", ")}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
       <ul className="divide-y divide-border">
         {group.reads.map((read) => {
           const detail = info?.reads.find((r) => r.id === read.id);
@@ -125,6 +192,7 @@ function ReadChoice({
   onChange: (choice: Choice) => void;
 }) {
   const canBefore = CAN_BE_BEFORE.includes(id);
+  const needsTicket = !BEFORE_WITHOUT_TICKET.includes(id);
   return (
     <li className="flex items-center gap-4 px-4 py-2.5">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -143,10 +211,10 @@ function ReadChoice({
           {
             value: "before",
             label: "Before",
-            disabled: !canBefore || !ticket,
+            disabled: !canBefore || (needsTicket && !ticket),
             title: !canBefore
               ? "Only the agent can call this: there's nothing in a ticket to fetch it from."
-              : !ticket
+              : needsTicket && !ticket
                 ? "Before reads come from the ticket: turn on Fetch the ticket in Settings."
                 : undefined,
           },

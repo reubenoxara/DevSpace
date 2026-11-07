@@ -168,6 +168,12 @@ export const commands = {
 	/**  The custom tools beside a project's agents, with who uses each. */
 	toolLibrary: (projectId: string) => typedError<ToolLibrary_Serialize, AppError>(__TAURI_INVOKE("tool_library", { projectId })),
 	/**
+	 *  What each service a runner agent uses would read from for this repo:
+	 *  for the Run form, under the client picker. Empty for a tool that isn't
+	 *  a runner agent, or a repo DevSpace can't find.
+	 */
+	agentConnectorLines: (projectId: string, agentId: string, client: string) => typedError<ConnectorLine_Serialize[], AppError>(__TAURI_INVOKE("agent_connector_lines", { projectId, agentId, client })),
+	/**
 	 *  Creates, changes or (with no text) deletes a tool, checked against the
 	 *  version it was opened at (`missing` for a new one).
 	 */
@@ -356,6 +362,11 @@ export const commands = {
 	 *  has none (yet).
 	 */
 	runReport: (id: string) => typedError<RunReport | null, AppError>(__TAURI_INVOKE("run_report", { id })),
+	/**
+	 *  What a runner agent's connectors did in this run (`reads.json`), if
+	 *  it kept a record.
+	 */
+	runReads: (id: string) => typedError<RunReads_Serialize | null, AppError>(__TAURI_INVOKE("run_reads", { id })),
 	/**
 	 *  What needs the user, what's running and queued, the Claude accounts,
 	 *  what's scheduled for later today and this week's numbers.
@@ -591,7 +602,22 @@ export type AgentConnector =
 /**  The tables and columns of the client's staging database. */
 "dbSchema" | 
 /**  One read-only query against the client's staging database. */
-"dbQuery";
+"dbQuery" | 
+/**  Sigrid's maintainability and architecture ratings for the repo. */
+"sigridRatings" | 
+/**  Sigrid's quality of new and changed code between two dates. */
+"sigridChanges" | 
+/**  Sigrid's open security findings. */
+"sigridSecurity" | 
+/**  Sigrid's open reliability findings. */
+"sigridReliability" | 
+/**
+ *  Dependencies with known vulnerabilities, from Sigrid's open source
+ *  health.
+ */
+"sigridDependencies" | 
+/**  Sigrid's refactoring candidates for one property. */
+"sigridRefactoring";
 
 export type AgentContext = AgentContext_Serialize | AgentContext_Deserialize;
 
@@ -1218,6 +1244,33 @@ export type Attempt_Serialize = {
 	refusals: number,
 };
 
+/**  One read fetched before the run. */
+export type BeforeRead = BeforeRead_Serialize | BeforeRead_Deserialize;
+
+/**  One read fetched before the run. */
+export type BeforeRead_Deserialize = {
+	status: BeforeStatus,
+	/**  What it fetched, e.g. "Linked issue DE-2". */
+	what: string,
+	/**  The read, when known. */
+	read?: AgentConnector | null,
+	/**  Why it failed, masked. */
+	reason?: string | null,
+};
+
+/**  One read fetched before the run. */
+export type BeforeRead_Serialize = {
+	status: BeforeStatus,
+	/**  What it fetched, e.g. "Linked issue DE-2". */
+	what: string,
+	/**  The read, when known. */
+	read: AgentConnector | null,
+	/**  Why it failed, masked. */
+	reason: string | null,
+};
+
+export type BeforeStatus = "read" | "failed";
+
 /**
  *  Estimated tokens of a call's context by where they came from.
  *  `unattributed` is the exact context minus the estimate, and can be negative.
@@ -1777,7 +1830,54 @@ export type ConnectorInfo_Serialize = {
 	usedBy: UsedBy[],
 };
 
-export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack" | "database";
+/**
+ *  What one service an agent uses reads from for one repo, as the Run form
+ *  shows it under the client picker. Never a secret: hosts, names and
+ *  whether a login is set.
+ */
+export type ConnectorLine = ConnectorLine_Serialize | ConnectorLine_Deserialize;
+
+/**
+ *  What one service an agent uses reads from for one repo, as the Run form
+ *  shows it under the client picker. Never a secret: hosts, names and
+ *  whether a login is set.
+ */
+export type ConnectorLine_Deserialize = {
+	service: ConnectorServiceId,
+	name: string,
+	/**  The reads the agent ticks for it, by label. */
+	reads: string[],
+	/**  Everything it needs is set. */
+	ready: boolean,
+	/**  The repo isn't set up for it, so its reads are skipped (Sigrid). */
+	skipped: boolean,
+	/**  Where it reads, e.g. `chill.atlassian.net · CDC` or `cms / backend`. */
+	detail?: string | null,
+	/**  The settings it still needs, e.g. `SIGRID_TOKEN`. */
+	missing: string[],
+};
+
+/**
+ *  What one service an agent uses reads from for one repo, as the Run form
+ *  shows it under the client picker. Never a secret: hosts, names and
+ *  whether a login is set.
+ */
+export type ConnectorLine_Serialize = {
+	service: ConnectorServiceId,
+	name: string,
+	/**  The reads the agent ticks for it, by label. */
+	reads: string[],
+	/**  Everything it needs is set. */
+	ready: boolean,
+	/**  The repo isn't set up for it, so its reads are skipped (Sigrid). */
+	skipped: boolean,
+	/**  Where it reads, e.g. `chill.atlassian.net · CDC` or `cms / backend`. */
+	detail: string | null,
+	/**  The settings it still needs, e.g. `SIGRID_TOKEN`. */
+	missing: string[],
+};
+
+export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack" | "database" | "sigrid";
 
 /**  One service on Settings › Connectors. */
 export type ConnectorSettings = ConnectorSettings_Serialize | ConnectorSettings_Deserialize;
@@ -1906,6 +2006,12 @@ export type DotenvView_Serialize = {
 	file: ConfigFileInfo_Serialize,
 	version: string,
 	vars: EnvVar_Serialize[],
+};
+
+/**  Calls the agent made to one read during the run. */
+export type DuringCalls = {
+	read: AgentConnector,
+	calls: number,
 };
 
 export type EnumOption = string | { value: string; label: string };
@@ -3836,6 +3942,22 @@ export type RunLimits = {
 	perAccount: number,
 };
 
+export type RunReads = RunReads_Serialize | RunReads_Deserialize;
+
+export type RunReads_Deserialize = {
+	before?: BeforeRead_Deserialize[],
+	skipped?: SkippedService[],
+	/**  Every read offered during the run, with its calls (0 for one not used). */
+	during?: DuringCalls[],
+};
+
+export type RunReads_Serialize = {
+	before: BeforeRead_Serialize[],
+	skipped: SkippedService[],
+	/**  Every read offered during the run, with its calls (0 for one not used). */
+	during: DuringCalls[],
+};
+
 /**  A run's refused calls, for its page. */
 export type RunRefusals = RunRefusals_Serialize | RunRefusals_Deserialize;
 
@@ -4225,6 +4347,12 @@ export type ShowIn =
 "finder" | 
 /**  Open it in the app macOS uses for its type. */
 "defaultApp";
+
+/**  A service the agent uses that this repo isn't set up for. */
+export type SkippedService = {
+	service: ConnectorServiceId,
+	reason: string,
+};
 
 /**  A value a file gets from elsewhere (or, for a login, where it's set). */
 export type SourcedVar = SourcedVar_Serialize | SourcedVar_Deserialize;

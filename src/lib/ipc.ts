@@ -57,6 +57,8 @@ import {
   type StepStatus,
   type DecisionKind,
   type Decision_Serialize,
+  type ConnectorLine_Serialize,
+  type RunReads_Serialize,
   type AgentVersions,
   type VersionFile,
   type LastRun_Serialize,
@@ -465,6 +467,11 @@ export const ipc = {
   resizeRun: (id: string, cols: number, rows: number) => unwrap(commands.resizeRun(id, cols, rows)),
   revealRunLog: (id: string) => unwrap(commands.revealRunLog(id)),
   runReport: (id: string) => unwrap(commands.runReport(id)),
+  /** What a runner agent's connectors did in a run, if it kept a record. */
+  runReads: (id: string) => unwrap(commands.runReads(id)),
+  /** What each service a runner agent uses reads from for this repo. */
+  agentConnectorLines: (projectId: string, agentId: string, client: string) =>
+    unwrap(commands.agentConnectorLines(projectId, agentId, client)),
 
   /** Everything Home shows: what needs the user, what runs, the accounts, today and this week. */
   homeSummary: () => unwrap(commands.homeSummary()),
@@ -624,6 +631,8 @@ export type PipelineInput = PipelineInput_Serialize;
 export type Condition = ConditionType;
 export type { ConditionOp, PipelineStatus, StepStatus, DecisionKind };
 export type PipelineDecision = Decision_Serialize;
+export type ConnectorLine = ConnectorLine_Serialize;
+export type RunReads = RunReads_Serialize;
 export type { AgentVersions, VersionFile };
 export type LastRun = LastRun_Serialize;
 export type ToolLibrary = ToolLibrary_Serialize;

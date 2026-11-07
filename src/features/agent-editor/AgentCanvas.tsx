@@ -32,7 +32,7 @@ import {
   type BoxUse,
   type CanvasTarget,
 } from "./canvas";
-import { useAgentLastRun, usePluginLibrary, useToolLibrary } from "./queries";
+import { useAgentLastRun, useConnectorLibrary, usePluginLibrary, useToolLibrary } from "./queries";
 
 const ICONS: Record<BoxKind, LucideIcon> = {
   ticket: Ticket,
@@ -89,10 +89,23 @@ export function AgentCanvas({
 }) {
   const library = usePluginLibrary(projectId);
   const tools = useToolLibrary(projectId);
-  const layout = useMemo(
-    () => canvasLayout(def, paths, textOf, library.data?.plugins ?? [], tools.data?.tools ?? []),
-    [def, paths, textOf, library.data, tools.data],
-  );
+  const connectors = useConnectorLibrary(projectId);
+  const layout = useMemo(() => {
+    const readiness = Object.fromEntries(
+      (connectors.data ?? []).map((c) => [
+        c.id,
+        { ready: c.clients.filter((x) => x.ready).length, total: c.clients.length },
+      ]),
+    );
+    return canvasLayout(
+      def,
+      paths,
+      textOf,
+      library.data?.plugins ?? [],
+      tools.data?.tools ?? [],
+      readiness,
+    );
+  }, [def, paths, textOf, library.data, tools.data, connectors.data]);
   const byKey = new Map(layout.boxes.map((b) => [b.key, b]));
   const { frame } = layout;
   // Shrink to fit the column (down to 70%), rather than cut off what comes out.

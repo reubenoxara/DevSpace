@@ -81,6 +81,12 @@ impl Connector {
             Connector::SlackChannel => "Channels",
             Connector::DbSchema => "Schema",
             Connector::DbQuery => "Queries",
+            Connector::SigridRatings => "Ratings",
+            Connector::SigridChanges => "Changed code",
+            Connector::SigridSecurity => "Security findings",
+            Connector::SigridReliability => "Reliability findings",
+            Connector::SigridDependencies => "Vulnerable dependencies",
+            Connector::SigridRefactoring => "Refactoring candidates",
         }
     }
 
@@ -108,6 +114,22 @@ impl Connector {
             Connector::DbQuery => {
                 "One SELECT (or WITH, EXPLAIN, SHOW), read-only, 15 seconds and 500 rows at most."
             }
+            Connector::SigridRatings => {
+                "The repo's maintainability rating, per technology, and its architecture quality."
+            }
+            Connector::SigridChanges => "The quality of new and changed code between two dates.",
+            Connector::SigridSecurity => {
+                "Open security findings with file, line, severity and type, by path."
+            }
+            Connector::SigridReliability => {
+                "Open reliability findings with file, line, severity and type, by path."
+            }
+            Connector::SigridDependencies => {
+                "Dependencies with known vulnerabilities: name, version and each vulnerability."
+            }
+            Connector::SigridRefactoring => {
+                "The worst code for one property (duplication, unit size, complexity…)."
+            }
         }
     }
 
@@ -124,6 +146,11 @@ impl Connector {
                 Some("Confluence pages the ticket links, on the client's site.")
             }
             Connector::SlackThread => Some("Slack threads the ticket links."),
+            Connector::SigridRatings => Some("The repo's current ratings."),
+            Connector::SigridSecurity | Connector::SigridReliability => Some(
+                "Open findings in the files a pull request changes; every open finding otherwise.",
+            ),
+            Connector::SigridDependencies => Some("Every dependency with a known vulnerability."),
             _ => None,
         }
     }
@@ -161,6 +188,11 @@ fn about(service: Service) -> (&'static str, &'static str, &'static str) {
             "Figma files and frames: their layers, text and layout, or a frame as an image.",
             "FIGMA_TOKEN in Settings › Connectors. A client can set its own.",
         ),
+        Service::Sigrid => (
+            "Sigrid",
+            "Sigrid's ratings and open findings for the repo: maintainability, security, reliability and vulnerable dependencies, read only.",
+            "SIGRID_TOKEN in Settings › Connectors (your own Sigrid token, from Sigrid's user settings), SIGRID_CUSTOMER on the client and SIGRID_SYSTEM (and SIGRID_SUBSYSTEM) on the repo. A repo without SIGRID_SYSTEM skips Sigrid's reads.",
+        ),
     }
 }
 
@@ -178,6 +210,7 @@ pub fn needs(service: Service) -> &'static [&'static str] {
         Service::Confluence => &["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
         Service::Slack => &["SLACK_TOKEN"],
         Service::Database => &["DATABASE_URL"],
+        Service::Sigrid => &["SIGRID_TOKEN", "SIGRID_CUSTOMER", "SIGRID_SYSTEM"],
     }
 }
 
@@ -189,6 +222,7 @@ pub fn login_keys(service: Service) -> &'static [&'static str] {
         Service::Jira | Service::Confluence => &["JIRA_EMAIL", "JIRA_API_TOKEN"],
         Service::Figma => &["FIGMA_TOKEN"],
         Service::Slack => &["SLACK_TOKEN"],
+        Service::Sigrid => &["SIGRID_TOKEN"],
         Service::Github | Service::Database => &[],
     }
 }
@@ -465,13 +499,214 @@ pub fn test_client(client: &Client, service: Service) -> Result<String, String> 
                 me["handle"].as_str().unwrap_or("someone")
             ))
         }
+        Service::Sigrid => {
+            let (customer, system, subsystem) = super::sigrid::scope(client)?;
+            let ratings = json(live.sigrid("maintainability", &[], &[])?);
+            Ok(format!(
+                "Read {customer}/{system}{}: {}.",
+                subsystem.map(|s| format!(" ({s})")).unwrap_or_default(),
+                super::sigrid::rating_line(&ratings)
+            ))
+        }
     }
+}
+
+/// What one service an agent uses reads from for one repo, as the Run form
+/// shows it under the client picker. Never a secret: hosts, names and
+/// whether a login is set.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorLine {
+    pub service: Service,
+    pub name: String,
+    /// The reads the agent ticks for it, by label.
+    pub reads: Vec<String>,
+    /// Everything it needs is set.
+    pub ready: bool,
+    /// The repo isn't set up for it, so its reads are skipped (Sigrid).
+    pub skipped: bool,
+    /// Where it reads, e.g. `chill.atlassian.net · CDC` or `cms / backend`.
+    pub detail: Option<String>,
+    /// The settings it still needs, e.g. `SIGRID_TOKEN`.
+    pub missing: Vec<String>,
+}
+
+/// The lines for every service `def` uses, for this repo's settings: the
+/// same `needs` as Settings › Connectors, so the two agree.
+pub fn lines_for(def: &super::AgentDef, client: &Client) -> Vec<ConnectorLine> {
+    let mut out = Vec::new();
+    for service in Service::ALL {
+        let reads: Vec<String> = def
+            .connectors
+            .keys()
+            .filter(|c| c.service() == service)
+            .map(|c| c.label().to_string())
+            .collect();
+        if reads.is_empty() {
+            continue;
+        }
+        let missing: Vec<String> = needs(service)
+            .iter()
+            .filter(|k| client.var(k).is_err())
+            .map(|k| k.to_string())
+            .collect();
+        let host = |key: &str| client.var(key).ok().and_then(host_of);
+        let (skipped, detail) = match service {
+            Service::Sigrid if !super::sigrid::set_up(client) => {
+                (true, Some("not set up for this repo, skipped".to_string()))
+            }
+            Service::Sigrid => (
+                false,
+                super::sigrid::scope(client).ok().map(|(c, s, sub)| {
+                    format!(
+                        "{c} · {s}{}",
+                        sub.map(|x| format!(" / {x}")).unwrap_or_default()
+                    )
+                }),
+            ),
+            Service::Jira => (
+                false,
+                host("JIRA_URL").map(|h| match client.var("JIRA_PROJECT") {
+                    Ok(p) => format!("{h} · {p}"),
+                    Err(_) => h,
+                }),
+            ),
+            Service::Confluence => (
+                false,
+                client
+                    .var("CONFLUENCE_URL")
+                    .ok()
+                    .and_then(host_of)
+                    .or_else(|| host("JIRA_URL").map(|h| format!("{h}/wiki"))),
+            ),
+            Service::Github => (
+                false,
+                client.repo_dir.as_ref().map(|d| {
+                    Repo::open(&Setup::from_env(), d)
+                        .map(|r| r.slug)
+                        .unwrap_or_else(|_| crate::paths::tilde(d))
+                }),
+            ),
+            Service::Database => (
+                false,
+                client
+                    .var("DATABASE_URL")
+                    .ok()
+                    .and_then(|u| super::connect::PgUrl::parse(u).ok())
+                    .map(|u| format!("{} · {}", u.host, u.database)),
+            ),
+            Service::Figma | Service::Slack => {
+                (false, missing.is_empty().then(|| "your login".to_string()))
+            }
+        };
+        out.push(ConnectorLine {
+            service,
+            name: service_name(service).to_string(),
+            reads,
+            ready: !skipped && missing.is_empty(),
+            skipped,
+            detail,
+            missing: if skipped { Vec::new() } else { missing },
+        });
+    }
+    out
+}
+
+/// `acme.atlassian.net` from `https://acme.atlassian.net/…`.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?;
+    // Never a login written into the URL.
+    let host = host.rsplit('@').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn says_what_each_service_reads_for_a_repo_without_secrets() {
+        let def: super::super::AgentDef = serde_json::from_str(
+            r#"{"name":"R","connectors":{"jiraIssue":"before","sigridSecurity":"before","dbQuery":"during","figmaNode":"during"}}"#,
+        )
+        .unwrap();
+        let vars = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let chill = Client::from_vars(
+            vars(&[
+                ("JIRA_URL", "https://chill.atlassian.net"),
+                ("JIRA_PROJECT", "CDC"),
+                ("JIRA_EMAIL", "me@example.com"),
+                ("JIRA_API_TOKEN", "jira-secret-token-1111"),
+                ("SIGRID_TOKEN", "sigrid-secret-token-2222"),
+                ("SIGRID_CUSTOMER", "chillinsurance"),
+                ("SIGRID_SYSTEM", "cms"),
+                ("SIGRID_SUBSYSTEM", "backend"),
+                (
+                    "DATABASE_URL",
+                    "postgres://reader:db-secret-pw-3333@db.staging.example/cms",
+                ),
+            ]),
+            "/".into(),
+            "t".into(),
+        );
+        let lines = lines_for(&def, &chill);
+        let by: Vec<(Service, bool, bool, Option<&str>)> = lines
+            .iter()
+            .map(|l| (l.service, l.ready, l.skipped, l.detail.as_deref()))
+            .collect();
+        assert_eq!(
+            by,
+            [
+                (
+                    Service::Jira,
+                    true,
+                    false,
+                    Some("chill.atlassian.net · CDC")
+                ),
+                (Service::Figma, false, false, None),
+                (
+                    Service::Database,
+                    true,
+                    false,
+                    Some("db.staging.example · cms")
+                ),
+                (
+                    Service::Sigrid,
+                    true,
+                    false,
+                    Some("chillinsurance · cms / backend")
+                ),
+            ]
+        );
+        assert_eq!(lines[1].missing, ["FIGMA_TOKEN"]);
+        let json = serde_json::to_string(&lines).unwrap();
+        for secret in ["jira-secret", "sigrid-secret", "db-secret", "reader"] {
+            assert!(!json.contains(secret), "{secret} in {json}");
+        }
+
+        // A repo without Sigrid: skipped, not missing.
+        let fp = Client::from_vars(
+            vars(&[("SIGRID_TOKEN", "x-token-4444")]),
+            "/".into(),
+            "t".into(),
+        );
+        let sigrid = lines_for(&def, &fp)
+            .into_iter()
+            .find(|l| l.service == Service::Sigrid)
+            .unwrap();
+        assert!(sigrid.skipped && !sigrid.ready && sigrid.missing.is_empty());
+        assert_eq!(
+            sigrid.detail.as_deref(),
+            Some("not set up for this repo, skipped")
+        );
+    }
 
     #[test]
     fn lists_each_service_with_clients_logins_and_agents() {
@@ -506,7 +741,8 @@ mod tests {
                 Service::Figma,
                 Service::Confluence,
                 Service::Slack,
-                Service::Database
+                Service::Database,
+                Service::Sigrid
             ]
         );
         let jira = &lib[0];

@@ -18,8 +18,10 @@ pub mod lastrun;
 pub mod pi;
 pub mod plugins;
 pub mod pull;
+pub mod reads;
 pub mod run;
 pub mod sandbox;
+pub mod sigrid;
 pub mod tools;
 pub mod versions;
 
@@ -398,7 +400,7 @@ pub fn check_connectors(def: &AgentDef) -> Option<String> {
                 c.tool()
             ));
         }
-        if !def.context.ticket {
+        if !def.context.ticket && c.before_needs_ticket() {
             return Some(format!(
                 "Connectors: {} is fetched before the run from what the ticket links, so turn on Fetch the ticket.",
                 c.tool()
@@ -447,10 +449,23 @@ pub enum Connector {
     DbSchema,
     /// One read-only query against the client's staging database.
     DbQuery,
+    /// Sigrid's maintainability and architecture ratings for the repo.
+    SigridRatings,
+    /// Sigrid's quality of new and changed code between two dates.
+    SigridChanges,
+    /// Sigrid's open security findings.
+    SigridSecurity,
+    /// Sigrid's open reliability findings.
+    SigridReliability,
+    /// Dependencies with known vulnerabilities, from Sigrid's open source
+    /// health.
+    SigridDependencies,
+    /// Sigrid's refactoring candidates for one property.
+    SigridRefactoring,
 }
 
 impl Connector {
-    pub const ALL: [Connector; 16] = [
+    pub const ALL: [Connector; 22] = [
         Connector::JiraIssue,
         Connector::JiraSearch,
         Connector::JiraAttachment,
@@ -467,6 +482,12 @@ impl Connector {
         Connector::SlackChannel,
         Connector::DbSchema,
         Connector::DbQuery,
+        Connector::SigridRatings,
+        Connector::SigridChanges,
+        Connector::SigridSecurity,
+        Connector::SigridReliability,
+        Connector::SigridDependencies,
+        Connector::SigridRefactoring,
     ];
 
     /// The tool's name in the connector server, e.g. `jira_issue`.
@@ -488,6 +509,12 @@ impl Connector {
             Connector::SlackChannel => "slack_channel",
             Connector::DbSchema => "db_schema",
             Connector::DbQuery => "db_query",
+            Connector::SigridRatings => "sigrid_ratings",
+            Connector::SigridChanges => "sigrid_changes",
+            Connector::SigridSecurity => "sigrid_security",
+            Connector::SigridReliability => "sigrid_reliability",
+            Connector::SigridDependencies => "sigrid_dependencies",
+            Connector::SigridRefactoring => "sigrid_refactoring",
         }
     }
 
@@ -520,7 +547,18 @@ impl Connector {
                 | Connector::FigmaImage
                 | Connector::ConfluencePage
                 | Connector::SlackThread
+                | Connector::SigridRatings
+                | Connector::SigridSecurity
+                | Connector::SigridReliability
+                | Connector::SigridDependencies
         )
+    }
+
+    /// Whether its Before read comes from what the ticket links. Sigrid's
+    /// come from the repo itself (and a pull request's files), so they need
+    /// no ticket.
+    pub fn before_needs_ticket(self) -> bool {
+        self.service() != Service::Sigrid
     }
 
     pub fn service(self) -> Service {
@@ -536,6 +574,12 @@ impl Connector {
             Connector::ConfluencePage | Connector::ConfluenceSearch => Service::Confluence,
             Connector::SlackThread | Connector::SlackChannel => Service::Slack,
             Connector::DbSchema | Connector::DbQuery => Service::Database,
+            Connector::SigridRatings
+            | Connector::SigridChanges
+            | Connector::SigridSecurity
+            | Connector::SigridReliability
+            | Connector::SigridDependencies
+            | Connector::SigridRefactoring => Service::Sigrid,
         }
     }
 }
@@ -550,16 +594,18 @@ pub enum Service {
     Confluence,
     Slack,
     Database,
+    Sigrid,
 }
 
 impl Service {
-    pub const ALL: [Service; 6] = [
+    pub const ALL: [Service; 7] = [
         Service::Jira,
         Service::Github,
         Service::Figma,
         Service::Confluence,
         Service::Slack,
         Service::Database,
+        Service::Sigrid,
     ];
 }
 

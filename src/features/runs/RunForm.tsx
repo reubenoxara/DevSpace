@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast-store";
 import { IpcError, type InputValue, type Project, type RunInputs, type Tool } from "@/lib/ipc";
 import { ConfirmRunDialog } from "./ConfirmRunDialog";
+import { ConnectorLines } from "./ConnectorLines";
 import { defaultInputs, formatArgv } from "./format";
 import { CommandBox, InputFields } from "./InputFields";
 import { useCommandPreview, useLastInputs, useStartRun } from "./queries";
@@ -80,6 +81,7 @@ function Form({ project, tool, initial }: { project: Project; tool: Tool; initia
       )}
 
       <InputFields project={project} tool={tool} inputs={inputs} errors={errors} onChange={set} />
+      <ConnectorLines projectId={project.id} tool={tool} inputs={inputs} />
 
       <CommandBox command={command} />
       {preview.data && preview.data.fromClients.length > 0 && (

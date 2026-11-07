@@ -12,6 +12,7 @@
     }
   ],
   "permissions": "readOnly",
+  "connectors": { "sigridSecurity": "before", "sigridReliability": "before" },
   "plugins": [
     { "name": "mattpocock-skills", "only": ["skills/code-review"] },
     {

@@ -52,6 +52,7 @@ import {
   runDuration,
 } from "./format";
 import { isActive, runKeys, useDeleteRun, useStartRun, useStopRun } from "./queries";
+import { RunReadsView } from "./RunReadsView";
 import { Terminal, type TerminalHandle } from "./Terminal";
 import { useNow } from "./useNow";
 
@@ -177,6 +178,11 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
     enabled: finished,
   });
   const refusals = useRunRefusals(run.id, finished);
+  const reads = useQuery({
+    queryKey: ["runs", "reads", run.id, finished],
+    queryFn: () => ipc.runReads(run.id),
+    enabled: finished,
+  });
   const attempts = useQuery({
     queryKey: ["runs", "compare", run.id, finished],
     queryFn: () => ipc.compareWithLastAttempt(run.id),
@@ -203,6 +209,7 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
       <TabsList className="shrink-0 px-6">
         <TabsTrigger value="output">Output</TabsTrigger>
         <TabsTrigger value="report">Report</TabsTrigger>
+        {reads.data && <TabsTrigger value="reads">Reads</TabsTrigger>}
         {attempts.data && <TabsTrigger value="compare">Compare with last attempt</TabsTrigger>}
         {refused > 0 && (
           <TabsTrigger value="refused">
@@ -220,6 +227,11 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
       <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
         <RunReportView finished={finished} report={report} />
       </TabsContent>
+      {reads.data && (
+        <TabsContent value="reads" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+          <RunReadsView reads={reads.data} />
+        </TabsContent>
+      )}
       {attempts.data && (
         <TabsContent value="compare" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
           <AttemptCompare comparison={attempts.data} />

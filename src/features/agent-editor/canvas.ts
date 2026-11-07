@@ -166,6 +166,8 @@ export function canvasLayout(
   textOf: (path: string) => string,
   library: PluginInfo[],
   toolLibrary: ToolInfo[] = [],
+  /** Per service id, how many repos are set up for it of how many. */
+  readiness: Record<string, { ready: number; total: number }> = {},
 ): CanvasLayout {
   const boxes: Box[] = [];
   const links: Link[] = [];
@@ -219,11 +221,14 @@ export function canvasLayout(
         label: def.connectors[r.id] === "before" ? `${r.label} (before)` : r.label,
       }));
     if (ticked.length) {
+      const r = readiness[group.id];
       inputs.push({
         key: `connector-${group.service}`,
         kind: "connector",
         label: `${group.service} reads`,
-        detail: ticked.map((r) => r.label).join(" · "),
+        detail:
+          ticked.map((r) => r.label).join(" · ") +
+          (r && r.total > 0 ? ` · ${r.ready} of ${r.total} repos` : ""),
         target: "connectors",
       });
     }

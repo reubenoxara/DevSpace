@@ -187,6 +187,37 @@ pub async fn run_refusals(app: AppHandle, id: String) -> AppResult<Option<RunRef
     }))
 }
 
+/// What each service a runner agent uses would read from for this repo:
+/// for the Run form, under the client picker. Empty for a tool that isn't
+/// a runner agent, or a repo DevSpace can't find.
+#[tauri::command]
+#[specta::specta]
+pub fn agent_connector_lines(
+    app: AppHandle,
+    project_id: String,
+    agent_id: String,
+    client: String,
+) -> AppResult<Vec<crate::agents::connectors::ConnectorLine>> {
+    let (project, manifest) = app
+        .state::<Registry>()
+        .find_project(&app.state::<Db>(), &project_id)?;
+    let Some(pattern) = manifest.agents.as_deref() else {
+        return Ok(Vec::new());
+    };
+    let root = PathBuf::from(&project.dir);
+    let (found, _) = crate::agents::find(&root, pattern);
+    let Some(agent) = found.into_iter().find(|a| a.id == agent_id) else {
+        return Ok(Vec::new());
+    };
+    if agent.def.connectors.is_empty() || client.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let Ok(client) = crate::agents::run::Client::load(&manifest, &root, client.trim()) else {
+        return Ok(Vec::new());
+    };
+    Ok(crate::agents::connectors::lines_for(&agent.def, &client))
+}
+
 /// The project's agents' folder, and its agents, for the tool library.
 fn agents_root(
     app: &AppHandle,

@@ -15,6 +15,7 @@ The arguments are: `ticket` (the ticket as Jira's JSON), `images` (a folder of i
    - If the ticket links other issues (`issuelinks`, a parent or subtasks) and they could explain the bug, read them with `jira_issue`.
    - If it has attachments that aren't images (logs, exports, text files), read the ones that matter with `jira_attachment`.
    - If it mentions a pull request (a GitHub link or a PR number), read it with `github_pr`: a recent change or an earlier fix often names the cause.
+   - Once you know which files the bug is in (step 3), and you have `sigrid_reliability`, ask it for the open reliability findings in those files (`paths`): a known error-handling or robustness finding on the lines involved is strong evidence. Repos without Sigrid don't have it.
    - Use these only when you have them and they help; skip them for a ticket that explains itself.
 2. Work out what is actually wrong: what the reporter expected, what happened instead, and where in the product it happens. Note anything that is unclear.
 3. Find the code involved. Search with Grep and Glob, read the files, and use `git log` and `git blame` on the lines that matter to see when and why they changed. Follow the data from where the bug shows up back to where it goes wrong.

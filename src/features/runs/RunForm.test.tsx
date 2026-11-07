@@ -9,6 +9,58 @@ vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 vi.mock("@/features/runs/Terminal", () => import("@/test/terminal-mock"));
 
 describe("Run form", () => {
+  it("says what a runner agent reads for the repo picked", async () => {
+    const tool = makeTool({
+      id: "code-review",
+      name: "Code review",
+      command: ["/Applications/DevSpace.app/Contents/MacOS/DevSpace", "__agent", "code-review"],
+    });
+    ipc.listProjects.mockResolvedValue([
+      makeProject({ manifest: makeManifest({ id: "agents", tools: [tool] }) }),
+    ]);
+    ipc.lastInputs.mockResolvedValue({ params: { client: "CMS_Backend" }, env: {} });
+    ipc.agentConnectorLines.mockResolvedValue([
+      {
+        service: "jira",
+        name: "Jira",
+        reads: ["Issues"],
+        ready: true,
+        skipped: false,
+        detail: "chill.atlassian.net · CDC",
+        missing: [],
+      },
+      {
+        service: "sigrid",
+        name: "Sigrid",
+        reads: ["Security findings"],
+        ready: false,
+        skipped: true,
+        detail: "not set up for this repo, skipped",
+        missing: [],
+      },
+      {
+        service: "figma",
+        name: "Figma",
+        reads: ["Frames"],
+        ready: false,
+        skipped: false,
+        detail: null,
+        missing: ["FIGMA_TOKEN"],
+      },
+    ]);
+    renderApp("/tools/agents/code-review?tab=run");
+
+    const reads = await screen.findByRole("region", { name: "What it reads" });
+    expect(ipc.agentConnectorLines).toHaveBeenCalledWith("agents", "code-review", "CMS_Backend");
+    expect(reads).toHaveTextContent("What it reads for CMS_Backend");
+    expect(reads).toHaveTextContent("chill.atlassian.net · CDC");
+    expect(reads).toHaveTextContent("Not set up for CMS_Backend, skipped");
+    expect(within(reads).getByRole("link", { name: "Settings" })).toHaveAttribute(
+      "href",
+      "/settings/connectors/figma",
+    );
+  });
+
   beforeEach(() => {
     resetIpc();
     ipc.listProjects.mockResolvedValue([makeProject()]);

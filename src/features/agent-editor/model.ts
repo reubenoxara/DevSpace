@@ -235,6 +235,19 @@ export const CONNECTOR_GROUPS: {
       { id: "dbQuery", label: "Queries" },
     ],
   },
+  {
+    id: "sigrid",
+    service: "Sigrid",
+    hint: "With your SIGRID_TOKEN, for the repo's SIGRID_SYSTEM. Skipped for repos without one.",
+    reads: [
+      { id: "sigridRatings", label: "Ratings" },
+      { id: "sigridChanges", label: "Changed code" },
+      { id: "sigridSecurity", label: "Security findings" },
+      { id: "sigridReliability", label: "Reliability findings" },
+      { id: "sigridDependencies", label: "Vulnerable dependencies" },
+      { id: "sigridRefactoring", label: "Refactoring candidates" },
+    ],
+  },
 ];
 
 const CONNECTOR_ORDER = CONNECTOR_GROUPS.flatMap((g) => g.reads.map((r) => r.id));
@@ -250,6 +263,18 @@ export const CAN_BE_BEFORE: AgentConnector[] = [
   "figmaImage",
   "confluencePage",
   "slackThread",
+  "sigridRatings",
+  "sigridSecurity",
+  "sigridReliability",
+  "sigridDependencies",
+];
+
+/** Before reads that come from the repo, not the ticket, so they need no ticket. */
+export const BEFORE_WITHOUT_TICKET: AgentConnector[] = [
+  "sigridRatings",
+  "sigridSecurity",
+  "sigridReliability",
+  "sigridDependencies",
 ];
 
 /** The reads an agent uses, in the canonical order. */
