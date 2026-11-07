@@ -3260,6 +3260,11 @@ export type PipelineTarget_Deserialize = {
 	id: string,
 	inputs?: { [key in string]: string },
 	lanes?: string | null,
+	/**
+	 *  Tickets from a Jira query, each in a lane of its own, in place of the
+	 *  lanes input's value.
+	 */
+	query?: TicketQuery_Deserialize | null,
 };
 
 /**
@@ -3270,6 +3275,11 @@ export type PipelineTarget_Serialize = {
 	id: string,
 	inputs: { [key in string]: string },
 	lanes: string | null,
+	/**
+	 *  Tickets from a Jira query, each in a lane of its own, in place of the
+	 *  lanes input's value.
+	 */
+	query: TicketQuery_Serialize | null,
 };
 
 /**  A pipeline's file and what's wrong with it now. */
@@ -4570,6 +4580,35 @@ export type TestSet_Serialize = {
 	displayFile: string,
 	version: string,
 	tests: TestCase_Serialize[],
+};
+
+/**  Where a schedule's tickets come from. */
+export type TicketQuery = TicketQuery_Serialize | TicketQuery_Deserialize;
+
+/**  Where a schedule's tickets come from. */
+export type TicketQuery_Deserialize = {
+	/**  The pipeline input the tickets go in, one lane each, e.g. `ticket`. */
+	input: string,
+	/**
+	 *  JQL; empty for the repo's To Do tickets assigned to you in its Jira
+	 *  project, highest priority first.
+	 */
+	jql?: string | null,
+	/**  The most tickets one firing starts. */
+	max?: number,
+};
+
+/**  Where a schedule's tickets come from. */
+export type TicketQuery_Serialize = {
+	/**  The pipeline input the tickets go in, one lane each, e.g. `ticket`. */
+	input: string,
+	/**
+	 *  JQL; empty for the repo's To Do tickets assigned to you in its Jira
+	 *  project, highest priority first.
+	 */
+	jql: string | null,
+	/**  The most tickets one firing starts. */
+	max: number,
 };
 
 export type Tool = Tool_Serialize | Tool_Deserialize;

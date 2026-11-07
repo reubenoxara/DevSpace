@@ -90,6 +90,10 @@ pub struct PipelineTarget {
     pub inputs: BTreeMap<String, String>,
     #[serde(default)]
     pub lanes: Option<String>,
+    /// Tickets from a Jira query, each in a lane of its own, in place of the
+    /// lanes input's value.
+    #[serde(default)]
+    pub query: Option<crate::pipelines::query::TicketQuery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -422,6 +426,7 @@ mod tests {
             id: "bug-to-draft-pr".into(),
             inputs: BTreeMap::from([("ticket".into(), "CDC-1, CDC-2".into())]),
             lanes: Some("ticket".into()),
+            query: None,
         });
         let id = save(&conn, &i).unwrap();
         let s = get(&conn, &id).unwrap().unwrap();

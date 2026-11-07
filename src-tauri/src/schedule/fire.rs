@@ -32,6 +32,9 @@ pub enum Outcome {
     NotActive,
     /// A pipeline's schedule started these pipeline runs (one per lane).
     StartedPipeline(Vec<String>),
+    /// A pipeline's schedule with a ticket query found nothing to pick up,
+    /// with why each ticket it found was left out.
+    NothingPicked(Vec<String>),
     /// A pipeline's schedule couldn't start it; recorded as a failed
     /// pipeline run with this id.
     PipelineFailed {
@@ -67,6 +70,14 @@ pub fn main(args: &[String]) -> i32 {
         Ok(Outcome::StartedPipeline(ids)) => {
             log(&format!("started pipeline run {}", ids.join(", ")))
         }
+        Ok(Outcome::NothingPicked(skipped)) => log(&format!(
+            "no tickets to pick up{}",
+            if skipped.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", skipped.join("; "))
+            }
+        )),
         Ok(Outcome::PipelineFailed {
             pipeline_run_id,
             reason,
@@ -228,6 +239,41 @@ fn fire_pipeline(
     let name = start::pipeline(&projects, &target.id)
         .map(|p| p.def.name)
         .unwrap_or_else(|_| target.id.clone());
+    // Tickets from a Jira query: each one not run before and with no open
+    // PR gets a lane.
+    let mut target = target.clone();
+    if let Some(q) = target.query.clone() {
+        match pick_tickets(conn, db_path, &target, &q) {
+            Ok(picked) => {
+                for line in &picked.skipped {
+                    log(&format!("left out {line}"));
+                }
+                if picked.keys.is_empty() {
+                    return Ok(Outcome::NothingPicked(picked.skipped));
+                }
+                log(&format!("picked {}", picked.keys.join(", ")));
+                target.inputs.insert(q.input.clone(), picked.keys.join(" "));
+                target.lanes = Some(q.input.clone());
+            }
+            Err(reason) => {
+                let reason = format!("Its ticket query couldn't run: {reason}");
+                let id = start::record_failure(
+                    conn,
+                    &target.id,
+                    &name,
+                    &target.inputs,
+                    Some(&schedule.id),
+                    &reason,
+                )
+                .map_err(|e| e.to_string())?;
+                return Ok(Outcome::PipelineFailed {
+                    pipeline_run_id: id,
+                    reason,
+                });
+            }
+        }
+    }
+    let target = &target;
     let started = start::start(
         conn,
         &projects,
@@ -281,6 +327,44 @@ fn fire_pipeline(
         }
     }
     Ok(Outcome::StartedPipeline(ids))
+}
+
+/// Runs a schedule's ticket query with its client's Jira login (read
+/// only), and picks the tickets this pipeline hasn't run on.
+fn pick_tickets(
+    conn: &Connection,
+    db_path: &Path,
+    target: &super::PipelineTarget,
+    q: &crate::pipelines::query::TicketQuery,
+) -> Result<crate::pipelines::query::Picked, String> {
+    use crate::agents::{connect, run};
+    use crate::pipelines::query;
+    let client_name = target
+        .inputs
+        .get("client")
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+        .ok_or("the schedule needs a client to read its Jira")?;
+    let store = crate::clients::Store::in_data_dir(db_path.parent().unwrap_or(Path::new(".")));
+    let client = run::Client::from_store(&store, client_name)?;
+    let setup = run::Setup::from_env();
+    let live = connect::Live {
+        setup: &setup,
+        client: &client,
+    };
+    let repo = client
+        .repo_dir
+        .as_ref()
+        .and_then(|d| run::Repo::open(&setup, d).ok())
+        .map(|r| r.slug);
+    let jql = query::jql_for(q, client.var("JIRA_PROJECT").ok())?;
+    query::pick(
+        conn,
+        &target.id,
+        q,
+        &jql,
+        &query::Live { fetch: &live, repo },
+    )
 }
 
 /// Why no project has the schedule's id. A manifest that couldn't be parsed has
@@ -437,6 +521,7 @@ mod tests {
             id: "say-it".into(),
             inputs: BTreeMap::from([("word".into(), word.into())]),
             lanes: lanes.map(str::to_string),
+            query: None,
         });
         schedule::save(&conn, &input).unwrap()
     }

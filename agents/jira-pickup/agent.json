@@ -1,0 +1,13 @@
+{
+  "name": "Jira pickup",
+  "description": "Picks up one Jira ticket, implements it test-first on its own branch and commits locally, then writes the PR description and a report. Never pushes: the Pick up a ticket pipeline publishes after your Continue.",
+  "workspace": "ticket",
+  "context": { "ticket": true, "images": true },
+  "inputs": [{ "name": "note", "label": "Note", "kind": "longText", "description": "A hint, a steer or an instruction for this run, e.g. the bug is in useBasket, not the API. It outranks the ticket where they disagree." }],
+  "permissions": "edit",
+  "plugins": [{ "name": "mattpocock-skills", "only": ["skills/tdd", "skills/diagnosing-bugs", "skills/code-review", "skills/pr"] }],
+  "onlyNamedSubagents": true,
+  "maxTurns": 80,
+  "reportFields": ["outcome", "remoteBranch", "commits", "prTitle", "prFile"],
+  "concurrency": { "key": "{client}/{target}" }
+}

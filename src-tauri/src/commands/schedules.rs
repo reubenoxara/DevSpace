@@ -182,14 +182,41 @@ fn check_pipeline(app: &AppHandle, target: &schedule::PipelineTarget) -> AppResu
         )));
     }
     let mut errors = std::collections::BTreeMap::new();
+    // A ticket query fills its input when the schedule fires.
+    let from_query = target.query.as_ref().map(|q| q.input.as_str());
     for i in &p.def.inputs {
         if i.required
+            && Some(i.name.as_str()) != from_query
             && target
                 .inputs
                 .get(&i.name)
                 .is_none_or(|v| v.trim().is_empty())
         {
             errors.insert(i.name.clone(), format!("{} is needed.", i.label));
+        }
+    }
+    if let Some(q) = &target.query {
+        if !p.def.inputs.iter().any(|i| i.name == q.input) {
+            return Err(AppError::Invalid(format!(
+                "The pipeline has no input {} for the tickets.",
+                q.input
+            )));
+        }
+        if target
+            .inputs
+            .get("client")
+            .is_none_or(|c| c.trim().is_empty())
+        {
+            errors.insert(
+                "client".into(),
+                "A ticket query needs the client whose Jira it reads.".into(),
+            );
+        }
+        if !(1..=crate::pipelines::query::MAX_TICKETS).contains(&q.max) {
+            return Err(AppError::Invalid(format!(
+                "Pick 1 to {} tickets at a time.",
+                crate::pipelines::query::MAX_TICKETS
+            )));
         }
     }
     if !errors.is_empty() {

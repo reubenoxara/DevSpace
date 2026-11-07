@@ -18,6 +18,7 @@
 
 pub mod coordinator;
 pub mod files;
+pub mod query;
 pub mod start;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -425,6 +426,18 @@ pub fn fields_of(run: &crate::runs::Run) -> Fields {
     f.insert("status".into(), run.status.as_str().to_string());
     if let Some(code) = run.exit_code {
         f.insert("exitCode".into(), code.to_string());
+    }
+    // The runner's own fields (a runner agent's worktree, branch, repo and
+    // ticket link) come before the report's, which can't change them.
+    let own = std::path::Path::new(&run.log_path).with_file_name(crate::agents::run::RUN_FIELDS);
+    if let Ok(text) = std::fs::read_to_string(own)
+        && let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&text)
+    {
+        for (k, v) in map {
+            if let Some(v) = v.as_str() {
+                f.entry(k).or_insert_with(|| v.to_string());
+            }
+        }
     }
     let report = std::path::Path::new(&run.log_path).with_file_name("report.md");
     if let Ok(text) = std::fs::read_to_string(report) {

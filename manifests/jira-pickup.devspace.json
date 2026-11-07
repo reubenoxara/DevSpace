@@ -61,6 +61,154 @@
       }
     },
     {
+      "id": "publish-preview",
+      "name": "Preview a draft PR",
+      "kind": "script",
+      "description": "What Publish a draft PR would push and open, written to its preview: changes nothing.",
+      "command": [
+        "./publish-pr.sh",
+        "{worktree}",
+        "{key}",
+        ["--as", "{as}"],
+        ["--pr-file", "{prFile}"],
+        ["--summary", "{summary}"],
+        ["--ticket-url", "{ticketUrl}"],
+        ["--pr", "{pr}"],
+        ["--ssh-key", "{sshKey}"],
+        "--preview-only"
+      ],
+      "params": [
+        {
+          "name": "worktree",
+          "type": "string",
+          "label": "Worktree",
+          "required": true,
+          "description": "The worktree the agent committed in: the pickup step's worktree field."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "label": "Ticket",
+          "required": true,
+          "placeholder": "DE-3215"
+        },
+        {
+          "name": "as",
+          "type": "string",
+          "label": "Push as",
+          "placeholder": "feature/DE-3215",
+          "description": "The branch to push to on origin, for a new PR: the pickup step's remoteBranch field."
+        },
+        {
+          "name": "prFile",
+          "type": "string",
+          "label": "PR description",
+          "description": "The agent's PR description file: the pickup step's prFile field."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "label": "Title summary",
+          "description": "The PR's title is \"<branch> - <summary>\": the pickup step's prTitle field."
+        },
+        {
+          "name": "ticketUrl",
+          "type": "string",
+          "label": "Ticket link",
+          "description": "For the PR's \"Link to Ticket:\" line: the pickup step's ticketUrl field."
+        },
+        {
+          "name": "pr",
+          "type": "string",
+          "label": "Open PR",
+          "placeholder": "3592",
+          "description": "A fix round: push the new commits to this open PR instead of opening one."
+        },
+        {
+          "name": "sshKey",
+          "type": "string",
+          "label": "SSH key",
+          "description": "The client's key for its git remote: the pickup step's gitSshKey field."
+        }
+      ]
+    },
+    {
+      "id": "publish",
+      "name": "Publish a draft PR",
+      "kind": "script",
+      "description": "Pushes the branch DevSpace's jira-pickup agent committed on and opens its draft PR, or pushes a fix round's new commits to an open PR, after stripping attribution lines and checking for Claude/AI mentions.",
+      "command": [
+        "./publish-pr.sh",
+        "{worktree}",
+        "{key}",
+        ["--as", "{as}"],
+        ["--pr-file", "{prFile}"],
+        ["--summary", "{summary}"],
+        ["--ticket-url", "{ticketUrl}"],
+        ["--pr", "{pr}"],
+        ["--ssh-key", "{sshKey}"]
+      ],
+      "params": [
+        {
+          "name": "worktree",
+          "type": "string",
+          "label": "Worktree",
+          "required": true,
+          "description": "The worktree the agent committed in: the pickup step's worktree field."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "label": "Ticket",
+          "required": true,
+          "placeholder": "DE-3215"
+        },
+        {
+          "name": "as",
+          "type": "string",
+          "label": "Push as",
+          "placeholder": "feature/DE-3215",
+          "description": "The branch to push to on origin, for a new PR: the pickup step's remoteBranch field."
+        },
+        {
+          "name": "prFile",
+          "type": "string",
+          "label": "PR description",
+          "description": "The agent's PR description file: the pickup step's prFile field."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "label": "Title summary",
+          "description": "The PR's title is \"<branch> - <summary>\": the pickup step's prTitle field."
+        },
+        {
+          "name": "ticketUrl",
+          "type": "string",
+          "label": "Ticket link",
+          "description": "For the PR's \"Link to Ticket:\" line: the pickup step's ticketUrl field."
+        },
+        {
+          "name": "pr",
+          "type": "string",
+          "label": "Open PR",
+          "placeholder": "3592",
+          "description": "A fix round: push the new commits to this open PR instead of opening one."
+        },
+        {
+          "name": "sshKey",
+          "type": "string",
+          "label": "SSH key",
+          "description": "The client's key for its git remote: the pickup step's gitSshKey field."
+        }
+      ],
+      "publishes": true,
+      "preview": "prs/publish-preview.json",
+      "concurrency": {
+        "key": "{key}"
+      }
+    },
+    {
       "id": "ticket",
       "name": "Write a ticket",
       "kind": "agent",

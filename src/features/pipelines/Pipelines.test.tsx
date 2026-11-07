@@ -102,6 +102,13 @@ describe("Pipeline schedules", () => {
               id: input.pipeline.id,
               inputs: (input.pipeline.inputs ?? {}) as Record<string, string>,
               lanes: input.pipeline.lanes ?? null,
+              query: input.pipeline.query
+                ? {
+                    input: input.pipeline.query.input,
+                    jql: input.pipeline.query.jql ?? null,
+                    max: input.pipeline.query.max ?? 2,
+                  }
+                : null,
             }
           : null,
       },
@@ -141,6 +148,36 @@ describe("Pipeline schedules", () => {
           inputs: { client: "FP_BAU, CHILL_FE_CMS", ticket: "DE-1" },
           lanes: "client",
         },
+      }),
+    );
+  });
+});
+
+describe("Pipeline schedules from a ticket query", () => {
+  it("picks tickets from Jira instead of a ticket input", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue(view());
+    ipc.saveSchedule.mockRejectedValue(new Error("not saved in this test"));
+    renderApp("/pipelines/p1");
+
+    const section = await screen.findByRole("region", { name: "Schedules" });
+    await user.click(within(section).getByRole("button", { name: "New schedule" }));
+    const dialog = await screen.findByRole("dialog", { name: "New schedule" });
+    await user.click(within(dialog).getByRole("checkbox", { name: /Tickets from a Jira query/ }));
+    expect(within(dialog).queryByLabelText("Ticket *")).toBeNull();
+    expect(within(dialog).queryByRole("combobox", { name: "Lanes" })).toBeNull();
+    await user.clear(within(dialog).getByLabelText("At most"));
+    await user.type(within(dialog).getByLabelText("At most"), "3");
+    await user.click(within(dialog).getByRole("combobox", { name: /Client/ }));
+    await user.click(await screen.findByRole("option", { name: "FP_BAU" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add schedule" }));
+
+    await waitFor(() =>
+      expect(ipc.saveSchedule.mock.lastCall?.[0].pipeline).toEqual({
+        id: "p1",
+        inputs: { client: "FP_BAU" },
+        lanes: "ticket",
+        query: { input: "ticket", jql: null, max: 3 },
       }),
     );
   });

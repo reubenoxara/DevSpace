@@ -17,7 +17,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast-store";
 import { clientChoices } from "@/features/pipelines/model";
 import { IpcError, type PipelineView, type Schedule, type Shape } from "@/lib/ipc";
@@ -53,6 +55,19 @@ export function PipelineScheduleDialog({
   );
   const [lanes, setLanes] = useState<string>(schedule?.pipeline?.lanes ?? "none");
   const [skip, setSkip] = useState(schedule?.skipIfRunning ?? true);
+  // Tickets from a Jira query, each in a lane of its own.
+  const ticketInputs = pipeline.def.inputs.filter((i) => i.name !== "client");
+  const savedQuery = schedule?.pipeline?.query ?? null;
+  const [fromQuery, setFromQuery] = useState(!!savedQuery);
+  const [queryInput, setQueryInput] = useState(
+    savedQuery?.input ??
+      ticketInputs.find((i) => /ticket/i.test(i.name))?.name ??
+      ticketInputs[0]?.name ??
+      "",
+  );
+  const [jql, setJql] = useState(savedQuery?.jql ?? "");
+  const [max, setMax] = useState(savedQuery?.max ?? 2);
+  const canQuery = ticketInputs.length > 0 && pipeline.def.inputs.some((i) => i.name === "client");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (key: string, value: string) => {
     setErrors({});
@@ -71,6 +86,7 @@ export function PipelineScheduleDialog({
     e.preventDefault();
     const missing: Record<string, string> = {};
     for (const i of pipeline.def.inputs) {
+      if (fromQuery && i.name === queryInput) continue;
       if (i.required && !(values[i.name] ?? "").trim()) {
         missing[i.name] = `${i.label || i.name} is needed.`;
       }
@@ -90,8 +106,13 @@ export function PipelineScheduleDialog({
         confirmed: false,
         pipeline: {
           id: pipeline.id,
-          inputs: values,
-          lanes: lanes === "none" ? null : lanes,
+          inputs: fromQuery
+            ? Object.fromEntries(Object.entries(values).filter(([k]) => k !== queryInput))
+            : values,
+          lanes: fromQuery ? queryInput : lanes === "none" ? null : lanes,
+          query: fromQuery
+            ? { input: queryInput, jql: jql.trim() || null, max: Math.min(10, Math.max(1, max)) }
+            : null,
         },
       },
       {
@@ -155,69 +176,136 @@ export function PipelineScheduleDialog({
             {pipeline.def.inputs.length > 0 && (
               <fieldset className="flex flex-col gap-3">
                 <legend className="mb-3 text-base font-semibold tracking-tight">Inputs</legend>
-                {pipeline.def.inputs.map((i) => (
-                  <div key={i.name} className="flex flex-col gap-1.5">
-                    <Label htmlFor={`schedule-input-${i.name}`}>
-                      {i.label || i.name}
-                      {i.required ? " *" : ""}
-                    </Label>
-                    {clients[i.name]?.length && lanes !== i.name ? (
-                      <Select
-                        value={values[i.name] || NONE}
-                        onValueChange={(v) => set(i.name, v === NONE ? "" : v)}
-                      >
-                        <SelectTrigger id={`schedule-input-${i.name}`}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={NONE} disabled={i.required}>
-                            {i.required ? "Choose…" : "None"}
-                          </SelectItem>
-                          {clients[i.name].map((c) => (
-                            <SelectItem key={c} value={c}>
-                              <span className="font-mono">{c}</span>
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <Input
-                        id={`schedule-input-${i.name}`}
-                        value={values[i.name] ?? ""}
-                        onChange={(e) => set(i.name, e.target.value)}
-                      />
+                {canQuery && (
+                  <label className="flex items-start gap-2 text-sm">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={fromQuery}
+                      onCheckedChange={(v) => setFromQuery(v === true)}
+                    />
+                    <span className="flex flex-col gap-0.5">
+                      Tickets from a Jira query
+                      <span className="text-xs text-fg-muted">
+                        Each time it fires, it reads the client&apos;s Jira and starts a lane for
+                        each ticket this pipeline hasn&apos;t run on that has no open PR.
+                      </span>
+                    </span>
+                  </label>
+                )}
+                {fromQuery && (
+                  <div className="flex flex-col gap-3 rounded-md border border-border p-3">
+                    {ticketInputs.length > 1 && (
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="schedule-query-input">Tickets go in</Label>
+                        <Select value={queryInput} onValueChange={setQueryInput}>
+                          <SelectTrigger id="schedule-query-input" className="max-w-md">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {ticketInputs.map((i) => (
+                              <SelectItem key={i.name} value={i.name}>
+                                {i.label || i.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     )}
-                    {errors[i.name] && <span className="text-xs text-error">{errors[i.name]}</span>}
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="schedule-jql">JQL</Label>
+                      <Textarea
+                        id="schedule-jql"
+                        rows={2}
+                        className="font-mono text-xs"
+                        value={jql}
+                        placeholder="Empty: your To Do tickets in the repo's Jira project, highest priority first"
+                        onChange={(e) => setJql(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="schedule-max">At most</Label>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          id="schedule-max"
+                          inputMode="numeric"
+                          className="w-20 font-mono"
+                          value={Number.isNaN(max) ? "" : String(max)}
+                          onChange={(e) => setMax(Number.parseInt(e.target.value, 10))}
+                        />
+                        <span className="text-sm text-fg-muted">tickets each time</span>
+                      </div>
+                    </div>
                   </div>
-                ))}
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="schedule-lanes">Lanes</Label>
-                  <Select
-                    value={lanes}
-                    onValueChange={(v) => {
-                      if (clients[lanes]?.length) set(lanes, "");
-                      setLanes(v);
-                    }}
-                  >
-                    <SelectTrigger id="schedule-lanes" aria-label="Lanes" className="max-w-md">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">One run</SelectItem>
-                      {pipeline.def.inputs.map((i) => (
-                        <SelectItem key={i.name} value={i.name}>
-                          One lane per {(i.label || i.name).toLowerCase()}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {lanes !== "none" && (
-                    <p className="text-xs text-fg-muted">
-                      Separate the values with commas or spaces. Each lane runs on its own, with its
-                      own gates.
-                    </p>
-                  )}
-                </div>
+                )}
+                {pipeline.def.inputs
+                  .filter((i) => !(fromQuery && i.name === queryInput))
+                  .map((i) => (
+                    <div key={i.name} className="flex flex-col gap-1.5">
+                      <Label htmlFor={`schedule-input-${i.name}`}>
+                        {i.label || i.name}
+                        {i.required ? " *" : ""}
+                      </Label>
+                      {clients[i.name]?.length && lanes !== i.name ? (
+                        <Select
+                          value={values[i.name] || NONE}
+                          onValueChange={(v) => set(i.name, v === NONE ? "" : v)}
+                        >
+                          <SelectTrigger id={`schedule-input-${i.name}`}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={NONE} disabled={i.required}>
+                              {i.required ? "Choose…" : "None"}
+                            </SelectItem>
+                            {clients[i.name].map((c) => (
+                              <SelectItem key={c} value={c}>
+                                <span className="font-mono">{c}</span>
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Input
+                          id={`schedule-input-${i.name}`}
+                          value={values[i.name] ?? ""}
+                          onChange={(e) => set(i.name, e.target.value)}
+                        />
+                      )}
+                      {errors[i.name] && (
+                        <span className="text-xs text-error">{errors[i.name]}</span>
+                      )}
+                    </div>
+                  ))}
+                {!fromQuery && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="schedule-lanes">Lanes</Label>
+                    <Select
+                      value={lanes}
+                      onValueChange={(v) => {
+                        if (clients[lanes]?.length) set(lanes, "");
+                        setLanes(v);
+                      }}
+                    >
+                      <SelectTrigger id="schedule-lanes" aria-label="Lanes" className="max-w-md">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">One run</SelectItem>
+                        {pipeline.def.inputs.map((i) => (
+                          <SelectItem key={i.name} value={i.name}>
+                            One lane per {(i.label || i.name).toLowerCase()}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {lanes !== "none" && (
+                      <p className="text-xs text-fg-muted">
+                        Separate the values with commas or spaces. Each lane runs on its own, with
+                        its own gates.
+                      </p>
+                    )}
+                  </div>
+                )}
               </fieldset>
             )}
 

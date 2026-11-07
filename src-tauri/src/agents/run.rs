@@ -194,7 +194,7 @@ pub const RUN_REPORT: &str = "report.md";
 pub const RUN_REFUSALS: &str = "refusals.json";
 
 impl Setup {
-    pub(super) fn from_env() -> Self {
+    pub(crate) fn from_env() -> Self {
         Setup {
             claude: "claude".into(),
             devspace: std::env::current_exe().unwrap_or_else(|_| "DevSpace".into()),
@@ -598,7 +598,44 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             let wt = setup.worktrees.join(&agent.id).join(&name);
             let branch = (def.workspace == Workspace::Ticket)
                 .then(|| format!("agent/{}/{}", agent.id, key.as_deref().unwrap_or("work")));
-            r.worktree(setup, &client, &wt, branch.as_deref())?;
+            // A run that resumes a session (a pipeline step asked to change)
+            // keeps the worktree and branch the session made its commits on.
+            let resuming = setup.resume.is_some()
+                && wt.join(".git").exists()
+                && branch
+                    .as_deref()
+                    .is_none_or(|b| r.current_branch(setup, &wt).as_deref() == Some(b));
+            if resuming {
+                say(
+                    out,
+                    "Worktree kept from the run this one resumes, with its commits.".into(),
+                );
+            } else {
+                r.worktree(setup, &client, &wt, branch.as_deref())?;
+            }
+            // What later pipeline steps need from this run: the worktree, its
+            // branch, the repository and the ticket's link. Never a secret.
+            if let Some(dir) = &setup.run_dir {
+                let mut fields = serde_json::Map::new();
+                fields.insert("worktree".into(), wt.to_string_lossy().into_owned().into());
+                fields.insert("repo".into(), r.slug.clone().into());
+                fields.insert("base".into(), r.base.clone().into());
+                if let Some(b) = &branch {
+                    fields.insert("branch".into(), b.clone().into());
+                }
+                if let (Some(k), Ok(url)) = (&key, client.var("JIRA_URL")) {
+                    fields.insert(
+                        "ticketUrl".into(),
+                        format!("{}/browse/{k}", url.trim_end_matches('/')).into(),
+                    );
+                }
+                if let Ok(ssh) = client.var("GIT_SSH_KEY")
+                    && !crate::clients::is_secret("GIT_SSH_KEY", ssh)
+                {
+                    fields.insert("gitSshKey".into(), ssh.to_string().into());
+                }
+                let _ = keep_run_fields(&Value::Object(fields), dir);
+            }
             say(
                 out,
                 format!(
@@ -1223,6 +1260,18 @@ fn keep_requests(from: &Path, to: &Path) -> usize {
     n
 }
 
+/// The fields a run offers later pipeline steps beside its report's, kept
+/// in its folder (one the runner made).
+pub const RUN_FIELDS: &str = "fields.json";
+
+fn keep_run_fields(fields: &Value, run_dir: &Path) -> Result<(), String> {
+    if !run_dir.join("output.log").is_file() {
+        return Err("the run's folder wasn't found".into());
+    }
+    crate::envfile::write_atomic(&run_dir.join(RUN_FIELDS), &fields.to_string(), 0o600)
+        .map_err(|e| e.to_string())
+}
+
 /// A Before read that worked, for `reads.json`.
 fn read_ok(f: &super::connect::Fetched) -> super::reads::BeforeRead {
     super::reads::BeforeRead {
@@ -1409,7 +1458,7 @@ impl Client {
         }
     }
 
-    pub(super) fn var(&self, key: &str) -> Result<&str, String> {
+    pub(crate) fn var(&self, key: &str) -> Result<&str, String> {
         self.vars
             .get(key)
             .map(String::as_str)
@@ -1576,14 +1625,14 @@ pub(crate) fn gh_repo_view(
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-pub(super) struct Repo {
+pub(crate) struct Repo {
     pub(super) dir: PathBuf,
-    pub(super) slug: String,
+    pub(crate) slug: String,
     pub(super) base: String,
 }
 
 impl Repo {
-    pub(super) fn open(setup: &Setup, dir: &Path) -> Result<Repo, String> {
+    pub(crate) fn open(setup: &Setup, dir: &Path) -> Result<Repo, String> {
         if !dir.join(".git").exists() {
             return Err(format!(
                 "REPO_DIR isn't a git repository: {}",
@@ -1680,6 +1729,19 @@ impl Repo {
                 &["worktree", "add", "--quiet", "--detach", &path, at],
             ),
         }
+    }
+
+    /// The branch a worktree is on, if it's on one.
+    fn current_branch(&self, setup: &Setup, wt: &Path) -> Option<String> {
+        Command::new(&setup.git)
+            .arg("-C")
+            .arg(wt)
+            .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|b| !b.is_empty())
     }
 
     fn commits_since_base(&self, setup: &Setup, wt: &Path) -> String {
@@ -3181,6 +3243,66 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         );
         let claude = read(&w, "claude-args");
         assert!(claude.contains("Edit") && claude.contains("Bash(npm:*)"));
+    }
+
+    /// A ticket run keeps the fields later pipeline steps need, and a run
+    /// that resumes its session keeps the branch and the commits on it.
+    #[test]
+    fn keeps_its_worktree_fields_and_its_commits_when_resumed() {
+        let mut w = world(r#"{"name":"Fixer","workspace":"ticket","permissions":"edit"}"#);
+        let run_dir = w.dir.join("runs/r1");
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("output.log"), "").unwrap();
+        w.setup.run_dir = Some(run_dir.clone());
+        run(&args(&w, Some("DE-1")), &w.setup, &mut Vec::new()).unwrap();
+        let wt = w.dir.join("worktrees/triage/acme__shop-DE-1");
+        let fields: Value =
+            serde_json::from_str(&fs::read_to_string(run_dir.join(RUN_FIELDS)).unwrap()).unwrap();
+        assert_eq!(fields["worktree"], wt.to_string_lossy().as_ref());
+        assert_eq!(fields["branch"], "agent/triage/DE-1");
+        assert_eq!(fields["repo"], "acme/shop");
+        assert_eq!(fields["ticketUrl"], "https://acme.example/browse/DE-1");
+        assert!(!fields.to_string().contains(TOKEN));
+
+        // The agent committed; asked for changes, the run resumes on top.
+        fs::write(wt.join("fix.txt"), "fixed\n").unwrap();
+        git(&wt, &["add", "fix.txt"]);
+        git(
+            &wt,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "DE-1: fix",
+            ],
+        );
+        let message = w.dir.join("changes.md");
+        fs::write(&message, "Add a test.").unwrap();
+        w.setup.resume = Some(("sess-1".into(), message));
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        assert!(String::from_utf8_lossy(&out).contains("Worktree kept"));
+        let log = Command::new("git")
+            .arg("-C")
+            .arg(&wt)
+            .args(["log", "--format=%s", "-1"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "DE-1: fix");
+
+        // A fresh run (not resuming) starts again from origin.
+        w.setup.resume = None;
+        run(&args(&w, Some("DE-1")), &w.setup, &mut Vec::new()).unwrap();
+        let log = Command::new("git")
+            .arg("-C")
+            .arg(&wt)
+            .args(["log", "--format=%s", "-1"])
+            .output()
+            .unwrap();
+        assert_ne!(String::from_utf8_lossy(&log.stdout).trim(), "DE-1: fix");
     }
 
     #[test]

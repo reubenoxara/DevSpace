@@ -1,0 +1,94 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Pick up a ticket",
+  "description": "The jira-pickup agent implements a ticket test-first and commits on its own branch, and waits for your review (Approve, or Request changes to resume it with your feedback). If it's ready for a PR, a preview shows what would be pushed, and publishing waits for Continue. Start it with a lane per ticket for several.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Client",
+      "required": true
+    },
+    {
+      "name": "ticket",
+      "label": "Ticket",
+      "required": true
+    },
+    {
+      "name": "note",
+      "label": "Note",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "id": "pickup",
+      "projectId": "agents",
+      "toolId": "jira-pickup",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "target": "{inputs.ticket}",
+        "in_note": "{inputs.note}"
+      },
+      "gate": {
+        "manual": false,
+        "review": true,
+        "condition": null
+      }
+    },
+    {
+      "id": "preview",
+      "projectId": "jira-pickup",
+      "toolId": "publish-preview",
+      "after": [
+        "pickup"
+      ],
+      "inputs": {
+        "worktree": "{pickup.worktree}",
+        "key": "{inputs.ticket}",
+        "as": "{pickup.remoteBranch}",
+        "prFile": "{pickup.prFile}",
+        "summary": "{pickup.prTitle}",
+        "ticketUrl": "{pickup.ticketUrl}",
+        "sshKey": "{pickup.gitSshKey}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": {
+          "step": "pickup",
+          "field": "outcome",
+          "op": "is",
+          "value": "ready-for-pr"
+        }
+      }
+    },
+    {
+      "id": "publish",
+      "projectId": "jira-pickup",
+      "toolId": "publish",
+      "after": [
+        "preview"
+      ],
+      "inputs": {
+        "worktree": "{pickup.worktree}",
+        "key": "{inputs.ticket}",
+        "as": "{pickup.remoteBranch}",
+        "prFile": "{pickup.prFile}",
+        "summary": "{pickup.prTitle}",
+        "ticketUrl": "{pickup.ticketUrl}",
+        "sshKey": "{pickup.gitSshKey}"
+      },
+      "gate": {
+        "manual": true,
+        "review": false,
+        "condition": {
+          "step": "pickup",
+          "field": "outcome",
+          "op": "is",
+          "value": "ready-for-pr"
+        }
+      }
+    }
+  ]
+}
