@@ -874,9 +874,7 @@ Build notes (2026-11-07). Decisions taken while building, beyond the shape above
 - Evaluate shows the runner agent at least as good as `agent-review.sh`.
 - Nothing in the App needs a port, a token or a frame.
 
-### Phase 21 (draft): jira-pickup as a runner agent
-
-**Draft:** the open questions below are waiting for the user's answers. Don't build any of it until they're answered and this note is removed.
+### Phase 21: jira-pickup as a runner agent
 
 Not started. This comes after Phase 20 (moved there on 2026-11-06, when Apps went first). It needs Phase 19's client repos and Claude accounts, and reuses Phase 20's publish pattern. Agreed with the user (2026-11-06) as the first of the two migrations Phase 16 left for later.
 
@@ -906,10 +904,10 @@ A runner agent can't push or open PRs (AGENTS.md), so the migration splits it in
 - **The weekday cron** becomes a DevSpace schedule of the pipeline.
 - **`agent-ticket.sh` stays a wrapped interactive tool.** It writes to Jira and runs in the PTY with the user answering, which is already how DevSpace runs it.
 
-Open questions for the user:
+Agreed with the user (2026-11-07):
 
-- Does the publish tool live in `jira-pickup`, or in a small repo of its own shared with code-review's `post-review` (Phase 20)? Both are the same kind of step.
-- Should a pickup from the query run as one pipeline run per ticket, or as one run that handles up to `MAX` tickets? The proposal is one per ticket, so each ticket has its own Continue.
+- The publish tool lives in `jira-pickup`, beside the scripts it replaces, changed under that repo's own `CLAUDE.md`. No shared repo with code-review's `post-review`: the attribution check is copied into it, not shared.
+- A pickup from the query starts one pipeline run per ticket, each with its own Continue, retry and failure. The query step lists the tickets; DevSpace starts a pipeline run for each.
 
 Tasks:
 
@@ -927,6 +925,116 @@ Tasks:
 - The attribution check still stops a PR that mentions Claude.
 - Two runs on the same ticket never overlap.
 - Evaluate shows the runner agent at least as good as the script on the user's test tickets.
+
+### Phase 22: Sigrid as a connector
+
+Not started. Asked for by the user (2026-11-07). Sigrid (Software Improvement Group, [docs](https://docs.sigrid-says.com/)) rates code against a benchmark and lists findings. It is already wired into Chill's CMS repos:
+
+- `sigrid-pullrequest.yml` runs Sigrid CI on every PR and posts its `feedback.md` as a PR comment (`message-id: sigrid`).
+- `sigrid-publish.yml` publishes `main` as the baseline.
+- Customer `chillinsurance`. CMS-Backend is system `cms`, subsystem `backend`; CMS-Frontend is system `cms`, subsystem `frontend`.
+- Each repo has a `sigrid.yaml` scope file.
+
+So the code is analysed already; agents just can't see the results beyond the PR comment.
+
+What Sigrid offers:
+
+- **A REST API**, `https://sigrid-says.com/rest/analysis-results/api/v1`, with `Authorization: Bearer <token>`. Reads: maintainability ratings, new and changed code quality over dates (`/delta-quality`), refactoring candidates, security and reliability findings, open source health (a CycloneDX SBOM, `?vulnerable=true`) and architecture quality. It also writes: findings' status and remark (`PATCH /findings/…`), metadata, objectives and users. 2,500 requests per 5 minutes per IP.
+- **An MCP server, Sigrid Axis**, `https://sigrid-says.com/mcp`, with the same token: about 11 reads and one write (`update_finding`).
+- **The token** is personal, made in Sigrid's user settings, shown once and valid for a year. It has **no scopes**: it can do whatever the user's Sigrid account can, writes included.
+
+Proposal: **Sigrid becomes a seventh connector service**, built like Figma, not Axis plugged into runs.
+
+- Runs only ever get DevSpace's connector as their MCP server (`--strict-mcp-config`), and agents never hold a token.
+- The connector process calls Sigrid's REST API with `GET` only. It has no write call to make, so `update_finding` and the other writes can't be reached even though the token could do them.
+- Axis stays something the user may add to their own interactive Claude Code, outside DevSpace.
+
+Shape:
+
+- **Settings:**
+  - `SIGRID_TOKEN` in `logins.env`, edited in Settings › Connectors. It's secret-looking, so it's masked everywhere already. Saving a new one also sets `SIGRID_TOKEN_ADDED`, and Home warns 30 days before its year is up, as for Claude accounts.
+  - `SIGRID_CUSTOMER` on the client (`chillinsurance` on Chill).
+  - `SIGRID_SYSTEM` on each repo, and `SIGRID_SUBSYSTEM` where the repo is one part of a system (CMS-Backend: `cms` / `backend`).
+- **Reads** (`Connector::Sigrid*`, all for the repo's own customer and system, never another's):
+  - **Ratings:** maintainability, per technology, and architecture quality, with their date. Before: the repo's current ratings.
+  - **Changed code:** quality of new and changed code between two dates (`/delta-quality`). During only.
+  - **Security findings:** open findings (not `FIXED`, `ACCEPTED` or `FALSE_POSITIVE`), with file, line, severity and type. Before: findings in the files a pull request changes (`pullRequest` workspace), else none. During: by path prefix.
+  - **Reliability findings:** as security findings.
+  - **Vulnerable dependencies:** open source health with `?vulnerable=true`, cut down from the SBOM to name, version, vulnerabilities and fixed version. Before: the whole list.
+  - **Refactoring candidates:** by property (`duplication`, `unitSize`, `unitComplexity`, …), with a count. During only.
+- **Subsystems:** the findings endpoints are per system, so a repo with `SIGRID_SUBSYSTEM` keeps only findings under that subsystem. Check how Sigrid names subsystem paths with the first test read before relying on it.
+- **Test read:** the repo's ratings. A `401` says the token is wrong or past its year.
+- **Repos without Sigrid:** an agent's Sigrid reads are skipped quietly for a repo with no `SIGRID_SYSTEM` (Funky Pigeon today), not noted as failures, so one agent can tick them and still run for every client.
+
+**Seeing what an agent reads for a client** (asked for by the user, 2026-11-07, for every service, not only Sigrid). An agent is set up once and run for any client: it names which reads it uses, and the client's repo says where they read from. Today you can't see that join where it matters:
+
+- The connector picker shows only "Set up for 2 of 5 repos".
+- The canvas shows a box per service with no client.
+- The Run form shows nothing.
+- A run reports Before reads only as lines in its output ("3 fetched before the run", "couldn't fetch …").
+
+Shape:
+
+- **Run form:** under the client picker, one line per service the agent uses, for the repo picked, updating as it changes:
+  - `● Jira  chill.atlassian.net · CDC`
+  - `● Sigrid  cms / backend`
+  - `○ Sigrid  not set up for FP_BAU, skipped`, linking to that repo's page in Settings › Clients
+  - What each line shows is non-secret only: the Jira or Confluence host, `JIRA_PROJECT`, the GitHub repository, the Sigrid system and subsystem. A token or `DATABASE_URL` shows only as set or missing.
+  - It comes from one command for the agent and repo, built from the same `needs` and store as Settings › Connectors, so the two never disagree.
+- **Agent tab:** the picker's "Set up for 2 of 5 repos" opens to the repos grouped by client, each set up or not, with what it's missing. The canvas's connector box shows the same count.
+- **Run page:** the runner writes `runs/<id>/reads.json`, like `refusals.json`:
+  - each Before read: read (with what and how many), skipped (not set up) or failed (the masked reason)
+  - the During calls, counted per read from the session log
+  - shown in a **Reads** section of the run page, so a run that skipped Sigrid says so rather than being noticeable only by what's missing from its report.
+- **Network:** `sigrid-says.com` only, from the connector process, never the window or an agent's sandbox. `AGENTS.md`'s "No network calls" rule gains Sigrid beside Jira, Figma, Confluence and Slack.
+- **Client data:** responses hold the client's paths and findings. They're masked like any read and land only in the run's `out/`, like other reads.
+
+Who uses it first:
+
+- **code-review:**
+  - Security and reliability findings Before, for the files the PR changes.
+  - Its skill tells it to read Sigrid's PR comment, which is already in `out/pulls/<name>.json`'s `comments`, and to weigh both: a suggested comment can point at a Sigrid finding, and a finding the PR fixes can be noted.
+- **security-auditor:**
+  - Security findings and vulnerable dependencies Before, as starting candidates.
+  - It confirms or rejects each with its own evidence, and its report says which findings came from Sigrid.
+- **bug-triage:** reliability findings During, for the files a bug points at.
+
+Not in this phase:
+
+- Axis's `guardrails_quality_check`, which sends a file's contents to Sigrid to check code an agent wrote. It's MCP-only, and code from an agent's worktree would leave the laptop before the user pushes it.
+- A refactoring agent working from the refactoring candidates.
+- Ratings on Home or in an App.
+
+Agreed with the user (2026-11-07):
+
+- The token is the user's own, from their Sigrid account at `chillinsurance` with the **user** role. Chill's CI token (from Sergii Kostanets) stays in CI and is never copied into DevSpace. The reads see only what that account can; a read the role can't make says so rather than failing the run.
+- CMS-Frontend is `cms` / `frontend`.
+- Home warns 30 days before the token's year is up.
+- Which reads go Before was left open by the user. Start with the reads proposed above, then let Evaluate decide: on a test set of Chill PRs, compare code-review with Sigrid's Before reads against a variant without them, on cost and on what the user marks as useful. Keep them only if they earn it.
+
+Tasks:
+
+- [ ] `Service::Sigrid` and its six `Connector`s: labels, descriptions, `needs`, `login_keys`, `about`
+- [ ] The connector process's Sigrid reads, `GET` only, with subsystem filtering and the cut-down shapes; Before reads in `connect.rs`
+- [ ] Tests from recorded responses (fixtures in `src-tauri/tests/fixtures/sigrid/`), including that no read sends anything but `GET`, plus an ignored `real_sigrid` test that prints counts only
+- [ ] Settings › Connectors: Sigrid's page, login, repos and test read
+- [ ] `SIGRID_CUSTOMER`, `SIGRID_SYSTEM` and `SIGRID_SUBSYSTEM` as known keys on clients and repos
+- [ ] Reads skipped quietly for repos without `SIGRID_SYSTEM`
+- [ ] The Run form's line per service for the repo picked, from one command shared with Settings › Connectors, with tests that it never carries a secret
+- [ ] The Agent tab's repos per service, grouped by client, and the count on the canvas's connector box
+- [ ] `runs/<id>/reads.json` from the runner (Before reads) and the session log (During calls), and the run page's Reads section
+- [ ] `SIGRID_TOKEN_ADDED` and Home's 30-day warning
+- [ ] code-review, security-auditor and bug-triage: their `connectors` and the lines in their skills
+- [ ] Evaluate: code-review with and without Sigrid's Before reads on Chill PRs
+- [ ] `AGENTS.md`: Sigrid in the network rule, the connector list and Layout
+
+**Done when:**
+
+- Settings › Connectors' test read shows CMS-Backend's ratings.
+- A code review of a Chill PR lists the Sigrid findings in the files it changes, and its suggested comments cite them where they apply.
+- A security-auditor run on CMS-Backend starts from Sigrid's findings and says which it confirmed.
+- Picking CMS-Backend, then a Funky Pigeon repo, in code-review's Run form shows Sigrid as `cms / backend`, then as skipped, and the Funky Pigeon run's page says Sigrid was skipped.
+- A test shows the connector never calls anything but `GET`, and that the token never appears in a run's output, `out/` or SQLite.
 
 ### Later, maybe: running target code in a container sandbox
 
