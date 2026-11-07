@@ -77,6 +77,11 @@ pub struct Gate {
     /// Waits for Continue on the pipeline run's page.
     #[serde(default)]
     pub manual: bool,
+    /// After the step succeeds, waits for the user to approve what it did
+    /// or ask for changes, which resumes the agent's own session with their
+    /// feedback (runner agents only). Later steps start once it's approved.
+    #[serde(default)]
+    pub review: bool,
     /// Runs only when an earlier step's field matches.
     #[serde(default)]
     pub condition: Option<Condition>,
@@ -294,6 +299,12 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
                 t.name
             ));
         }
+        if s.gate.review && !can_resume(&t) {
+            problems.push(format!(
+                "{at}.gate.review: only a runner agent can be asked for changes, and {} isn't one.",
+                t.name
+            ));
+        }
         for name in s.inputs.keys() {
             if !t.params.iter().chain(&t.env).any(|p| &p.name == name) {
                 problems.push(format!(
@@ -310,6 +321,14 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
         }
     }
     problems
+}
+
+/// Whether a tool's runs can be resumed with feedback: a runner agent,
+/// which takes the session to resume as a hidden env input.
+pub fn can_resume(tool: &Tool) -> bool {
+    tool.env
+        .iter()
+        .any(|p| p.name == crate::agents::RESUME_SESSION_ENV)
 }
 
 /// The fields a finished step offers later steps.
@@ -476,6 +495,10 @@ pub enum StepStatus {
     /// Its condition didn't pass, a step it waits for didn't finish, or the
     /// pipeline was stopped.
     NotRun,
+    /// It succeeded and waits for Approve or Request changes.
+    Review,
+    /// The user asked for changes; its session is resumed with them next.
+    Revise,
 }
 
 impl StepStatus {
@@ -488,6 +511,8 @@ impl StepStatus {
             Self::Failed => "failed",
             Self::Skipped => "skipped",
             Self::NotRun => "notRun",
+            Self::Review => "review",
+            Self::Revise => "revise",
         }
     }
     fn parse(s: &str) -> Self {
@@ -498,6 +523,8 @@ impl StepStatus {
             "succeeded" => Self::Succeeded,
             "skipped" => Self::Skipped,
             "notRun" => Self::NotRun,
+            "review" => Self::Review,
+            "revise" => Self::Revise,
             _ => Self::Failed,
         }
     }
@@ -721,11 +748,142 @@ pub fn set_step(
 ) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE pipeline_steps SET status = ?3, run_id = ?4, reason = ?5,
-           waiting_since = CASE WHEN ?3 = 'waiting' THEN COALESCE(waiting_since, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE waiting_since END
+           waiting_since = CASE WHEN ?3 = 'waiting' THEN COALESCE(waiting_since, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                                WHEN ?3 = 'review' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                                ELSE waiting_since END
          WHERE pipeline_run_id = ?1 AND step_id = ?2",
         params![run_id, step_id, status.as_str(), step_run, reason],
     )?;
     Ok(())
+}
+
+/// What the user decided about a step that asked for review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionKind {
+    Approved,
+    Changes,
+}
+
+/// One Approve or Request changes on a step, with how long it waited.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    pub step_id: String,
+    /// 0 for the first decision on the step, then 1, 2…
+    pub position: u32,
+    /// The run it was about.
+    pub run_id: Option<String>,
+    pub decision: DecisionKind,
+    pub feedback: Option<String>,
+    pub waiting_since: Option<String>,
+    pub decided_at: String,
+}
+
+/// A pipeline run's decisions, oldest first.
+pub fn decisions(conn: &Connection, run_id: &str) -> rusqlite::Result<Vec<Decision>> {
+    let mut stmt = conn.prepare(
+        "SELECT step_id, position, run_id, decision, feedback, waiting_since, decided_at
+         FROM pipeline_decisions WHERE pipeline_run_id = ?1 ORDER BY decided_at, step_id, position",
+    )?;
+    stmt.query_map([run_id], |r| {
+        Ok(Decision {
+            step_id: r.get(0)?,
+            position: r.get(1)?,
+            run_id: r.get(2)?,
+            decision: if r.get::<_, String>(3)? == "approved" {
+                DecisionKind::Approved
+            } else {
+                DecisionKind::Changes
+            },
+            feedback: r.get(4)?,
+            waiting_since: r.get(5)?,
+            decided_at: r.get(6)?,
+        })
+    })?
+    .collect()
+}
+
+/// Records a decision on a step waiting for review and moves it on:
+/// approved, it counts as succeeded; with changes, it's revised next.
+/// False if it isn't waiting for review, or changes come without feedback.
+pub fn decide_step(
+    conn: &Connection,
+    run_id: &str,
+    step_id: &str,
+    decision: DecisionKind,
+    feedback: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let feedback = feedback.map(str::trim).filter(|f| !f.is_empty());
+    if decision == DecisionKind::Changes && feedback.is_none() {
+        return Ok(false);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let state: Option<(String, Option<String>, Option<String>)> = tx
+        .query_row(
+            "SELECT status, run_id, waiting_since FROM pipeline_steps
+             WHERE pipeline_run_id = ?1 AND step_id = ?2",
+            params![run_id, step_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((status, step_run, since)) = state else {
+        return Ok(false);
+    };
+    if status != StepStatus::Review.as_str() {
+        return Ok(false);
+    }
+    let position: u32 = tx.query_row(
+        "SELECT COUNT(*) FROM pipeline_decisions WHERE pipeline_run_id = ?1 AND step_id = ?2",
+        params![run_id, step_id],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO pipeline_decisions (pipeline_run_id, step_id, position, run_id, decision, feedback, waiting_since)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            run_id,
+            step_id,
+            position,
+            step_run,
+            match decision {
+                DecisionKind::Approved => "approved",
+                DecisionKind::Changes => "changes",
+            },
+            feedback,
+            since
+        ],
+    )?;
+    let next = match decision {
+        DecisionKind::Approved => StepStatus::Succeeded,
+        DecisionKind::Changes => StepStatus::Revise,
+    };
+    set_step(&tx, run_id, step_id, next, step_run.as_deref(), None)?;
+    set_status(&tx, run_id, PipelineStatus::Running)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// The feedback of the step's latest Request changes, and how many
+/// decisions it has had.
+pub fn last_feedback(
+    conn: &Connection,
+    run_id: &str,
+    step_id: &str,
+) -> rusqlite::Result<Option<(String, u32)>> {
+    conn.query_row(
+        "SELECT feedback, position FROM pipeline_decisions
+         WHERE pipeline_run_id = ?1 AND step_id = ?2 AND decision = 'changes'
+         ORDER BY position DESC LIMIT 1",
+        params![run_id, step_id],
+        |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                r.get(1)?,
+            ))
+        },
+    )
+    .optional()
 }
 
 /// Records Continue on a waiting step. False if it isn't waiting.

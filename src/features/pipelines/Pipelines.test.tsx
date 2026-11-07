@@ -46,7 +46,7 @@ const def = (): PipelineDef => ({
       toolId: "bug-triage",
       after: [],
       inputs: { client: "{inputs.client}", target: "{inputs.ticket}" },
-      gate: { manual: false, condition: null },
+      gate: { manual: false, review: false, condition: null },
     },
     {
       id: "pickup",
@@ -56,6 +56,7 @@ const def = (): PipelineDef => ({
       inputs: { client: "{inputs.client}", tickets: "{inputs.ticket}", DRY_RUN: "true" },
       gate: {
         manual: false,
+        review: false,
         condition: { step: "triage", field: "size", op: "isNot", value: "L" },
       },
     },
@@ -293,9 +294,50 @@ const runView = (): PipelineRunView => ({
       commandError: null,
     },
   ],
+  decisions: [],
 });
 
 describe("Pipeline run", () => {
+  it("asks for review: changes need feedback, and earlier decisions show", async () => {
+    const user = userEvent.setup();
+    const v = runView();
+    v.run.steps[0] = {
+      ...v.run.steps[0],
+      status: "review",
+      runId: "run-1b",
+      waitingSince: "2026-11-05T10:05:00.000Z",
+    };
+    v.run.steps[1] = { ...v.run.steps[1], status: "pending" };
+    v.decisions = [
+      {
+        stepId: "triage",
+        position: 0,
+        runId: "run-1",
+        decision: "changes",
+        feedback: "Check the mobile layout too.",
+        waitingSince: "2026-11-05T10:00:00.000Z",
+        decidedAt: "2026-11-05T10:04:00.000Z",
+      },
+    ];
+    ipc.pipelineRunView.mockResolvedValue(v);
+    renderApp("/pipelines/runs/r1");
+
+    const panel = await screen.findByRole("complementary", { name: "Step triage" });
+    expect(panel).toHaveTextContent("Waiting for your review");
+    const history = within(panel).getByRole("region", { name: "Your decisions" });
+    expect(history).toHaveTextContent("Asked for changes");
+    expect(history).toHaveTextContent("Check the mobile layout too.");
+    expect(history).toHaveTextContent("waited 4m");
+
+    const changes = within(panel).getByRole("button", { name: "Request changes" });
+    expect(changes).toBeDisabled();
+    await user.type(within(panel).getByLabelText("What to change"), "Add a test.");
+    await user.click(changes);
+    expect(ipc.decidePipelineStep).toHaveBeenCalledWith("r1", "triage", "changes", "Add a test.");
+    await user.click(within(panel).getByRole("button", { name: "Approve" }));
+    expect(ipc.decidePipelineStep).toHaveBeenLastCalledWith("r1", "triage", "approved", null);
+  });
+
   it("shows the waiting gate with the command it will run, and continues it", async () => {
     const user = userEvent.setup();
     ipc.pipelineRunView.mockResolvedValue(runView());

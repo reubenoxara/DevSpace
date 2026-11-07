@@ -236,4 +236,19 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX pipeline_runs_by_schedule ON pipeline_runs (schedule_id, created_at DESC);
     ALTER TABLE runs ADD COLUMN concurrency_keys TEXT;
     "#,
+    // 12: a step that asks for review: each Approve or Request changes, with
+    // the feedback, the run it was about and how long it waited
+    r#"
+    CREATE TABLE pipeline_decisions (
+        pipeline_run_id TEXT NOT NULL,
+        step_id         TEXT NOT NULL,
+        position        INTEGER NOT NULL,
+        run_id          TEXT,
+        decision        TEXT NOT NULL CHECK (decision IN ('approved', 'changes')),
+        feedback        TEXT,
+        waiting_since   TEXT,
+        decided_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (pipeline_run_id, step_id, position)
+    );
+    "#,
 ];

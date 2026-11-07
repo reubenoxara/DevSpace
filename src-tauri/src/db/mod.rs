@@ -81,6 +81,7 @@ mod tests {
                 "evaluations",
                 "orchestration_items",
                 "orchestrations",
+                "pipeline_decisions",
                 "pipeline_runs",
                 "pipeline_steps",
                 "pipelines",

@@ -255,6 +255,12 @@ export const commands = {
 	 *  pipeline run's page.
 	 */
 	continuePipelineStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("continue_pipeline_step", { runId, stepId })),
+	/**
+	 *  Approve or Request changes on a step waiting for review: approved, the
+	 *  pipeline carries on; with changes (and feedback), the step's agent
+	 *  resumes its session told what to change. Only on the pipeline run's page.
+	 */
+	decidePipelineStep: (runId: string, stepId: string, decision: DecisionKind, feedback: string | null) => typedError<null, AppError>(__TAURI_INVOKE("decide_pipeline_step", { runId, stepId, decision, feedback })),
 	stopPipelineRun: (runId: string) => typedError<null, AppError>(__TAURI_INVOKE("stop_pipeline_run", { runId })),
 	retryPipelineStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("retry_pipeline_step", { runId, stepId })),
 	skipPipelineStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("skip_pipeline_step", { runId, stepId })),
@@ -1832,6 +1838,38 @@ export type ConnectorWhen =
 /**  The agent calls it while it runs. */
 "during";
 
+/**  One Approve or Request changes on a step, with how long it waited. */
+export type Decision = Decision_Serialize | Decision_Deserialize;
+
+/**  What the user decided about a step that asked for review. */
+export type DecisionKind = "approved" | "changes";
+
+/**  One Approve or Request changes on a step, with how long it waited. */
+export type Decision_Deserialize = {
+	stepId: string,
+	/**  0 for the first decision on the step, then 1, 2… */
+	position: number,
+	/**  The run it was about. */
+	runId?: string | null,
+	decision: DecisionKind,
+	feedback?: string | null,
+	waitingSince?: string | null,
+	decidedAt: string,
+};
+
+/**  One Approve or Request changes on a step, with how long it waited. */
+export type Decision_Serialize = {
+	stepId: string,
+	/**  0 for the first decision on the step, then 1, 2… */
+	position: number,
+	/**  The run it was about. */
+	runId: string | null,
+	decision: DecisionKind,
+	feedback: string | null,
+	waitingSince: string | null,
+	decidedAt: string,
+};
+
 export type DefaultValue = Scalar | Scalar[];
 
 /**  What deleting an agent did. */
@@ -2009,6 +2047,12 @@ export type Gate = Gate_Serialize | Gate_Deserialize;
 export type Gate_Deserialize = {
 	/**  Waits for Continue on the pipeline run's page. */
 	manual?: boolean,
+	/**
+	 *  After the step succeeds, waits for the user to approve what it did
+	 *  or ask for changes, which resumes the agent's own session with their
+	 *  feedback (runner agents only). Later steps start once it's approved.
+	 */
+	review?: boolean,
 	/**  Runs only when an earlier step's field matches. */
 	condition?: Condition | null,
 };
@@ -2016,6 +2060,12 @@ export type Gate_Deserialize = {
 export type Gate_Serialize = {
 	/**  Waits for Continue on the pipeline run's page. */
 	manual: boolean,
+	/**
+	 *  After the step succeeds, waits for the user to approve what it did
+	 *  or ask for changes, which resumes the agent's own session with their
+	 *  feedback (runner agents only). Later steps start once it's approved.
+	 */
+	review: boolean,
 	/**  Runs only when an earlier step's field matches. */
 	condition: Condition | null,
 };
@@ -3039,11 +3089,15 @@ export type PipelineRunView = PipelineRunView_Serialize | PipelineRunView_Deseri
 export type PipelineRunView_Deserialize = {
 	run: PipelineRun_Deserialize,
 	steps: StepView_Deserialize[],
+	/**  Every Approve and Request changes, oldest first. */
+	decisions: Decision_Deserialize[],
 };
 
 export type PipelineRunView_Serialize = {
 	run: PipelineRun_Serialize,
 	steps: StepView_Serialize[],
+	/**  Every Approve and Request changes, oldest first. */
+	decisions: Decision_Serialize[],
 };
 
 /**  A pipeline run, with the definition as it was when it started. */
@@ -4264,7 +4318,11 @@ export type StepStatus = "pending" |
  *  Its condition didn't pass, a step it waits for didn't finish, or the
  *  pipeline was stopped.
  */
-"notRun";
+"notRun" | 
+/**  It succeeded and waits for Approve or Request changes. */
+"review" | 
+/**  The user asked for changes; its session is resumed with them next. */
+"revise";
 
 /**  One step on a pipeline run's page. */
 export type StepView = StepView_Serialize | StepView_Deserialize;

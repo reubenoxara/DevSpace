@@ -84,6 +84,11 @@
           "description": "Waits for Continue on the pipeline run's page.",
           "type": "boolean",
           "default": false
+        },
+        "review": {
+          "description": "After the step succeeds, waits for the user to approve what it did\nor ask for changes, which resumes the agent's own session with their\nfeedback (runner agents only). Later steps start once it's approved.",
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -122,7 +127,8 @@
           "$ref": "#/$defs/Gate",
           "default": {
             "condition": null,
-            "manual": false
+            "manual": false,
+            "review": false
           }
         },
         "id": {

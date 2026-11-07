@@ -741,11 +741,19 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
     env.extend(claude_inputs(
         &crate::clients::Store::user().account_names(),
     ));
+    // The session to resume and the message to resume it with: set by an
+    // orchestration's coordinator, or a pipeline's when the user asks for
+    // changes. The Run form hides `DEVSPACE_` inputs.
+    for name in [RESUME_SESSION_ENV, RESUME_MESSAGE_ENV] {
+        env.push(param(name, ParamType::String, name, false));
+    }
     if agent.def.orchestrates.is_some() {
-        // Set by an orchestration's coordinator; the Run form hides them.
-        for name in [ORCHESTRATION_ENV, RESUME_SESSION_ENV, RESUME_MESSAGE_ENV] {
-            env.push(param(name, ParamType::String, name, false));
-        }
+        env.push(param(
+            ORCHESTRATION_ENV,
+            ParamType::String,
+            ORCHESTRATION_ENV,
+            false,
+        ));
     }
     Tool {
         id: agent.id.clone(),
@@ -1034,9 +1042,19 @@ mod tests {
                 "DE-1"
             ]
         );
-        // No DevSpace accounts: model and effort only.
+        // No DevSpace accounts: model and effort only, then the hidden
+        // session to resume (a pipeline's Request changes).
         let env: Vec<_> = tool.env.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(env, ["DRY_RUN", "CLAUDE_MODEL", "CLAUDE_EFFORT"]);
+        assert_eq!(
+            env,
+            [
+                "DRY_RUN",
+                "CLAUDE_MODEL",
+                "CLAUDE_EFFORT",
+                RESUME_SESSION_ENV,
+                RESUME_MESSAGE_ENV
+            ]
+        );
     }
 
     #[test]

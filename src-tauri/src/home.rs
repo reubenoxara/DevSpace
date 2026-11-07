@@ -334,18 +334,19 @@ fn expiring_tokens(store: &crate::clients::Store, now: i64, out: &mut Vec<NeedsY
 pub const CLAUDE_ACCOUNTS_PAGE: &str = "/settings/claude-accounts";
 
 fn gates(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
-    let waiting: Vec<(String, String, String)> = {
+    let waiting: Vec<(String, String, String, bool)> = {
         let mut stmt = conn.prepare(
-            "SELECT s.pipeline_run_id, s.step_id, COALESCE(s.waiting_since, r.created_at)
+            "SELECT s.pipeline_run_id, s.step_id, COALESCE(s.waiting_since, r.created_at),
+                    s.status = 'review'
              FROM pipeline_steps s JOIN pipeline_runs r ON r.id = s.pipeline_run_id
-             WHERE s.status = 'waiting' AND s.continued_at IS NULL
+             WHERE ((s.status = 'waiting' AND s.continued_at IS NULL) OR s.status = 'review')
                AND r.status IN ('running', 'waiting')",
         )?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?
     };
     let mut runs = HashMap::new();
-    for (run_id, step_id, since) in waiting {
+    for (run_id, step_id, since, review) in waiting {
         if !runs.contains_key(&run_id) {
             let run = crate::pipelines::get_run(conn, &run_id)?;
             runs.insert(run_id.clone(), run);
@@ -357,7 +358,11 @@ fn gates(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
         out.push(NeedsYou {
             key: format!("gate:{run_id}:{step_id}"),
             kind: NeedKind::Gate,
-            title: format!("{} waits for Continue", run.def.name),
+            title: if review {
+                format!("{} waits for your review", run.def.name)
+            } else {
+                format!("{} waits for Continue", run.def.name)
+            },
             detail: Some(format!("Step {step_id}")),
             ticket: crate::outputs::ticket_key(&inputs),
             since: Some(since),

@@ -125,6 +125,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::pipelines::list_pipeline_runs,
             commands::pipelines::pipeline_run_view,
             commands::pipelines::continue_pipeline_step,
+            commands::pipelines::decide_pipeline_step,
             commands::pipelines::stop_pipeline_run,
             commands::pipelines::retry_pipeline_step,
             commands::pipelines::skip_pipeline_step,

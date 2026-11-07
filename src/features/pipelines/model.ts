@@ -133,7 +133,14 @@ const STEP_STATUS: Record<StepStatus, { status: Status; label: string }> = {
   failed: { status: "failed", label: "Failed" },
   skipped: { status: "cancelled", label: "Skipped" },
   notRun: { status: "cancelled", label: "Not run" },
+  review: { status: "queued", label: "Waiting for your review" },
+  revise: { status: "running", label: "Making changes" },
 };
+
+/** Whether a step's tool is a runner agent, whose session can be resumed with changes. */
+export function canResume(tool: { env: { name: string }[] }): boolean {
+  return tool.env.some((p) => p.name === "DEVSPACE_RESUME_SESSION");
+}
 
 export function stepStatus(s: StepStatus) {
   return STEP_STATUS[s];

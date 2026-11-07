@@ -32,6 +32,72 @@ pub trait Ops {
     fn run(&mut self, run_id: &str) -> Option<Run>;
     /// Says a step is waiting for Continue.
     fn notify_waiting(&mut self, pipeline: &PipelineRun, step: &Step, tool: &Tool);
+    /// Says a step finished and waits for Approve or Request changes.
+    fn notify_review(&mut self, pipeline: &PipelineRun, step: &Step);
+    /// Writes the message a revised step's session is resumed with,
+    /// returning its path.
+    fn resume_message(
+        &mut self,
+        pipeline_id: &str,
+        step_id: &str,
+        n: u32,
+        text: &str,
+    ) -> Result<PathBuf, String>;
+}
+
+/// What a step's agent is told when the user asks for changes.
+pub fn changes_message(feedback: &str) -> String {
+    format!(
+        "The user reviewed what you did and asked for changes:\n\n{feedback}\n\n\
+         Make these changes, then update your report, keeping its fields at the top."
+    )
+}
+
+/// The session a finished runner agent's run kept (`session.json` in its
+/// folder, written by agent mode).
+pub fn session_of(run: &Run) -> Option<String> {
+    let dir = Path::new(&run.log_path).parent()?;
+    let text = fs::read_to_string(dir.join(crate::agents::run::RUN_SESSION)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v["sessionId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Starts a revised step: its last run's session resumed, with the same
+/// inputs, told the user's feedback.
+fn revise(
+    conn: &Connection,
+    pipeline: &PipelineRun,
+    step: &Step,
+    last_run: Option<&str>,
+    ops: &mut dyn Ops,
+) -> Result<String, String> {
+    use crate::manifest::command::InputValue;
+    let last_id = last_run.ok_or("Its earlier run is gone.")?;
+    let last = ops.run(last_id).ok_or("Its earlier run is gone.")?;
+    let session = session_of(&last).ok_or("Its session wasn't kept, so it can't be resumed.")?;
+    let (feedback, n) = super::last_feedback(conn, &pipeline.id, &step.id)
+        .map_err(|e| e.to_string())?
+        .ok_or("There's no feedback to resume it with.")?;
+    let tool = ops.tool(&step.project_id, &step.tool_id).ok_or_else(|| {
+        format!(
+            "There's no tool {} in {} now.",
+            step.tool_id, step.project_id
+        )
+    })?;
+    let file = ops.resume_message(&pipeline.id, &step.id, n, &changes_message(&feedback))?;
+    let mut inputs = last.inputs.clone();
+    inputs.env.insert(
+        crate::agents::RESUME_SESSION_ENV.into(),
+        InputValue::Text(session),
+    );
+    inputs.env.insert(
+        crate::agents::RESUME_MESSAGE_ENV.into(),
+        InputValue::Text(file.to_string_lossy().into_owned()),
+    );
+    ops.start(step, &tool, inputs)
 }
 
 /// One pass over a pipeline run. Returns whether the coordinator can stop.
@@ -45,6 +111,7 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
 
     // Steps whose runs ended, and what every finished step offers.
     let mut fields: BTreeMap<String, Fields> = BTreeMap::new();
+    let mut to_review = Vec::new();
     for s in &mut run.steps {
         let Some(run_id) = s.run_id.clone() else {
             continue;
@@ -56,7 +123,14 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
             Some(r) if matches!(r.status, RunStatus::Queued | RunStatus::Running) => {}
             Some(r) => {
                 if s.status == StepStatus::Running {
+                    let review = run
+                        .def
+                        .steps
+                        .iter()
+                        .find(|d| d.id == s.step_id)
+                        .is_some_and(|d| d.gate.review);
                     let (status, reason) = match r.status {
+                        RunStatus::Succeeded if review => (StepStatus::Review, None),
                         RunStatus::Succeeded => (StepStatus::Succeeded, None),
                         RunStatus::Cancelled => (StepStatus::Failed, Some("Its run was stopped.")),
                         RunStatus::Lost => (StepStatus::Failed, Some("Its run was lost.")),
@@ -64,6 +138,9 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
                     };
                     set_step(conn, id, &s.step_id, status, Some(&run_id), reason)?;
                     s.status = status;
+                    if status == StepStatus::Review {
+                        to_review.push(s.step_id.clone());
+                    }
                 }
                 if s.status == StepStatus::Succeeded {
                     fields.insert(s.step_id.clone(), super::fields_of(&r));
@@ -81,6 +158,41 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
                 s.status = StepStatus::Failed;
             }
             None => {}
+        }
+    }
+
+    for step_id in to_review {
+        if let Some(step) = run.def.steps.iter().find(|d| d.id == step_id) {
+            ops.notify_review(&run, step);
+        }
+    }
+
+    // Steps the user asked to change: their sessions resumed with the
+    // feedback.
+    let revising: Vec<(String, Option<String>)> = run
+        .steps
+        .iter()
+        .filter(|s| s.status == StepStatus::Revise)
+        .map(|s| (s.step_id.clone(), s.run_id.clone()))
+        .collect();
+    for (step_id, last_run) in revising {
+        let Some(step) = run.def.steps.iter().find(|d| d.id == step_id).cloned() else {
+            continue;
+        };
+        let (status, step_run, reason) = match revise(conn, &run, &step, last_run.as_deref(), ops) {
+            Ok(r) => (StepStatus::Running, Some(r), None),
+            Err(e) => (StepStatus::Failed, last_run, Some(e)),
+        };
+        set_step(
+            conn,
+            id,
+            &step_id,
+            status,
+            step_run.as_deref(),
+            reason.as_deref(),
+        )?;
+        if let Some(s) = run.steps.iter_mut().find(|s| s.step_id == step_id) {
+            s.status = status;
         }
     }
 
@@ -195,7 +307,7 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
     // order, every other pending step was settled above.
     let status = if has(StepStatus::Running) {
         PipelineStatus::Running
-    } else if has(StepStatus::Waiting) {
+    } else if has(StepStatus::Waiting) || has(StepStatus::Review) {
         PipelineStatus::Waiting
     } else if has(StepStatus::Failed) {
         PipelineStatus::Failed
@@ -226,7 +338,7 @@ pub fn stop(conn: &Connection, run: &PipelineRun) -> Result<(), String> {
                 )
                 .map_err(|e| e.to_string())?;
             }
-            StepStatus::Pending | StepStatus::Waiting => {
+            StepStatus::Pending | StepStatus::Waiting | StepStatus::Review | StepStatus::Revise => {
                 set_step(
                     conn,
                     &run.id,
@@ -391,6 +503,33 @@ impl Ops for Live {
             eprintln!("couldn't send the notification: {e}");
         }
     }
+
+    fn notify_review(&mut self, pipeline: &PipelineRun, step: &Step) {
+        let message = crate::notify::Message {
+            run_id: format!("{}{}", crate::notify::PIPELINE_PREFIX, pipeline.id),
+            title: format!("{} is waiting for your review", pipeline.def.name),
+            subtitle: Some(format!("After {}", step.id)),
+            body: "Approve it or ask for changes on the pipeline's page.".into(),
+            thread: "pipelines".into(),
+        };
+        if let Err(e) = crate::notify::send(&message) {
+            eprintln!("couldn't send the notification: {e}");
+        }
+    }
+
+    fn resume_message(
+        &mut self,
+        pipeline_id: &str,
+        step_id: &str,
+        n: u32,
+        text: &str,
+    ) -> Result<PathBuf, String> {
+        let dir = data_dir(&self.db_path).join(pipeline_id);
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join(format!("{step_id}-changes-{n}.md"));
+        crate::envfile::write_atomic(&file, text, 0o600).map_err(|e| e.to_string())?;
+        Ok(file)
+    }
 }
 
 /// Entry point for `DevSpace __pipeline <id> --db <path>`.
@@ -469,6 +608,8 @@ mod tests {
         runs: BTreeMap<String, (RunStatus, String)>,
         started: Vec<(String, RunInputs)>,
         waiting: Vec<String>,
+        reviews: Vec<String>,
+        messages: Vec<String>,
     }
 
     impl Ops for Fake {
@@ -510,6 +651,19 @@ mod tests {
         fn notify_waiting(&mut self, _: &PipelineRun, step: &Step, _: &Tool) {
             self.waiting.push(step.id.clone());
         }
+        fn notify_review(&mut self, _: &PipelineRun, step: &Step) {
+            self.reviews.push(step.id.clone());
+        }
+        fn resume_message(
+            &mut self,
+            _: &str,
+            step_id: &str,
+            n: u32,
+            text: &str,
+        ) -> Result<PathBuf, String> {
+            self.messages.push(text.to_string());
+            Ok(PathBuf::from(format!("/msg/{step_id}-{n}.md")))
+        }
     }
 
     fn finish(fake: &mut Fake, step: &str, status: RunStatus, report: Option<(&Path, &str)>) {
@@ -532,6 +686,138 @@ mod tests {
             .find(|s| s.step_id == step)
             .unwrap()
             .status
+    }
+
+    #[test]
+    fn a_review_gate_waits_and_resumes_the_session_with_changes() {
+        use crate::manifest::command::InputValue;
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
+        let mut fake = Fake::default();
+        let mut build = tool("build", vec![param("target", false)]);
+        build.env = vec![
+            param(crate::agents::RESUME_SESSION_ENV, false),
+            param(crate::agents::RESUME_MESSAGE_ENV, false),
+        ];
+        fake.tools.insert("build".into(), build);
+        fake.tools.insert("ship".into(), tool("ship", vec![]));
+        let mut d = def(vec![
+            step("build", &[], &[("target", "DE-1")]),
+            step("ship", &["build"], &[]),
+        ]);
+        d.steps[0].gate.review = true;
+        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
+
+        tick(&conn, &id, &mut fake).unwrap();
+        finish(
+            &mut fake,
+            "build",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "status: done")),
+        );
+        fs::write(
+            tmp.path().join("build/session.json"),
+            r#"{"sessionId":"sess-1","costUsd":0.2}"#,
+        )
+        .unwrap();
+
+        // It succeeded, so it waits for review and ship doesn't start.
+        assert!(tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "build"), StepStatus::Review);
+        assert_eq!(status(&conn, &id, "ship"), StepStatus::Pending);
+        assert_eq!(fake.reviews, ["build"]);
+        assert_eq!(
+            get_run(&conn, &id).unwrap().unwrap().status,
+            PipelineStatus::Waiting
+        );
+
+        // Changes need feedback, then resume the same session with it.
+        assert!(!decide_step(&conn, &id, "build", DecisionKind::Changes, Some(" ")).unwrap());
+        assert!(
+            decide_step(
+                &conn,
+                &id,
+                "build",
+                DecisionKind::Changes,
+                Some("Add a test.")
+            )
+            .unwrap()
+        );
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "build"), StepStatus::Running);
+        let (sid, inputs) = fake.started.last().unwrap();
+        assert_eq!(sid, "build");
+        assert_eq!(
+            inputs.env.get(crate::agents::RESUME_SESSION_ENV),
+            Some(&InputValue::Text("sess-1".into()))
+        );
+        assert_eq!(
+            inputs.env.get(crate::agents::RESUME_MESSAGE_ENV),
+            Some(&InputValue::Text("/msg/build-0.md".into()))
+        );
+        assert!(fake.messages[0].contains("Add a test."));
+
+        // The revised run finishes: review again, then approve, then ship.
+        let revised = get_run(&conn, &id).unwrap().unwrap().steps[0]
+            .run_id
+            .clone()
+            .unwrap();
+        fake.runs.insert(
+            revised,
+            (
+                RunStatus::Succeeded,
+                tmp.path().join("build/output.log").to_string_lossy().into(),
+            ),
+        );
+        tick(&conn, &id, &mut fake).unwrap();
+        assert_eq!(status(&conn, &id, "build"), StepStatus::Review);
+        assert!(decide_step(&conn, &id, "build", DecisionKind::Approved, None).unwrap());
+        assert!(!decide_step(&conn, &id, "build", DecisionKind::Approved, None).unwrap());
+        tick(&conn, &id, &mut fake).unwrap();
+        assert_eq!(status(&conn, &id, "build"), StepStatus::Succeeded);
+        assert_eq!(fake.started.last().unwrap().0, "ship");
+
+        let ds = decisions(&conn, &id).unwrap();
+        assert_eq!(ds.len(), 2);
+        assert_eq!(
+            (ds[0].decision, ds[0].feedback.as_deref(), ds[0].position),
+            (DecisionKind::Changes, Some("Add a test."), 0)
+        );
+        assert_eq!(
+            (ds[1].decision, ds[1].position),
+            (DecisionKind::Approved, 1)
+        );
+        assert!(ds[0].waiting_since.is_some());
+    }
+
+    #[test]
+    fn a_review_without_a_kept_session_fails_the_step() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
+        let mut fake = Fake::default();
+        fake.tools.insert("build".into(), tool("build", vec![]));
+        let mut d = def(vec![step("build", &[], &[])]);
+        d.steps[0].gate.review = true;
+        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
+        tick(&conn, &id, &mut fake).unwrap();
+        finish(
+            &mut fake,
+            "build",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "ok")),
+        );
+        tick(&conn, &id, &mut fake).unwrap();
+        assert!(decide_step(&conn, &id, "build", DecisionKind::Changes, Some("More.")).unwrap());
+        tick(&conn, &id, &mut fake).unwrap();
+        let run = get_run(&conn, &id).unwrap().unwrap();
+        assert_eq!(run.steps[0].status, StepStatus::Failed);
+        assert!(
+            run.steps[0]
+                .reason
+                .as_deref()
+                .unwrap()
+                .contains("session wasn't kept")
+        );
     }
 
     #[test]

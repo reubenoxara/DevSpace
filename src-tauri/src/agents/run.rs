@@ -138,6 +138,9 @@ pub struct Setup {
     pub run_dir: Option<PathBuf>,
     /// Set when an orchestration's coordinator started this run.
     pub orchestration: Option<OrchestrationRun>,
+    /// A session to resume with a message file, outside an orchestration:
+    /// a pipeline step the user asked to change, with their feedback.
+    pub resume: Option<(String, PathBuf)>,
     /// The account, model and effort the run chose for itself.
     pub choice: RunChoice,
 }
@@ -222,6 +225,16 @@ impl Setup {
                         _ => None,
                     },
                 }),
+            resume: match (
+                std::env::var(super::ORCHESTRATION_ENV),
+                std::env::var(super::RESUME_SESSION_ENV),
+                std::env::var_os(super::RESUME_MESSAGE_ENV),
+            ) {
+                (Err(_), Ok(s), Some(m)) if !s.is_empty() && !m.is_empty() => {
+                    Some((s, PathBuf::from(m)))
+                }
+                _ => None,
+            },
             choice: RunChoice::from_env(),
         }
     }
@@ -727,6 +740,17 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         launch.resume = Some(session.clone());
         launch.prompt = text;
         say(out, format!("Resuming session {session} with the results."));
+    } else if let Some((session, message)) = &setup.resume {
+        // A pipeline step the user asked to change: the same session, told
+        // what to change.
+        let text = fs::read_to_string(message)
+            .map_err(|e| format!("couldn't read the feedback to resume with: {e}"))?;
+        launch.resume = Some(session.clone());
+        launch.prompt = text;
+        say(
+            out,
+            format!("Resuming session {session} with your feedback."),
+        );
     }
     let claude_args = launch.args();
 
@@ -2799,6 +2823,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             revise: false,
             run_dir: None,
             orchestration: None,
+            resume: None,
             choice: RunChoice::default(),
         };
         World {
@@ -3402,6 +3427,39 @@ echo '{{"type":"result","is_error":false,"num_turns":1,"total_cost_usd":0.25,"se
         });
         let err = run(&args(&plain, Some("DE-1")), &plain.setup, &mut Vec::new()).unwrap_err();
         assert!(err.contains("doesn't orchestrate"));
+    }
+
+    /// A pipeline step the user asked to change resumes the agent's own
+    /// session with their feedback, without being an orchestration.
+    #[test]
+    fn resumes_its_session_with_the_users_feedback() {
+        let mut w = world(r#"{"name":"Triage"}"#);
+        let args_file = w.dir.join("claude-args");
+        script(
+            &w.dir.join("bin/claude"),
+            &format!(
+                r#"printf '%s\n' "$@" > "{}"
+echo '{{"type":"result","is_error":false,"num_turns":1,"total_cost_usd":0.1,"session_id":"sess-4"}}'"#,
+                args_file.display()
+            ),
+        );
+        let message = w.dir.join("feedback.md");
+        fs::write(&message, "Please also check the mobile layout.").unwrap();
+        w.setup.resume = Some(("sess-4".into(), message));
+        let mut out = Vec::new();
+        run(&args(&w, Some("DE-1")), &w.setup, &mut out).unwrap();
+        let a = fs::read_to_string(&args_file).unwrap();
+        let lines: Vec<&str> = a.lines().collect();
+        assert_eq!(
+            &lines[..4],
+            [
+                "--resume",
+                "sess-4",
+                "-p",
+                "Please also check the mobile layout."
+            ]
+        );
+        assert!(String::from_utf8_lossy(&out).contains("with your feedback"));
     }
 
     /// With only named sub-agents, Claude Code's own are denied by name (an

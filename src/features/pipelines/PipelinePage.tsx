@@ -38,6 +38,7 @@ import { useProjects } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { PipelineCanvas } from "./PipelineCanvas";
 import {
+  canResume,
   clientChoices,
   nextStepId,
   pipelineStatus,
@@ -121,7 +122,7 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
           toolId: "",
           after: selected ? [selected] : [],
           inputs: {},
-          gate: { manual: false, condition: null },
+          gate: { manual: false, review: false, condition: null },
         },
       ],
     }));
@@ -531,6 +532,32 @@ function StepInspector({
           />
           Only when an earlier step&apos;s field matches
         </label>
+        {chosen && canResume(chosen.tool) ? (
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox
+              className="mt-0.5"
+              checked={step.gate.review}
+              onCheckedChange={(v) => onChange({ gate: { ...step.gate, review: v === true } })}
+            />
+            <span className="flex flex-col gap-0.5">
+              Ask me to review what it did
+              <span className="text-xs text-fg-muted">
+                When it finishes, Approve lets the next steps go; Request changes resumes its
+                session with your feedback.
+              </span>
+            </span>
+          </label>
+        ) : (
+          step.gate.review && (
+            <label className="flex items-center gap-2 text-sm text-error">
+              <Checkbox
+                checked
+                onCheckedChange={() => onChange({ gate: { ...step.gate, review: false } })}
+              />
+              Review is only for runner agents
+            </label>
+          )
+        )}
         {condition && (
           <div className="grid grid-cols-2 gap-2">
             <Select

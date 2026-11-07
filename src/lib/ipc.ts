@@ -55,6 +55,8 @@ import {
   type ConditionOp,
   type PipelineStatus,
   type StepStatus,
+  type DecisionKind,
+  type Decision_Serialize,
   type AgentVersions,
   type VersionFile,
   type LastRun_Serialize,
@@ -331,6 +333,13 @@ export const ipc = {
   pipelineRunView: (id: string) => unwrap(commands.pipelineRunView(id)),
   continuePipelineStep: (runId: string, stepId: string) =>
     unwrap(commands.continuePipelineStep(runId, stepId)),
+  /** Approve, or Request changes with feedback, on a step waiting for review. */
+  decidePipelineStep: (
+    runId: string,
+    stepId: string,
+    decision: DecisionKind,
+    feedback: string | null,
+  ) => unwrap(commands.decidePipelineStep(runId, stepId, decision, feedback)),
   stopPipelineRun: (runId: string) => unwrap(commands.stopPipelineRun(runId)),
   retryPipelineStep: (runId: string, stepId: string) =>
     unwrap(commands.retryPipelineStep(runId, stepId)),
@@ -613,7 +622,8 @@ export type StepState = StepState_Serialize;
 export type PipelineStep = Step_Serialize;
 export type PipelineInput = PipelineInput_Serialize;
 export type Condition = ConditionType;
-export type { ConditionOp, PipelineStatus, StepStatus };
+export type { ConditionOp, PipelineStatus, StepStatus, DecisionKind };
+export type PipelineDecision = Decision_Serialize;
 export type { AgentVersions, VersionFile };
 export type LastRun = LastRun_Serialize;
 export type ToolLibrary = ToolLibrary_Serialize;

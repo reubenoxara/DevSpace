@@ -201,6 +201,8 @@ pub struct StepView {
 pub struct PipelineRunView {
     pub run: PipelineRun,
     pub steps: Vec<StepView>,
+    /// Every Approve and Request changes, oldest first.
+    pub decisions: Vec<pipelines::Decision>,
 }
 
 #[tauri::command]
@@ -266,7 +268,12 @@ pub fn pipeline_run_view(app: AppHandle, id: String) -> AppResult<PipelineRunVie
             }
         })
         .collect();
-    Ok(PipelineRunView { run, steps })
+    let decisions = pipelines::decisions(&conn, &id)?;
+    Ok(PipelineRunView {
+        run,
+        steps,
+        decisions,
+    })
 }
 
 fn run_of(app: &AppHandle, id: &str) -> AppResult<PipelineRun> {
@@ -282,6 +289,38 @@ pub fn continue_pipeline_step(app: AppHandle, run_id: String, step_id: String) -
     let ok = pipelines::continue_step(&*app.state::<Db>().lock()?, &run_id, &step_id)?;
     if !ok {
         return Err(AppError::Invalid("That step isn't waiting.".into()));
+    }
+    spawn(&app, &run_id)
+}
+
+/// Approve or Request changes on a step waiting for review: approved, the
+/// pipeline carries on; with changes (and feedback), the step's agent
+/// resumes its session told what to change. Only on the pipeline run's page.
+#[tauri::command]
+#[specta::specta]
+pub fn decide_pipeline_step(
+    app: AppHandle,
+    run_id: String,
+    step_id: String,
+    decision: pipelines::DecisionKind,
+    feedback: Option<String>,
+) -> AppResult<()> {
+    let ok = pipelines::decide_step(
+        &*app.state::<Db>().lock()?,
+        &run_id,
+        &step_id,
+        decision,
+        feedback.as_deref(),
+    )?;
+    if !ok {
+        return Err(AppError::Invalid(match decision {
+            pipelines::DecisionKind::Changes
+                if feedback.as_deref().is_none_or(|f| f.trim().is_empty()) =>
+            {
+                "Say what to change.".into()
+            }
+            _ => "That step isn't waiting for review.".into(),
+        }));
     }
     spawn(&app, &run_id)
 }

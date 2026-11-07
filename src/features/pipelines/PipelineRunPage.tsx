@@ -2,11 +2,19 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { formatRelative } from "@/features/runs/format";
-import { ipc, type PipelineRunView, type PipelineStepView, type StepState } from "@/lib/ipc";
+import {
+  ipc,
+  type PipelineDecision,
+  type PipelineRunView,
+  type PipelineStepView,
+  type StepState,
+} from "@/lib/ipc";
 import { BeforeContinue } from "./BeforeContinue";
 import { PipelineCanvas } from "./PipelineCanvas";
 import { pipelineStatus, stepStatus } from "./model";
@@ -47,7 +55,7 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
   const { run } = view;
   const states = Object.fromEntries(run.steps.map((s) => [s.stepId, s]));
   const info = Object.fromEntries(view.steps.map((s) => [s.stepId, s]));
-  const waiting = run.steps.filter((s) => s.status === "waiting");
+  const waiting = run.steps.filter((s) => s.status === "waiting" || s.status === "review");
   const [selected, setSelected] = useState<string | null>(
     waiting[0]?.stepId ?? run.steps.find((s) => s.status === "failed")?.stepId ?? null,
   );
@@ -111,6 +119,7 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
           />
           {step && states[step.id] ? (
             <StepPanel
+              decisions={view.decisions.filter((d) => d.stepId === step.id)}
               runId={run.id}
               stopped={run.status === "stopped"}
               state={states[step.id]}
@@ -179,12 +188,14 @@ function Lanes({
 }
 
 function StepPanel({
+  decisions,
   runId,
   stopped,
   state,
   info,
   act,
 }: {
+  decisions: PipelineDecision[];
   runId: string;
   stopped: boolean;
   state: StepState;
@@ -256,6 +267,10 @@ function StepPanel({
           </Button>
         </div>
       )}
+      {state.status === "review" && (
+        <ReviewGate runId={runId} state={state} act={act} />
+      )}
+      {decisions.length > 0 && <Decisions decisions={decisions} />}
       {state.status === "failed" && !stopped && (
         <div className="flex gap-2">
           <Button onClick={() => act(ipc.retryPipelineStep(runId, state.stepId))}>
@@ -267,5 +282,112 @@ function StepPanel({
         </div>
       )}
     </aside>
+  );
+}
+
+/**
+ * A step that asked for review: Approve lets the pipeline carry on; Request
+ * changes resumes the agent's own session with the feedback.
+ */
+function ReviewGate({
+  runId,
+  state,
+  act,
+}: {
+  runId: string;
+  state: StepState;
+  act: (p: Promise<unknown>) => void;
+}) {
+  const [feedback, setFeedback] = useState("");
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-fg-muted">
+        It finished. Read its report, then approve it or say what to change.
+      </p>
+      {state.runId && (
+        <Link to={`/runs/${state.runId}`} className="text-sm">
+          Read its report
+        </Link>
+      )}
+      {state.waitingSince && (
+        <p className="text-xs text-fg-muted" title={state.waitingSince}>
+          Waiting since {formatRelative(state.waitingSince)}
+        </p>
+      )}
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="review-feedback">What to change</Label>
+        <Textarea
+          id="review-feedback"
+          rows={4}
+          value={feedback}
+          placeholder="Only needed to ask for changes"
+          onChange={(e) => setFeedback(e.target.value)}
+        />
+      </div>
+      <div className="flex gap-2">
+        <Button
+          variant="primary"
+          onClick={() => act(ipc.decidePipelineStep(runId, state.stepId, "approved", null))}
+        >
+          Approve
+        </Button>
+        <Button
+          disabled={!feedback.trim()}
+          title={feedback.trim() ? undefined : "Say what to change first."}
+          onClick={() =>
+            act(ipc.decidePipelineStep(runId, state.stepId, "changes", feedback.trim()))
+          }
+        >
+          Request changes
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** How long a decision waited, e.g. "4m". */
+function waited(from: string | null, to: string): string | null {
+  if (!from) return null;
+  const ms = new Date(to).getTime() - new Date(from).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const mins = Math.round(ms / 60_000);
+  if (mins < 1) return "under a minute";
+  if (mins < 60) return `${mins}m`;
+  return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+}
+
+/** Every Approve and Request changes on the step, oldest first. */
+function Decisions({ decisions }: { decisions: PipelineDecision[] }) {
+  return (
+    <section aria-label="Your decisions" className="flex flex-col gap-2">
+      <h3 className="text-xs text-fg-muted">Your decisions</h3>
+      <ol className="flex flex-col gap-2">
+        {decisions.map((d) => {
+          const wait = waited(d.waitingSince, d.decidedAt);
+          return (
+            <li
+              key={d.position}
+              className="flex flex-col gap-1 rounded-md border border-border p-2 text-[13px]"
+            >
+              <span className="flex items-center gap-2">
+                <span className="font-medium">
+                  {d.decision === "approved" ? "Approved" : "Asked for changes"}
+                </span>
+                <span className="ml-auto text-xs text-fg-muted" title={d.decidedAt}>
+                  {formatRelative(d.decidedAt)}
+                  {wait && ` · waited ${wait}`}
+                </span>
+              </span>
+              {d.feedback && <p className="whitespace-pre-wrap text-fg-muted">{d.feedback}</p>}
+              {d.runId && (
+                <Link to={`/runs/${d.runId}`} className="text-xs">
+                  The run it was about
+                </Link>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }
