@@ -1,0 +1,10 @@
+{
+  "context": {
+    "images": false,
+    "ticket": false
+  },
+  "description": "Codebase Review: reads the repository and writes a report. Changes nothing.",
+  "name": "Codebase Review",
+  "reportFields": [],
+  "workspace": "readOnly"
+}

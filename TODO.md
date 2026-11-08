@@ -20,3 +20,6 @@ this file is for human reference only
 - add installing Agents + Scripts + Pipeline from a Repo
 - On Agent Replay Don't show unspawned agents until they're spawned
 - On Agent Runs I'd like to see what model + effort - also i'd like to see what the default model is in general
+- dismiss homepage notificiations
+- how do i build an app when when using the installed app? can i still access the libraries? do i need an sdk?
+- how are depedencies like gh handled? do i have to prompt user to install them?

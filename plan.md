@@ -529,7 +529,7 @@ Built (2026-11-05, on the `phase-15-orchestrators` branch, while the user was aw
 
 Decisions so far for Phases 9–15:
 
-- The runner is part of DevSpace (decided with the user on 2026-11-04, replacing a draft that put it in the Agents repo as `agent-runner/run.sh`): agents are built, run and watched in one product, and the guardrails are Rust with tests rather than Bash. It keeps using `claude -p` as the engine: the Claude Agent SDK is documented for API-key billing rather than the user's Claude logins, and pi's durable harness calls model APIs directly, without Claude Code's tools, skills or sandbox. jira-pickup and code-review stay hand-written in the Agents repo, and DevSpace never edits them.
+- The runner is part of DevSpace (decided with the user on 2026-11-04, replacing a draft that put it in the Agents repo as `agent-runner/run.sh`): agents are built, run and watched in one product, and the guardrails are Rust with tests rather than Bash. It keeps using `claude -p` as the engine: the Claude Agent SDK is documented for API-key billing rather than the user's Claude logins, and pi's durable harness calls model APIs directly, without Claude Code's tools, skills or sandbox. jira-pickup and code-review stay hand-written in the Agents repo, and DevSpace never edits them. (Superseded 2026-11-07: both are retired from DevSpace in Phase 24, now that they have runner agents.)
 - DevSpace still never publishes on its own: a publishing step always waits for the user, and nothing in a notification or the menu bar can continue it.
 - Langflow was considered and not used: its agents call model APIs with keys and run custom Python unsandboxed, without Claude Code's tools, skills, sandbox or the user's Claude logins. Its canvas and Playground ideas are borrowed (Phase 13, and Try it in Phase 10).
 - Agents talking to each other live across runs (shared state between sandboxes) is out; collaboration is sub-agents inside one run, or pipelines across runs that hand off through files.
@@ -1071,6 +1071,96 @@ Built (2026-11-07, on the `phases-13-22` branch, while the user was away; not ye
 - Settings › Clients › a repo › **Connectors**: each connected service with its status, where it reads (`cms / backend`), Test, Edit and Remove; **Add connector** opens a dialog with only that service's settings, the client's marked "shared with Chill's other repos", and "Also add to" the client's other repos for a service with no settings of a repo's own. Remove keeps the repo's settings unless asked, never the client's. The repo's settings form leaves those groups to the Connectors section.
 - A service's page lists only its connected repos, with **Add to a repo** (the repo's page with `?connect=<service>`). The agent editor counts connected repos.
 - Runs: an agent's reads of a service its repo isn't connected to are skipped with a line and in Reads; a ticket run needs Jira connected, a pull request review GitHub, a pipeline schedule's ticket query Jira, and the Code review App lists waiting PRs only in repos connected to GitHub. A tool's own client file (not in DevSpace's clients) has no connections and reads what it has settings for, as before.
+
+### Phase 23: Orchestrators as pipeline steps
+
+Asked for by the user (2026-11-07). Pipelines (Phase 13) and orchestrations (Phase 15) are two engines for one idea: chaining runs. They have two coordinators (`__pipeline` and `__orchestrate`), two sets of tables, two run pages and two waiting models (Continue and review against Approve, Answer and Allow more). Today an agent in a pipeline step can't orchestrate: agent mode makes the requests folder only when `DEVSPACE_ORCHESTRATION` is set, which only `__orchestrate` sets. This phase makes an orchestrator a kind of pipeline step. Fixed steps and agent-chosen runs then live in one pipeline, on one page, with one set of gates, and orchestrations stop being a separate feature.
+
+Shape:
+
+- **An orchestrator step.** A runner agent with `orchestrates` placed on the canvas runs as an orchestrator. While the step runs, the pipeline's coordinator does what `__orchestrate` does today:
+  - it checks each request against the agent's list and the Run form's rules
+  - it runs allowed requests through the queue
+  - a tool that publishes waits for Approve, and a question waits for an answer
+  - past the caps, a request waits for Allow more
+  - it resumes the agent's session with each round's results
+
+  The step ends when the orchestrator finishes. Its report fields feed later steps like any other step's.
+
+- **Requested runs belong to the step.** On the pipeline run page they're listed under the orchestrator step, round by round, each with why, its inputs, status and run. On the canvas the step's node grows as they start.
+- **Caps per step.** They default to `agent.json`'s `maxSpawns` and `maxCostUsd`. The step inspector can lower them for that pipeline, never raise them. Allow more works as today.
+- **The limits stay.** Runs a step requests can't orchestrate (depth one). An orchestrator can't request a pipeline or itself. A publishing tool it requests always waits for Approve, only on the pipeline run's page. Orchestrators run on Claude Code only, as today.
+- **One set of waits.** Approve, Answer and Allow more join Continue and review as the pipeline's decisions (`pipeline_decisions`, with who decided, the feedback and how long it waited). Home and the menu bar read one source.
+- **Lanes.** Each lane runs its own orchestrator step with its own caps.
+- **A standalone orchestration is a pipeline of one step.** The Pipelines page's **New orchestration** goes. Starting an orchestrator from its agent page or a schedule starts a one-step pipeline run (as **Run this step only** does).
+
+Tasks:
+
+- [ ] The coordinator: `pipelines::coordinator` runs an orchestrator step using `orchestrations`' request checking, rounds and resume. One process and one lock; `__orchestrate` goes
+- [ ] Migration: requested runs and their decisions in the pipeline tables. Past orchestrations are moved across, or kept read-only (see the questions below)
+- [ ] Validation: an orchestrator step's caps aren't above `agent.json`'s. A pipeline whose orchestrator lists a tool that isn't found has a problem shown on the canvas
+- [ ] Canvas: an orchestrator node shows the tools it may request and its caps. The step inspector edits the caps
+- [ ] Pipeline run page: the step's rounds and requested runs, with Approve, Answer, Allow more and Stop on the page. Retry restarts the orchestrator from the start; Request changes resumes its session with the feedback
+- [ ] Home, the menu bar and notifications: an orchestrator step's waiting requests are pipeline items and open the pipeline run page
+- [ ] Remove the orchestration pages, the Pipelines page's Orchestrations section and `__orchestrate`
+- [ ] Tests: Phase 15's coordinator tests moved onto pipeline steps, plus an orchestrator followed by a fixed step that takes its fields, a lane each with its own caps, a lowered cap, and a requested run unable to orchestrate
+- [ ] `AGENTS.md`: Orchestrations folded into Pipelines
+
+**Done when:**
+
+- A pipeline runs an orchestrator step on a ticket. It requests triage and QA notes, waits for both, asks the user one question and finishes within its caps, and a fixed step after it uses its report fields.
+- Everything that waits is answered on the pipeline run page.
+- Nothing in the app still opens an orchestration page.
+
+Open questions for the user:
+
+- Should past orchestrations be moved into pipeline runs, or kept as read-only history until retention deletes them? The proposal is read-only, since there are few and no real one has run.
+- Should an orchestrator also be able to request a fixed pipeline, not only tools? The proposal is no for now (depth one, and a pipeline can publish).
+
+### Phase 24: Retiring the hand-written agents and the flat client files
+
+Asked for by the user (2026-11-07). This supersedes Phase 15's decision that jira-pickup and code-review stay hand-written. Both now have runner agents: `agents/jira-pickup` (Phase 21) and `agents/code-review` with the Code review App (Phase 20). The hand-written tools run alongside them, and DevSpace keeps code just for them. This phase takes the hand-written agents out of DevSpace. The scripts that publish stay, because the runner agents' pipeline and App use them: `publish-pr.sh` (`publish-preview`, `publish`), `post-review.ts` and `submit-review.ts`. Nothing in the Agents repo is changed or deleted by DevSpace; removing files there is the user's call.
+
+What goes from the manifests:
+
+- `jira-pickup`: `pickup` (`agent-pickup.sh`), `ticket` (`agent-ticket.sh`), `login` and `install`
+- `code-review`: `review` (`agent-review.sh`), the `review-ui` service, `login` and `install`
+
+Gaps the runner agents have to close first (from Phases 20 and 21):
+
+- **Fix rounds for `pr<n>`**: only `agent-pickup.sh` does them today. The runner agent needs a worktree on the PR's branch, its threads and checks, and `publish-pr.sh --pr <n>`, which is ready.
+- **`agent-ticket.sh`**: an interactive run that turns an idea into a ticket. It needs a runner agent, or the user decides it isn't needed.
+- **Repo notes**: jira-pickup's `clients/<owner>__<repo>.md` need a home in the repo settings (Phase 19) and to be read by the runner agent.
+- **Evaluate**: the runner agents against `agent-pickup.sh` and `agent-review.sh` on the same tickets, with the scores the user chooses. This is Phases 20 and 21's unticked task.
+
+**The flat client files go too** (asked for by the user, 2026-11-08). Phase 16 kept clients as flat files (`clients/<NAME>.env` and `clients/shared.env`), and Phase 19 grouped them into client folders with their repos (`clients/<Client>/client.env`, `clients/<Client>/<REPO>.env`, `clients/logins.env`). DevSpace still reads the flat layout until the user presses Group. The user's store is already grouped: on 2026-11-08 it had three client folders, no flat files and no `shared.env`. So the code that reads the flat layout only adds cases to keep working and test.
+
+Tasks:
+
+- [ ] The four gaps above, each closed or dropped by the user
+- [ ] The manifests: the tools and service above removed, with the publish tools and their `preview` kept
+- [ ] DevSpace code kept only for them removed:
+  - the `clients` glob fallback in `Client::load` (and `agents.devspace.json`'s `clients` naming jira-pickup's files)
+  - Claude accounts found only in login.sh's `accounts/`, and the line saying to add them
+  - concurrency keys in jira-pickup's client names
+  - outputs, worktrees and agent logs globs that only the old tools write
+  - any pipeline, schedule or test set that names a removed tool. Schedules and pipelines that do are listed for the user first, never changed silently
+- [ ] Decide whether a manifest tool can still be `kind: agent`. The proposal is no: every agent is a runner agent, and the field goes or is refused by validation
+- [ ] The flat client layout removed:
+  - `clients::grouping` (`grouping.rs`), the Group page (`/settings/clients/group`, `GroupingPage.tsx`) and its commands and bindings
+  - reading flat `<NAME>.env` files as repos with no client, and `shared.env` under `logins.env`, in the store, the views, `Client::load` and `envFromClients`
+  - Import's refusal until the flat files are grouped, and anything in Settings › Clients that shows or explains them
+  - `shared` as a reserved name stays reserved, so an old name can't come back with another meaning
+- [ ] A store that still has flat files at start-up (another Mac, or a restored backup) isn't read silently as something else: Settings › Clients names the files and says to move them into a client by hand or restore an older DevSpace to group them. They are never deleted or moved by DevSpace
+- [ ] `AGENTS.md`: the tools table, "Since Phase 10…", Config and secrets ("jira-pickup and code-review still read their own files", and the Phase 16 flat layout bullet) and the Risks' Claude logins line
+- [ ] Tests: the manifests test without the removed tools, `Client::load` from the store only, a schedule naming a removed tool recording a failed run with the reason, the store with only grouped clients, and flat files at start-up reported without being read
+
+**Done when:**
+
+- No manifest lists a hand-written agent.
+- Picking up a ticket, fixing a PR and reviewing a PR all run as runner agents, through the pipeline and the App, publishing through the kept scripts after Continue.
+- DevSpace reads nothing in jira-pickup's or code-review's `clients/`, `env` or `accounts/`.
+- The clients store has one layout, client folders with their repos, and no code reads flat client files.
 
 ### Later, maybe: running target code in a container sandbox
 
