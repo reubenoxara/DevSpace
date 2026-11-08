@@ -1117,7 +1117,7 @@ Open questions for the user:
 - Should past orchestrations be moved into pipeline runs, or kept as read-only history until retention deletes them? The proposal is read-only, since there are few and no real one has run.
 - Should an orchestrator also be able to request a fixed pipeline, not only tools? The proposal is no for now (depth one, and a pipeline can publish).
 
-### Phase 24: Retiring the hand-written agents and the flat client files
+### Phase 24: Retiring the hand-written agents, the flat client files and services
 
 Asked for by the user (2026-11-07). This supersedes Phase 15's decision that jira-pickup and code-review stay hand-written. Both now have runner agents: `agents/jira-pickup` (Phase 21) and `agents/code-review` with the Code review App (Phase 20). The hand-written tools run alongside them, and DevSpace keeps code just for them. This phase takes the hand-written agents out of DevSpace. The scripts that publish stay, because the runner agents' pipeline and App use them: `publish-pr.sh` (`publish-preview`, `publish`), `post-review.ts` and `submit-review.ts`. Nothing in the Agents repo is changed or deleted by DevSpace; removing files there is the user's call.
 
@@ -1134,6 +1134,8 @@ Gaps the runner agents have to close first (from Phases 20 and 21):
 - **Evaluate**: the runner agents against `agent-pickup.sh` and `agent-review.sh` on the same tickets, with the scores the user chooses. This is Phases 20 and 21's unticked task.
 
 **The flat client files go too** (asked for by the user, 2026-11-08). Phase 16 kept clients as flat files (`clients/<NAME>.env` and `clients/shared.env`), and Phase 19 grouped them into client folders with their repos (`clients/<Client>/client.env`, `clients/<Client>/<REPO>.env`, `clients/logins.env`). DevSpace still reads the flat layout until the user presses Group. The user's store is already grouped: on 2026-11-08 it had three client folders, no flat files and no `shared.env`. So the code that reads the flat layout only adds cases to keep working and test.
+
+**Services go too** (asked for by the user, 2026-11-08). On 2026-11-08 the only manifest service was code-review's `review-ui`, which the Code review App replaced and this phase removes. No other tool declares one, so the feature (Phase 5's services: about 1,400 lines in `src-tauri/src/services/` and `src/features/services/`) would have nothing to run. Removing it also lets the window's CSP refuse every frame. A tool that needs a long-running process later should be an App, or services can be built again then.
 
 Tasks:
 
@@ -1152,8 +1154,17 @@ Tasks:
   - Import's refusal until the flat files are grouped, and anything in Settings › Clients that shows or explains them
   - `shared` as a reserved name stays reserved, so an old name can't come back with another meaning
 - [ ] A store that still has flat files at start-up (another Mac, or a restored backup) isn't read silently as something else: Settings › Clients names the files and says to move them into a client by hand or restore an older DevSpace to group them. They are never deleted or moved by DevSpace
-- [ ] `AGENTS.md`: the tools table, "Since Phase 10…", Config and secrets ("jira-pickup and code-review still read their own files", and the Phase 16 flat layout bullet) and the Risks' Claude logins line
-- [ ] Tests: the manifests test without the removed tools, `Client::load` from the store only, a schedule naming a removed tool recording a failed run with the reason, the store with only grouped clients, and flat files at start-up reported without being read
+- [ ] Services removed, after `review-ui` leaves code-review's manifest:
+  - `src-tauri/src/services/`, its commands, bindings and capabilities, its start-up clean-up of `services/` records and its stop on quit (`RunEvent::Exit`)
+  - the service page (`/tools/<project>/services/<id>`), the Scripts page's services list and `src/features/services/`
+  - `ServicesChanged`: Home and the sidebar's count keep their 5 s re-read and `ProjectsChanged`
+  - the framing check (`X-Frame-Options`, `frame-ancestors`) and the open-in-browser fallback for pages that refuse framing. The handler that opens new-window links in the default browser stays, for the app's own links
+  - `frame-src http://127.0.0.1:* http://localhost:*` in `csp` and `devCsp` (`tauri.conf.json`), so the window loads no frames
+  - `services` in the manifest types: refused by validation with a line saying services were removed, so a stale manifest fails clearly, not silently. `pnpm bindings` regenerates the schema without it
+  - `REVIEW_FRAME_ANCESTORS` in code-review's manifest
+  - the data folder's `services/` records: left alone, or moved to the Trash once at start-up when empty of running services (decide while building)
+- [ ] `AGENTS.md`: the tools table, "Since Phase 10…", Config and secrets ("jira-pickup and code-review still read their own files", and the Phase 16 flat layout bullet), the Risks' Claude logins line, the Services section, `services` in the manifest fields, the layout's `services/` folders and the CSP line
+- [ ] Tests: the manifests test without the removed tools, `Client::load` from the store only, a schedule naming a removed tool recording a failed run with the reason, the store with only grouped clients, flat files at start-up reported without being read, and a manifest with `services` refused with its line. `services::tests::real_review_ui` goes
 
 **Done when:**
 
@@ -1161,6 +1172,7 @@ Tasks:
 - Picking up a ticket, fixing a PR and reviewing a PR all run as runner agents, through the pipeline and the App, publishing through the kept scripts after Continue.
 - DevSpace reads nothing in jira-pickup's or code-review's `clients/`, `env` or `accounts/`.
 - The clients store has one layout, client folders with their repos, and no code reads flat client files.
+- DevSpace starts no services, and its CSP allows no frames.
 
 ### Later, maybe: running target code in a container sandbox
 
