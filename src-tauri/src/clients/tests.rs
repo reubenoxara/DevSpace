@@ -3,7 +3,6 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use super::grouping::GroupChoice;
 use super::import::{self, ImportChoice, KeyState, SourceFile};
 use super::*;
 
@@ -74,7 +73,7 @@ fn creates_clients_and_repos_from_their_templates_private_to_the_user() {
     }
     assert_eq!(store.names(), ["Acme_Web"]);
     assert_eq!(store.client_names(), ["Acme"]);
-    assert!(!store.grouping_needed());
+    assert!(store.list().unwrap().stray_files.is_empty());
     assert!(store.create_repo("Nope", "X").is_err());
 }
 
@@ -288,54 +287,110 @@ fn a_repo_builds_on_its_client_and_the_logins_and_an_empty_value_hides_nothing()
 }
 
 #[test]
-fn phase_16s_flat_files_keep_working_until_grouped() {
+fn a_store_with_only_grouped_clients_has_no_stray_files() {
     let (_tmp, store) = store();
-    put(
-        &store,
-        SHARED_FILE,
-        &format!("JIRA_EMAIL=old@example.com\nJIRA_API_TOKEN={TOKEN}\nCLAUDE_ACCOUNT=work\n"),
-    );
-    put(
-        &store,
-        "Acme.env",
-        "JIRA_EMAIL=\nCLAUDE_ACCOUNT=acme\nREPO_DIR=~/src/acme\n",
-    );
-    assert!(store.grouping_needed());
-    let (name, values) = store.values("ACME").unwrap().unwrap();
-    assert_eq!(name, "Acme");
-    assert_eq!(values["JIRA_EMAIL"], "old@example.com");
-    assert_eq!(values["CLAUDE_ACCOUNT"], "acme");
-    // logins.env wins over shared.env.
-    put(&store, LOGINS_FILE, "JIRA_EMAIL=me@example.com\n");
-    let (_, values) = store.values("acme").unwrap().unwrap();
-    assert_eq!(values["JIRA_EMAIL"], "me@example.com");
-    assert_eq!(values["JIRA_API_TOKEN"], TOKEN);
-
-    let view = store.read_repo("Acme").unwrap();
-    assert_eq!(view.kind, ViewKind::Legacy);
-    assert_eq!(view.client, None);
-    let from: Vec<(&str, Option<ValueSource>)> = view
-        .inherited
-        .iter()
-        .map(|v| (v.var.key.as_str(), v.from))
-        .collect();
-    assert_eq!(
-        from,
-        [
-            ("JIRA_API_TOKEN", Some(ValueSource::Shared)),
-            ("JIRA_EMAIL", Some(ValueSource::Logins)),
-        ]
-    );
+    // A store that doesn't exist yet lists nothing.
     let list = store.list().unwrap();
-    assert!(list.grouping_needed);
-    assert_eq!(list.legacy[0].name, "Acme");
-    assert!(list.clients.is_empty());
+    assert!(list.clients.is_empty() && list.stray_files.is_empty());
+    put(&store, LOGINS_FILE, "JIRA_EMAIL=me@example.com\n");
+    put(
+        &store,
+        "Acme/client.env",
+        "JIRA_URL=https://acme.example.net\n",
+    );
+    put(&store, "Acme/Acme_Web.env", "JIRA_PROJECT=AW\n");
+    put(
+        &store,
+        "claude-accounts/work.env",
+        "CLAUDE_CODE_OAUTH_TOKEN=x\n",
+    );
+    put(&store, "notes.txt", "");
+    let list = store.list().unwrap();
+    assert!(list.stray_files.is_empty(), "{:?}", list.stray_files);
+    assert_eq!(list.clients.len(), 1);
+    assert_eq!(list.clients[0].repos[0].client, "Acme");
+    let (_, values) = store.values("acme_web").unwrap().unwrap();
+    assert_eq!(values["JIRA_EMAIL"], "me@example.com");
+    assert_eq!(values["JIRA_URL"], "https://acme.example.net");
+}
 
-    // A grouped repo of the same name wins over the flat file.
-    put(&store, "Acme/acme.env", "REPO_DIR=/src/new\n");
-    let entry = store.find_repo("ACME").unwrap();
-    assert_eq!(entry.client.as_deref(), Some("Acme"));
-    assert_eq!(store.names(), ["acme"]);
+#[test]
+fn phase_16s_flat_files_are_named_but_never_read_moved_or_deleted() {
+    let (_tmp, store) = store();
+    let shared =
+        format!("JIRA_EMAIL=old@example.com\nJIRA_API_TOKEN={TOKEN}\nCLAUDE_ACCOUNT=old\n");
+    let flat = format!("JIRA_PROJECT=FLATPROJ\nDATABASE_URL={DB_URL}\n");
+    put(&store, "shared.env", &shared);
+    put(&store, "Flat.env", &flat);
+    put(&store, "lower.env", "JIRA_PROJECT=LOWPROJ\n");
+    // Not Phase 16's: hidden temporary files and other files.
+    put(&store, ".x.env.tmp", "");
+    put(&store, ".hidden.env", "");
+    put(&store, "notes.txt", "");
+    put(&store, LOGINS_FILE, "JIRA_EMAIL=me@example.com\n");
+    put(&store, "Acme/client.env", "");
+    put(&store, "Acme/Acme_Web.env", "JIRA_PROJECT=AW\n");
+
+    let list = store.list().unwrap();
+    assert_eq!(list.stray_files, ["Flat.env", "lower.env", "shared.env"]);
+    assert_eq!(list.clients.len(), 1);
+    // A flat file isn't a repo, and shared.env gives nothing to anyone.
+    assert_eq!(store.names(), ["Acme_Web"]);
+    assert!(store.find_repo("Flat").is_none());
+    assert!(store.values("flat").unwrap().is_none());
+    assert!(store.read_repo("Flat").is_err());
+    assert!(store.read_client("Flat").is_err());
+    assert!(store.options().iter().all(|o| o.name != "Flat"));
+    let (_, values) = store.values("Acme_Web").unwrap().unwrap();
+    assert_eq!(values["JIRA_EMAIL"], "me@example.com");
+    assert!(!values.contains_key("JIRA_API_TOKEN"));
+    assert!(!values.contains_key("CLAUDE_ACCOUNT"));
+    let logins = store.read_logins().unwrap();
+    assert!(logins.inherited.is_empty());
+    assert!(
+        !store
+            .logins_values()
+            .unwrap()
+            .contains_key("JIRA_API_TOKEN")
+    );
+    // A run's environment takes nothing from them either.
+    let keys = ["JIRA_API_TOKEN".to_string(), "JIRA_PROJECT".to_string()];
+    assert!(env_for_run(&store, &keys, Some("Flat")).unwrap().is_empty());
+    // Their values are in no view, and nothing masks or fingerprints them.
+    let json = serde_json::to_string(&(
+        &list,
+        store.read_repo("Acme_Web").unwrap(),
+        &logins,
+        crate::agents::connectors::settings(&store).unwrap(),
+    ))
+    .unwrap();
+    for value in [TOKEN, DB_URL, "old@example.com", "FLATPROJ", "LOWPROJ"] {
+        assert!(!json.contains(value), "{value} in {json}");
+    }
+    assert!(
+        store
+            .files()
+            .iter()
+            .all(|f| f.parent() != Some(&store.dir) || f.ends_with(LOGINS_FILE))
+    );
+    // A repo of the same name can be made in a client, beside the flat file.
+    store.create_repo("Acme", "Flat").unwrap();
+    assert_eq!(store.find_repo("flat").unwrap().client, "Acme");
+    // Saving, connecting and listing again leave them as they were.
+    store.write_missing_connections().unwrap();
+    store.list().unwrap();
+    assert_eq!(
+        fs::read_to_string(store.dir.join("shared.env")).unwrap(),
+        shared
+    );
+    assert_eq!(
+        fs::read_to_string(store.dir.join("Flat.env")).unwrap(),
+        flat
+    );
+    assert_eq!(
+        fs::read_to_string(store.dir.join("lower.env")).unwrap(),
+        "JIRA_PROJECT=LOWPROJ\n"
+    );
 }
 
 #[test]
@@ -395,7 +450,7 @@ fn views_never_carry_a_secret() {
     // What isn't secret is shown.
     let web = &list.clients[0].repos[1];
     assert_eq!(web.name, "Web");
-    assert_eq!(web.client.as_deref(), Some("Acme"));
+    assert_eq!(web.client, "Acme");
     assert_eq!(web.jira_project.as_deref(), Some("AC"));
     assert_eq!(web.repo.as_deref(), Some("/src/acme"));
     assert_eq!(web.account.as_deref(), Some("work"));
@@ -515,7 +570,8 @@ fn every_file_in_the_store_is_masked_and_pickers_group_repos() {
     let (_tmp, store) = store();
     for rel in [
         LOGINS_FILE,
-        SHARED_FILE,
+        // Phase 16's flat files are never read, so nothing masks them.
+        "shared.env",
         "Old.env",
         "Acme/client.env",
         "Acme/Web.env",
@@ -548,10 +604,8 @@ fn every_file_in_the_store_is_masked_and_pickers_group_repos() {
             "Acme/Web.env",
             "Acme/client.env",
             "Beta/client.env",
-            "Old.env",
             "claude-accounts/work.env",
             "logins.env",
-            "shared.env",
         ]
     );
     assert_eq!(
@@ -560,10 +614,6 @@ fn every_file_in_the_store_is_masked_and_pickers_group_repos() {
             ClientOption {
                 name: "Api".into(),
                 group: Some("Acme".into())
-            },
-            ClientOption {
-                name: "Old".into(),
-                group: None
             },
             ClientOption {
                 name: "Web".into(),
@@ -616,277 +666,6 @@ fn a_run_gets_only_the_keys_named_that_have_values() {
         ["JIRA_EMAIL", "JIRA_API_TOKEN"]
     );
     assert!(env_for_run(&store, &[], None).unwrap().is_empty());
-}
-
-// ---- grouping ----
-
-/// Phase 16's flat store as the user has it: every repo repeats the Jira
-/// site and login, with shared settings beside them.
-fn flat_store() -> (tempfile::TempDir, Store) {
-    let (tmp, store) = store();
-    put(
-        &store,
-        SHARED_FILE,
-        &format!(
-            "JIRA_EMAIL=me@example.com\nJIRA_API_TOKEN={TOKEN}\nFIGMA_TOKEN={OTHER_TOKEN}\nMAX_TURNS=40\n"
-        ),
-    );
-    let jira = format!(
-        "JIRA_URL=https://chill.example.net\nJIRA_EMAIL=me@example.com\nJIRA_API_TOKEN={TOKEN}\n"
-    );
-    put(
-        &store,
-        "Chill_Backend.env",
-        &format!(
-            "# Chill's backend\n{jira}JIRA_PROJECT=CB\nREPO_DIR=/src/chill-be\nCLAUDE_ACCOUNT=work\n"
-        ),
-    );
-    put(
-        &store,
-        "Chill_Frontend.env",
-        &format!(
-            "{jira}JIRA_PROJECT=CF\nREPO_DIR=/src/chill-fe\nCLAUDE_ACCOUNT=work\n# kept\nNOTE=fe\n"
-        ),
-    );
-    put(
-        &store,
-        "FP_BAU.env",
-        &format!(
-            "JIRA_URL=https://fp.example.net\nJIRA_EMAIL=me@example.com\nJIRA_API_TOKEN={OTHER_TOKEN}\nJIRA_PROJECT=FP\n"
-        ),
-    );
-    put(
-        &store,
-        "FP_1P.env",
-        &format!(
-            "JIRA_URL=https://fp.example.net\nJIRA_EMAIL=me@example.com\nJIRA_API_TOKEN={OTHER_TOKEN}\nJIRA_PROJECT=FPP\nMAX_TURNS=10\n"
-        ),
-    );
-    (tmp, store)
-}
-
-fn every_repos_values(store: &Store) -> BTreeMap<String, BTreeMap<String, String>> {
-    store
-        .names()
-        .into_iter()
-        .map(|n| {
-            let (name, values) = store.values(&n).unwrap().unwrap();
-            let set: BTreeMap<String, String> =
-                values.into_iter().filter(|(_, v)| !v.is_empty()).collect();
-            (name, set)
-        })
-        .collect()
-}
-
-#[test]
-fn grouping_keeps_every_repos_values_and_moves_what_they_share_up() {
-    let (tmp, store) = flat_store();
-    let before = every_repos_values(&store);
-
-    let plan = store.grouping_plan(None).unwrap();
-    assert!(plan.needed);
-    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
-    let suggested: Vec<(&str, &str)> = plan
-        .repos
-        .iter()
-        .map(|r| (r.name.as_str(), r.suggested.as_str()))
-        .collect();
-    assert_eq!(
-        suggested,
-        [
-            ("Chill_Backend", "Chill"),
-            ("Chill_Frontend", "Chill"),
-            ("FP_1P", "FP"),
-            ("FP_BAU", "FP")
-        ]
-    );
-    let mut to_logins = plan.to_logins.clone();
-    to_logins.sort();
-    assert_eq!(to_logins, ["FIGMA_TOKEN", "JIRA_API_TOKEN", "JIRA_EMAIL"]);
-    let chill = plan.clients.iter().find(|c| c.name == "Chill").unwrap();
-    assert!(!chill.exists);
-    assert_eq!(chill.repos, ["Chill_Backend", "Chill_Frontend"]);
-    assert_eq!(chill.shared_by_repos, ["CLAUDE_ACCOUNT", "JIRA_URL"]);
-    assert_eq!(chill.from_shared, ["MAX_TURNS"]);
-    let fp_1p = plan.repos.iter().find(|r| r.name == "FP_1P").unwrap();
-    // FP's token differs from the logins', so it moves to the client as an override.
-    assert_eq!(fp_1p.to_logins, ["JIRA_EMAIL"]);
-    assert_eq!(fp_1p.to_client, ["JIRA_API_TOKEN", "JIRA_URL"]);
-    // The plan holds key names only.
-    let json = serde_json::to_string(&plan).unwrap();
-    assert!(!json.contains(TOKEN) && !json.contains(OTHER_TOKEN));
-    // Nothing was written.
-    assert!(!store.dir.join("Chill").exists());
-
-    // A stale plan is refused.
-    let choices: Vec<GroupChoice> = plan
-        .repos
-        .iter()
-        .map(|r| GroupChoice {
-            repo: r.name.clone(),
-            client: r.suggested.clone(),
-        })
-        .collect();
-    let trash = tmp.path().join("bin");
-    assert!(matches!(
-        store.apply_grouping(&choices, "stale", bin(&trash)),
-        Err(ClientsError::Conflict(_))
-    ));
-
-    let result = store
-        .apply_grouping(&choices, &plan.fingerprint, bin(&trash))
-        .unwrap();
-    assert_eq!(result.created, ["Chill", "FP"]);
-    assert_eq!(result.repos, 4);
-    assert_eq!(result.trashed.len(), 5);
-    assert!(!store.grouping_needed());
-    assert!(!store.dir.join(SHARED_FILE).exists());
-    assert!(!store.dir.join("FP_BAU.env").exists());
-    assert_eq!(
-        every_repos_values(&store),
-        before,
-        "every repo's values are unchanged"
-    );
-
-    // What's where now.
-    let read = |rel: &str| fs::read_to_string(store.dir.join(rel)).unwrap();
-    let logins = read(LOGINS_FILE);
-    assert!(logins.contains("JIRA_EMAIL='me@example.com'"), "{logins}");
-    assert!(logins.contains("FIGMA_TOKEN="));
-    assert!(!logins.contains("MAX_TURNS"));
-    let chill = read("Chill/client.env");
-    assert!(
-        chill.contains("JIRA_URL='https://chill.example.net'"),
-        "{chill}"
-    );
-    assert!(chill.contains("CLAUDE_ACCOUNT='work'"));
-    assert!(chill.contains("MAX_TURNS='40'"));
-    assert!(!chill.contains("JIRA_API_TOKEN"));
-    let backend = read("Chill/Chill_Backend.env");
-    assert_eq!(
-        backend,
-        "# Chill's backend\nJIRA_PROJECT=CB\nREPO_DIR=/src/chill-be\n"
-    );
-    assert!(read("Chill/Chill_Frontend.env").ends_with("# kept\nNOTE=fe\n"));
-    let fp = read("FP/client.env");
-    assert!(
-        fp.contains(&format!("JIRA_API_TOKEN='{OTHER_TOKEN}'")),
-        "{fp}"
-    );
-    assert!(read("FP/FP_1P.env").contains("MAX_TURNS=10"));
-    for rel in ["Chill", "FP"] {
-        assert_eq!(mode(&store.dir.join(rel)), 0o700);
-        assert_eq!(mode(&store.dir.join(rel).join(CLIENT_FILE)), 0o600);
-    }
-    assert_eq!(mode(&store.dir.join("FP/FP_BAU.env")), 0o600);
-    // The trash got the flat files.
-    assert_eq!(fs::read_dir(&trash).unwrap().count(), 5);
-}
-
-#[test]
-fn grouping_writes_nothing_when_a_repo_would_change() {
-    let (tmp, store) = flat_store();
-    // An existing FP client sets something the flat repos don't have.
-    put(&store, "fp/client.env", "SANDBOX_DOMAINS=example.org\n");
-    let plan = store.grouping_plan(None).unwrap();
-    // The suggestion takes the store's spelling.
-    assert!(plan.repos.iter().any(|r| r.client == "fp"));
-    assert!(
-        plan.problems.iter().any(|p| p.contains("SANDBOX_DOMAINS")),
-        "{:?}",
-        plan.problems
-    );
-    let choices: Vec<GroupChoice> = plan
-        .repos
-        .iter()
-        .map(|r| GroupChoice {
-            repo: r.name.clone(),
-            client: r.client.clone(),
-        })
-        .collect();
-    let before: Vec<_> = fs::read_dir(&store.dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    let err = store
-        .apply_grouping(&choices, &plan.fingerprint, bin(&tmp.path().join("bin")))
-        .unwrap_err();
-    assert!(err.to_string().contains("SANDBOX_DOMAINS"), "{err}");
-    let after: Vec<_> = fs::read_dir(&store.dir)
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    assert_eq!(before.len(), after.len());
-    assert!(!store.dir.join(LOGINS_FILE).exists());
-
-    // Every flat repo needs a client, and the names must be allowed.
-    let some = &choices[..1];
-    let err = store
-        .apply_grouping(some, &plan.fingerprint, bin(&tmp.path().join("bin")))
-        .unwrap_err();
-    assert!(err.to_string().contains("Choose a client for"), "{err}");
-    let bad = store
-        .grouping_plan(Some(&[GroupChoice {
-            repo: "FP_BAU".into(),
-            client: "shared".into(),
-        }]))
-        .unwrap();
-    assert!(bad.problems.iter().any(|p| p.contains("store's own names")));
-}
-
-#[test]
-fn grouping_puts_back_what_a_client_would_otherwise_change() {
-    let (tmp, store) = store();
-    // logins.env already has a different token from shared.env's, and the
-    // repo doesn't set its own: it must keep the logins' one.
-    put(
-        &store,
-        SHARED_FILE,
-        &format!("JIRA_API_TOKEN={TOKEN}\nX=1\n"),
-    );
-    put(
-        &store,
-        LOGINS_FILE,
-        &format!("JIRA_API_TOKEN={OTHER_TOKEN}\nX=2\n"),
-    );
-    put(
-        &store,
-        "Solo.env",
-        "JIRA_PROJECT=S\nJIRA_URL=https://solo.example.net\n",
-    );
-    let before = every_repos_values(&store);
-    let plan = store.grouping_plan(None).unwrap();
-    assert!(plan.problems.is_empty(), "{:?}", plan.problems);
-    assert!(plan.to_logins.is_empty());
-    let solo = &plan.repos[0];
-    assert_eq!(solo.client, "Solo");
-    // One repo: only the client-level keys move up.
-    assert_eq!(solo.to_client, ["JIRA_URL"]);
-    let choices = [GroupChoice {
-        repo: "solo".into(),
-        client: "Solo".into(),
-    }];
-    store
-        .apply_grouping(&choices, &plan.fingerprint, bin(&tmp.path().join("bin")))
-        .unwrap();
-    assert_eq!(every_repos_values(&store), before);
-    let client = fs::read_to_string(store.dir.join("Solo/client.env")).unwrap();
-    assert!(
-        !client.contains("X="),
-        "logins.env's X wins, so it isn't copied: {client}"
-    );
-}
-
-#[test]
-fn import_waits_for_grouping() {
-    let (_tmp, store) = flat_store();
-    let err = import::plan(&store, &[]).unwrap_err();
-    assert!(
-        err.to_string()
-            .contains("Group your repos into clients first")
-    );
 }
 
 // ---- import ----
@@ -1019,6 +798,14 @@ fn finds_the_tools_files_from_the_manifests_once_each() {
 fn import_merges_by_name_and_shows_conflicts_as_hints_only() {
     let t = tools();
     let before = snapshot(&t);
+    // Phase 16's flat files left in the store don't stop an import, and
+    // aren't read, changed or moved by it.
+    put(
+        &t.store,
+        "shared.env",
+        "MAX_TURNS=99\nJIRA_EMAIL=old@example.com\n",
+    );
+    put(&t.store, "Acme_Web.env", "JIRA_PROJECT=FLATPROJ\n");
     let plan = import::plan(&t.store, &files(&t)).unwrap();
     let json = serde_json::to_string(&plan).unwrap();
     assert!(
@@ -1073,7 +860,8 @@ fn import_merges_by_name_and_shows_conflicts_as_hints_only() {
     assert_eq!(email.options[0].from.len(), 3);
 
     // Nothing was written yet, and nothing in the tools ever is.
-    assert!(!t.store.dir.exists());
+    assert!(t.store.client_names().is_empty());
+    assert!(!t.store.dir.join(LOGINS_FILE).exists());
     assert_eq!(snapshot(&t), before);
 
     // Every conflict needs a pick.
@@ -1091,7 +879,10 @@ fn import_merges_by_name_and_shows_conflicts_as_hints_only() {
     );
     let bogus = choose(&[("JIRA_API_TOKEN", "s99"), ("REPO_DIR", "s0")]);
     assert!(import::apply(&t.store, &files(&t), &plan.version, &[bogus]).is_err());
-    assert!(!t.store.dir.exists(), "a refused import writes nothing");
+    assert!(
+        t.store.client_names().is_empty() && !t.store.dir.join(LOGINS_FILE).exists(),
+        "a refused import writes nothing"
+    );
 
     let picks = choose(&[
         ("JIRA_API_TOKEN", &token.options[1].id),
@@ -1129,6 +920,18 @@ fn import_merges_by_name_and_shows_conflicts_as_hints_only() {
     // Beta wasn't chosen.
     assert_eq!(t.store.names(), ["Acme_Web"]);
     assert_eq!(snapshot(&t), before, "the tools' files are untouched");
+    assert_eq!(
+        fs::read_to_string(t.store.dir.join("shared.env")).unwrap(),
+        "MAX_TURNS=99\nJIRA_EMAIL=old@example.com\n"
+    );
+    assert_eq!(
+        fs::read_to_string(t.store.dir.join("Acme_Web.env")).unwrap(),
+        "JIRA_PROJECT=FLATPROJ\n"
+    );
+    assert_eq!(
+        t.store.list().unwrap().stray_files,
+        ["Acme_Web.env", "shared.env"]
+    );
 
     // The plan is out of date now.
     let err = import::apply(&t.store, &files(&t), &plan.version, &[]).unwrap_err();

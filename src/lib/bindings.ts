@@ -17,8 +17,8 @@ export const commands = {
 	listProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("list_projects")),
 	rescanProjects: () => typedError<Project_Serialize[], AppError>(__TAURI_INVOKE("rescan_projects")),
 	/**
-	 *  Every client with its repos, the flat repos left to group, and whether
-	 *  each service's login is set; nothing secret.
+	 *  Every client with its repos, Phase 16's flat files left over (names only),
+	 *  and whether each service's login is set; nothing secret.
 	 */
 	listClients: () => typedError<ClientList_Serialize, AppError>(__TAURI_INVOKE("list_clients")),
 	/**  Your logins (`logins.env`), secrets as hints only. */
@@ -50,16 +50,6 @@ export const commands = {
 	moveRepo: (name: string, client: string) => typedError<ClientView_Serialize, AppError>(__TAURI_INVOKE("move_repo", { name, client })),
 	/**  Moves a repo's file to the Trash. */
 	deleteRepo: (name: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_repo", { name })),
-	/**
-	 *  What grouping Phase 16's flat files into clients would do, with the
-	 *  clients chosen so far (`None`: the ones the names suggest). Changes nothing.
-	 */
-	groupingPlan: (choices: GroupChoice[] | null) => typedError<GroupingPlan, AppError>(__TAURI_INVOKE("grouping_plan", { choices })),
-	/**
-	 *  Groups the flat files into the chosen clients, if nothing changed since
-	 *  the plan, and moves Phase 16's files to the Trash.
-	 */
-	groupClients: (fingerprint: string, choices: GroupChoice[]) => typedError<GroupingResult, AppError>(__TAURI_INVOKE("group_clients", { fingerprint, choices })),
 	/**  What importing from the tools' files would do. Reads them, changes nothing. */
 	clientImportPlan: () => typedError<ImportPlan_Serialize, AppError>(__TAURI_INVOKE("client_import_plan")),
 	/**  Imports the chosen repos, with the sides picked where files disagree. */
@@ -1491,10 +1481,12 @@ export type ClientList = ClientList_Serialize | ClientList_Deserialize;
 
 export type ClientList_Deserialize = {
 	clients: ClientSummary_Deserialize[],
-	/**  Repos in Phase 16's flat layout, with no client yet. */
-	legacy: RepoSummary_Deserialize[],
-	/**  Phase 16's flat files are still there: the user should group them. */
-	groupingNeeded: boolean,
+	/**
+	 *  Phase 16's flat files still in the store's folder (`shared.env`,
+	 *  `<NAME>.env`), by file name only. DevSpace never reads them, so the
+	 *  user should move each into a client by hand.
+	 */
+	strayFiles: string[],
 	/**  Each service's login (Jira, Confluence, Figma, Slack): set or missing. */
 	logins: ServiceLogin[],
 	displayDir: string,
@@ -1502,10 +1494,12 @@ export type ClientList_Deserialize = {
 
 export type ClientList_Serialize = {
 	clients: ClientSummary_Serialize[],
-	/**  Repos in Phase 16's flat layout, with no client yet. */
-	legacy: RepoSummary_Serialize[],
-	/**  Phase 16's flat files are still there: the user should group them. */
-	groupingNeeded: boolean,
+	/**
+	 *  Phase 16's flat files still in the store's folder (`shared.env`,
+	 *  `<NAME>.env`), by file name only. DevSpace never reads them, so the
+	 *  user should move each into a client by hand.
+	 */
+	strayFiles: string[],
 	/**  Each service's login (Jira, Confluence, Figma, Slack): set or missing. */
 	logins: ServiceLogin[],
 	displayDir: string,
@@ -1531,8 +1525,8 @@ export type ClientOption = ClientOption_Serialize | ClientOption_Deserialize;
 export type ClientOption_Deserialize = {
 	name: string,
 	/**
-	 *  The client, e.g. `Chill` for `Chill_Backend`; `None` when it has none
-	 *  (Phase 16's flat files, or a tool's own client files).
+	 *  The client, e.g. `Chill` for `Chill_Backend`; `None` for a tool's own
+	 *  client files.
 	 */
 	group?: string | null,
 };
@@ -1541,8 +1535,8 @@ export type ClientOption_Deserialize = {
 export type ClientOption_Serialize = {
 	name: string,
 	/**
-	 *  The client, e.g. `Chill` for `Chill_Backend`; `None` when it has none
-	 *  (Phase 16's flat files, or a tool's own client files).
+	 *  The client, e.g. `Chill` for `Chill_Backend`; `None` for a tool's own
+	 *  client files.
 	 */
 	group: string | null,
 };
@@ -1916,7 +1910,7 @@ export type ConnectorSettings_Deserialize = {
 	/**  The repos it's connected to. */
 	repos: RepoConnector_Deserialize[],
 	/**  The repos it isn't connected to, to add it to one. */
-	otherRepos: RepoRef_Deserialize[],
+	otherRepos: RepoRef[],
 };
 
 /**  One service on Settings › Connectors. */
@@ -1939,7 +1933,7 @@ export type ConnectorSettings_Serialize = {
 	/**  The repos it's connected to. */
 	repos: RepoConnector_Serialize[],
 	/**  The repos it isn't connected to, to add it to one. */
-	otherRepos: RepoRef_Serialize[],
+	otherRepos: RepoRef[],
 };
 
 /**  Whether a connector has what it reads with: booleans and key names only. */
@@ -2238,62 +2232,6 @@ export type Gate_Serialize = {
 	condition: Condition | null,
 };
 
-/**  The client the user chose for a flat repo. */
-export type GroupChoice = {
-	repo: string,
-	client: string,
-};
-
-/**  One client the grouping writes. Key names only. */
-export type GroupingClient = {
-	name: string,
-	/**  Already in the store. */
-	exists: boolean,
-	/**  Its repos after grouping (those already in it, too). */
-	repos: string[],
-	/**  Keys its repos all had, kept once here. */
-	sharedByRepos: string[],
-	/**  `shared.env`'s other keys it takes, since it doesn't set them. */
-	fromShared: string[],
-};
-
-export type GroupingPlan = {
-	/**  Whether there's anything to group. */
-	needed: boolean,
-	/**  Changes when any file in the store does, so grouping applies what was shown. */
-	fingerprint: string,
-	repos: GroupingRepo[],
-	clients: GroupingClient[],
-	/**  Login keys `shared.env` gives `logins.env`. */
-	toLogins: string[],
-	/**  Why it can't be applied as chosen, if it can't. */
-	problems: string[],
-};
-
-/**  One flat repo in the plan. Key names only, never values. */
-export type GroupingRepo = {
-	name: string,
-	/**  The client its name suggests (`Chill_Backend` → `Chill`). */
-	suggested: string,
-	/**  The client it goes into with the choices given (else the suggestion). */
-	client: string,
-	/**  Keys that leave its file for its client's `client.env`. */
-	toClient: string[],
-	/**  Login keys dropped from its file because `logins.env` has the same value. */
-	toLogins: string[],
-	/**  Keys it keeps as its own. */
-	keeps: string[],
-};
-
-export type GroupingResult = {
-	/**  Clients made by the grouping. */
-	created: string[],
-	/**  How many repos went into clients. */
-	repos: number,
-	/**  Where Phase 16's files went in the Trash. */
-	trashed: string[],
-};
-
 export type Guardrail = {
 	label: string,
 	detail: string,
@@ -2485,7 +2423,10 @@ export type ImportSource_Deserialize = {
 	id: string,
 	/**  The file, with the home folder as `~`. */
 	label: string,
-	/**  The client it's for as the file spells it; `None` for shared settings. */
+	/**
+	 *  The client it's for as the file spells it; `None` for a plain file
+	 *  (`env`, `.env`).
+	 */
 	client?: string | null,
 	keys: number,
 };
@@ -2494,7 +2435,10 @@ export type ImportSource_Serialize = {
 	id: string,
 	/**  The file, with the home folder as `~`. */
 	label: string,
-	/**  The client it's for as the file spells it; `None` for shared settings. */
+	/**
+	 *  The client it's for as the file spells it; `None` for a plain file
+	 *  (`env`, `.env`).
+	 */
 	client: string | null,
 	keys: number,
 };
@@ -3941,7 +3885,7 @@ export type RepoConnector = RepoConnector_Serialize | RepoConnector_Deserialize;
  */
 export type RepoConnector_Deserialize = {
 	repo: string,
-	client?: string | null,
+	client: string,
 	ready: boolean,
 	missing: string[],
 	keys: KeySource_Deserialize[],
@@ -3953,25 +3897,16 @@ export type RepoConnector_Deserialize = {
  */
 export type RepoConnector_Serialize = {
 	repo: string,
-	client: string | null,
+	client: string,
 	ready: boolean,
 	missing: string[],
 	keys: KeySource_Serialize[],
 };
 
 /**  A repo, with its client. */
-export type RepoRef = RepoRef_Serialize | RepoRef_Deserialize;
-
-/**  A repo, with its client. */
-export type RepoRef_Deserialize = {
+export type RepoRef = {
 	repo: string,
-	client?: string | null,
-};
-
-/**  A repo, with its client. */
-export type RepoRef_Serialize = {
-	repo: string,
-	client: string | null,
+	client: string,
 };
 
 /**  One repo in a list. Only settings that aren't secret are shown. */
@@ -3980,8 +3915,8 @@ export type RepoSummary = RepoSummary_Serialize | RepoSummary_Deserialize;
 /**  One repo in a list. Only settings that aren't secret are shown. */
 export type RepoSummary_Deserialize = {
 	name: string,
-	/**  The client it belongs to; `None` for a repo in Phase 16's flat layout. */
-	client?: string | null,
+	/**  The client it belongs to. */
+	client: string,
 	jiraProject?: string | null,
 	/**  `REPO_DIR`, with the home folder as `~`. */
 	repo?: string | null,
@@ -3992,8 +3927,8 @@ export type RepoSummary_Deserialize = {
 /**  One repo in a list. Only settings that aren't secret are shown. */
 export type RepoSummary_Serialize = {
 	name: string,
-	/**  The client it belongs to; `None` for a repo in Phase 16's flat layout. */
-	client: string | null,
+	/**  The client it belongs to. */
+	client: string,
 	jiraProject: string | null,
 	/**  `REPO_DIR`, with the home folder as `~`. */
 	repo: string | null,
@@ -4779,8 +4714,8 @@ export type Tool_Deserialize = {
 	/**
 	 *  Variables to take from DevSpace's clients (Settings › Clients) at run
 	 *  time, e.g. `["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"]`: each is
-	 *  set from the shared settings, then from the run's client when the tool
-	 *  has a `client` param and that client is in DevSpace's clients. Only
+	 *  set from your logins, then from the run's client when the tool has a
+	 *  `client` param and that client is in DevSpace's clients. Only
 	 *  keys with a value there are set, so the tool's own `.env` still
 	 *  applies to the rest. Values are read by the runner when the run starts:
 	 *  they never reach the database, the app's window or a schedule's plist,
@@ -4838,8 +4773,8 @@ export type Tool_Serialize = {
 	/**
 	 *  Variables to take from DevSpace's clients (Settings › Clients) at run
 	 *  time, e.g. `["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"]`: each is
-	 *  set from the shared settings, then from the run's client when the tool
-	 *  has a `client` param and that client is in DevSpace's clients. Only
+	 *  set from your logins, then from the run's client when the tool has a
+	 *  `client` param and that client is in DevSpace's clients. Only
 	 *  keys with a value there are set, so the tool's own `.env` still
 	 *  applies to the rest. Values are read by the runner when the run starts:
 	 *  they never reach the database, the app's window or a schedule's plist,
@@ -4898,9 +4833,7 @@ export type ValueSource =
 /**  Its client's `client.env`. */
 "client" | 
 /**  `logins.env`. */
-"logins" | 
-/**  Phase 16's `shared.env`, until the store is grouped. */
-"shared";
+"logins";
 
 /**  One version, as the Agent tab lists it. */
 export type Version = {
@@ -4924,9 +4857,7 @@ export type VersionRuns = {
 } & Version;
 
 /**  Which of the store's files a view is of. */
-export type ViewKind = "logins" | "client" | "repo" | 
-/**  A repo in Phase 16's flat layout, not yet grouped into a client. */
-"legacy";
+export type ViewKind = "logins" | "client" | "repo";
 
 export type WaitingPull = WaitingPull_Serialize | WaitingPull_Deserialize;
 
@@ -4994,8 +4925,8 @@ export type WaitingRepo = WaitingRepo_Serialize | WaitingRepo_Deserialize;
 export type WaitingRepo_Deserialize = {
 	/**  The repo's name in DevSpace's clients: what a run's `client` takes. */
 	repo: string,
-	/**  The client it's grouped under; `null` for a flat file. */
-	client?: string | null,
+	/**  The client it's in. */
+	client: string,
 	/**  `owner/name` on GitHub. */
 	slug: string,
 	/**  Newest update first. */
@@ -5011,8 +4942,8 @@ export type WaitingRepo_Deserialize = {
 export type WaitingRepo_Serialize = {
 	/**  The repo's name in DevSpace's clients: what a run's `client` takes. */
 	repo: string,
-	/**  The client it's grouped under; `null` for a flat file. */
-	client: string | null,
+	/**  The client it's in. */
+	client: string,
 	/**  `owner/name` on GitHub. */
 	slug: string,
 	/**  Newest update first. */

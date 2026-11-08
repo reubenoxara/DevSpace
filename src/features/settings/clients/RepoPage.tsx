@@ -24,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast-store";
 import type { ClientView } from "@/lib/ipc";
 import { ConfirmDialog, NameDialog } from "./dialogs";
-import { GROUP_PATH, clientPath, repoPath, sameName } from "./names";
+import { clientPath, repoPath, sameName } from "./names";
 import { useClients, useDeleteRepo, useMoveRepo, useRenameRepo, useRepo } from "./queries";
 import { RepoConnectors } from "./RepoConnectors";
 import { SettingsForm } from "./SettingsForm";
@@ -81,12 +81,7 @@ function RepoBody({ view, onReload }: { view: ClientView; onReload: () => void }
             In <Link to={clientPath(client)}>{client}</Link>. Its own values win over {client}'s and
             your logins.
           </>
-        ) : (
-          <>
-            Not in a client yet. <Link to={GROUP_PATH}>Group your repos into clients</Link> to share
-            what they have in common.
-          </>
-        )
+        ) : undefined
       }
       actions={
         <>
@@ -225,7 +220,7 @@ function RenameRepoDialog({
           {
             onSuccess: (renamed) => {
               onOpenChange(false);
-              navigate(repoPath(renamed.client ?? view.client, renamed.name ?? to), {
+              navigate(repoPath(renamed.client ?? view.client ?? "", renamed.name ?? to), {
                 replace: true,
               });
             },

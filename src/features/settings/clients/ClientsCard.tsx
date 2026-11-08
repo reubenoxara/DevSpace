@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Download, FolderTree, Plus, Users } from "lucide-react";
+import { Download, FileWarning, Plus, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,7 +17,7 @@ import {
 import { toast } from "@/components/ui/toast-store";
 import type { ClientSummary, RepoSummary } from "@/lib/ipc";
 import { NameDialog } from "./dialogs";
-import { GROUP_PATH, clientPath, repoPath } from "./names";
+import { clientPath, repoPath } from "./names";
 import { useClients, useNewClient } from "./queries";
 
 /** Settings › Clients: each client with its repos, owned by DevSpace. */
@@ -56,8 +56,8 @@ export function ClientsCard() {
           <p className="text-sm text-error">Couldn't read the clients: {clients.error.message}</p>
         ) : (
           <>
-            {data?.groupingNeeded && <GroupingBanner />}
-            {data && data.clients.length + data.legacy.length > 0 ? (
+            {data && data.strayFiles.length > 0 && <StrayFilesWarning files={data.strayFiles} />}
+            {data && data.clients.length > 0 ? (
               <Table aria-label="Clients">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
@@ -72,18 +72,6 @@ export function ClientsCard() {
                   {data.clients.map((c) => (
                     <ClientRows key={c.name} client={c} />
                   ))}
-                  {data.legacy.length > 0 && (
-                    <>
-                      <TableRow className="hover:bg-transparent">
-                        <TableCell colSpan={5} className="text-xs text-fg-muted">
-                          Not in a client yet
-                        </TableCell>
-                      </TableRow>
-                      {data.legacy.map((r) => (
-                        <RepoRow key={r.name} repo={r} />
-                      ))}
-                    </>
-                  )}
                 </TableBody>
               </Table>
             ) : (
@@ -102,21 +90,37 @@ export function ClientsCard() {
   );
 }
 
-/** Shown until Phase 16's flat files are grouped into clients. */
-function GroupingBanner() {
+/**
+ * Phase 16's flat files (`shared.env`, `<NAME>.env`) beside the client folders,
+ * from a store that was never grouped. DevSpace never reads, moves or deletes
+ * them, so it names them for the user to move by hand.
+ */
+function StrayFilesWarning({ files }: { files: string[] }) {
   return (
     <div
       role="status"
-      className="flex items-center gap-3 rounded-sm border border-warning/40 bg-warning/5 px-3 py-2 text-sm"
+      aria-label="Files DevSpace doesn't read"
+      className="flex items-start gap-3 rounded-sm border border-warning/40 bg-warning/5 px-3 py-2 text-sm"
     >
-      <FolderTree className="size-4 shrink-0 text-warning" strokeWidth={1.5} />
-      <span className="flex-1 text-fg-muted">
-        Your repos are still in the old flat layout. Group them into clients, so what they share is
-        kept once.
-      </span>
-      <Button asChild size="sm">
-        <Link to={GROUP_PATH}>Group into clients</Link>
-      </Button>
+      <FileWarning className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.5} />
+      <div className="flex flex-col gap-1 text-fg-muted">
+        <span>
+          DevSpace doesn't read{" "}
+          {files.map((f, i) => (
+            <span key={f}>
+              {i > 0 && ", "}
+              <code className="font-mono text-fg">{f}</code>
+            </span>
+          ))}
+          : {files.length === 1 ? "it's" : "they're"} in the old flat layout, from before clients
+          had folders.
+        </span>
+        <span>
+          Move each repo's file into its client's folder by hand (and put shared.env's logins in
+          Settings › Connectors), or open them in an older DevSpace to group them. DevSpace never
+          moves or deletes them.
+        </span>
+      </div>
     </div>
   );
 }
@@ -144,17 +148,17 @@ function ClientRows({ client: c }: { client: ClientSummary }) {
         <TableCell />
       </TableRow>
       {c.repos.map((r) => (
-        <RepoRow key={r.name} repo={r} nested />
+        <RepoRow key={r.name} repo={r} />
       ))}
     </>
   );
 }
 
-function RepoRow({ repo: r, nested = false }: { repo: RepoSummary; nested?: boolean }) {
+function RepoRow({ repo: r }: { repo: RepoSummary }) {
   const ready = r.connectors.filter((x) => x.connected);
   return (
     <TableRow>
-      <TableCell className={nested ? "pl-8" : undefined}>
+      <TableCell className="pl-8">
         <Link
           to={repoPath(r.client, r.name)}
           className="focus-ring rounded-sm font-mono text-fg hover:underline"

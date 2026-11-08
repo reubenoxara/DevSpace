@@ -550,17 +550,13 @@ mod tests {
         let store = f.root.join("clients");
         fs::create_dir_all(&store).unwrap();
         fs::write(
-            store.join("shared.env"),
+            store.join("logins.env"),
             "JIRA_EMAIL=me@example.com\nJIRA_API_TOKEN='tok-shared-0123456'\nFIGMA_TOKEN=\nNOT_ASKED=nope-123456\n",
         )
         .unwrap();
-        fs::write(
-            store.join("Acme.env"),
-            "SLACK_TOKEN='xoxb-only-in-acme-99'\n",
-        )
-        .unwrap();
-        // The grouped layout's subfolders and Claude accounts are masked too.
+        // Clients' and repos' files and Claude accounts are masked too.
         for (rel, text) in [
+            ("Acme/Acme_Api.env", "SLACK_TOKEN='xoxb-only-in-acme-99'\n"),
             ("Chill/client.env", "FIGMA_TOKEN='fig-in-a-client-77'\n"),
             (
                 "Chill/Chill_Web.env",

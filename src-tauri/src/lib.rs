@@ -51,8 +51,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::clients::rename_repo,
             commands::clients::move_repo,
             commands::clients::delete_repo,
-            commands::clients::grouping_plan,
-            commands::clients::group_clients,
             commands::clients::client_import_plan,
             commands::clients::import_clients,
             commands::clients::connector_settings,

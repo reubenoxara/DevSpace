@@ -775,7 +775,7 @@ mod tests {
         fs::create_dir_all(store.dir.join("Chill")).unwrap();
         fs::write(store.dir.join("Chill/client.env"), "CLAUDE_ACCOUNT=work\n").unwrap();
         fs::write(store.dir.join("Chill/Chill_Web.env"), "JIRA_PROJECT=CW\n").unwrap();
-        fs::write(store.dir.join("FP_BAU.env"), "CLAUDE_ACCOUNT=WORK\n").unwrap();
+        fs::write(store.dir.join("Chill/FP_BAU.env"), "CLAUDE_ACCOUNT=WORK\n").unwrap();
         let view = store
             .read_account("work", &BTreeMap::new(), "2026-12-01")
             .unwrap();

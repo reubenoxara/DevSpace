@@ -76,9 +76,6 @@ import type {
   ClaudeAccount,
   ClaudeAccountList,
   AccountChanges,
-  GroupChoice,
-  GroupingPlan,
-  GroupingResult,
   ImportChoice,
   ImportPlan,
   ImportResult,
@@ -245,8 +242,6 @@ export const ipc = {
   renameRepo: vi.fn<(name: string, to: string) => Promise<ClientView>>(),
   moveRepo: vi.fn<(name: string, client: string) => Promise<ClientView>>(),
   deleteRepo: vi.fn<(name: string) => Promise<null>>(),
-  groupingPlan: vi.fn<(choices: GroupChoice[] | null) => Promise<GroupingPlan>>(),
-  groupClients: vi.fn<(fingerprint: string, choices: GroupChoice[]) => Promise<GroupingResult>>(),
   clientImportPlan: vi.fn<() => Promise<ImportPlan>>(),
   importClients: vi.fn<(version: string, choices: ImportChoice[]) => Promise<ImportResult>>(),
   connectorSettings: vi.fn<() => Promise<ConnectorSettings[]>>(),
@@ -499,8 +494,7 @@ export function resetIpc() {
   ipc.saveTool.mockReset();
   ipc.listClients.mockReset().mockResolvedValue({
     clients: [],
-    legacy: [],
-    groupingNeeded: false,
+    strayFiles: [],
     logins: [],
     displayDir: "~/Library/Application Support/DevSpace/clients",
   });
@@ -517,8 +511,6 @@ export function resetIpc() {
   ipc.renameRepo.mockReset();
   ipc.moveRepo.mockReset();
   ipc.deleteRepo.mockReset().mockResolvedValue(null);
-  ipc.groupingPlan.mockReset();
-  ipc.groupClients.mockReset();
   ipc.clientImportPlan.mockReset();
   ipc.importClients.mockReset();
   ipc.connectorSettings.mockReset().mockResolvedValue([]);

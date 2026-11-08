@@ -6,8 +6,8 @@
 //! `logins.env` and their other keys to the clients the import makes.
 //!
 //! A repo already in the store keeps its client; a new one goes into the
-//! client its name suggests (`Chill_Backend` → `Chill`), made if missing. A
-//! store still in Phase 16's flat layout is grouped first.
+//! client its name suggests (`Chill_Backend` → `Chill`), made if missing.
+//! Nothing is written outside `logins.env` and the clients' folders.
 //!
 //! Where files disagree on a key, the plan shows each side (secrets as hints
 //! only) with the files it comes from, and the user picks a side by its id:
@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::{
-    CLIENT_GROUPS, ClientsError, ClientsResult, GROUPS, LOGIN_KEYS, REPO_GROUPS, Store, is_secret,
-    overlay, suggest_client, template, valid_name, values_of,
+    CLIENT_GROUPS, ClientsError, ClientsResult, LOGIN_GROUPS, LOGIN_KEYS, REPO_GROUPS, Store,
+    is_secret, overlay, suggest_client, template, valid_name, values_of,
 };
 use crate::config::{self, secret_hint};
 use crate::envfile;
@@ -84,7 +84,8 @@ pub struct ImportSource {
     pub id: String,
     /// The file, with the home folder as `~`.
     pub label: String,
-    /// The client it's for as the file spells it; `None` for shared settings.
+    /// The client it's for as the file spells it; `None` for a plain file
+    /// (`env`, `.env`).
     pub client: Option<String>,
     pub keys: u32,
 }
@@ -246,11 +247,14 @@ fn fingerprint(files: &[SourceFile], store: &Store) -> String {
     format!("{:016x}", h.finish())
 }
 
-/// Known keys in their groups' order, then the rest as they first appear.
+/// Known keys in their groups' order (a client's, the logins', then a
+/// repo's), then the rest as they first appear.
 fn order_keys(keys: &mut [String]) {
     let rank = |k: &str| {
-        GROUPS
+        CLIENT_GROUPS
             .iter()
+            .chain(LOGIN_GROUPS)
+            .chain(REPO_GROUPS)
             .flat_map(|(_, _, keys)| keys.iter())
             .position(|(known, _)| *known == k)
             .unwrap_or(usize::MAX)
@@ -262,12 +266,6 @@ fn work_out(
     store: &Store,
     files: &[SourceFile],
 ) -> ClientsResult<(String, Vec<Read>, Vec<TargetData>)> {
-    if store.grouping_needed() {
-        return Err(ClientsError::Invalid(
-            "Group your repos into clients first: DevSpace's clients are still in the old flat layout."
-                .into(),
-        ));
-    }
     let version = fingerprint(files, store);
     let reads = read_sources(files)?;
 
@@ -328,7 +326,7 @@ fn work_out(
             .map(|n| format!("`{n}` can't be a repo's name in DevSpace: rename the file first."));
         let (client, new_client) = match (&name, &in_store) {
             (None, _) => (None, false),
-            (Some(_), Some(entry)) => (entry.client.clone(), false),
+            (Some(_), Some(entry)) => (Some(entry.client.clone()), false),
             (Some(n), None) => {
                 let suggested = suggest_client(n);
                 match store.find_client(&suggested) {

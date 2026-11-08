@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { FileInput, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,6 @@ import {
   type ImportTarget,
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
-import { GROUP_PATH } from "./names";
 import { useImportClients, useImportPlan } from "./queries";
 
 /** A target's key in the page's state: its name, or the plain files. */
@@ -42,14 +41,7 @@ export function ImportClientsPage() {
       {plan.isPending ? (
         <Skeleton className="h-64 w-full" />
       ) : plan.error ? (
-        <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-error">Couldn't read the tools' files: {plan.error.message}</p>
-          {plan.error.message.startsWith("Group your repos") && (
-            <Button asChild size="sm">
-              <Link to={GROUP_PATH}>Group into clients</Link>
-            </Button>
-          )}
-        </div>
+        <p className="text-sm text-error">Couldn't read the tools' files: {plan.error.message}</p>
       ) : (
         <ImportForm key={plan.data.version} plan={plan.data} onReload={() => void plan.refetch()} />
       )}

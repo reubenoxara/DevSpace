@@ -57,8 +57,8 @@ pub struct WaitingPulls {
 pub struct WaitingRepo {
     /// The repo's name in DevSpace's clients: what a run's `client` takes.
     pub repo: String,
-    /// The client it's grouped under; `null` for a flat file.
-    pub client: Option<String>,
+    /// The client it's in.
+    pub client: String,
     /// `owner/name` on GitHub.
     pub slug: String,
     /// Newest update first.
@@ -232,7 +232,7 @@ impl WaitingPullsCache {
 /// A repo of DevSpace's clients with a GitHub repository to read.
 struct Target {
     repo: String,
-    client: Option<String>,
+    client: String,
     dir: PathBuf,
     project: Option<String>,
 }
@@ -592,11 +592,11 @@ mod tests {
         )
         .unwrap();
         fs::write(clients.join("Acme/Beta.env"), repo_env(&beta, "BE")).unwrap();
-        fs::write(clients.join("Gitlab.env"), repo_env(&gitlab, "GL")).unwrap();
-        fs::write(clients.join("Bare.env"), repo_env(&bare, "BA")).unwrap();
-        fs::write(clients.join("NoDir.env"), "JIRA_PROJECT=ND\n").unwrap();
+        fs::write(clients.join("Acme/Gitlab.env"), repo_env(&gitlab, "GL")).unwrap();
+        fs::write(clients.join("Acme/Bare.env"), repo_env(&bare, "BA")).unwrap();
+        fs::write(clients.join("Acme/NoDir.env"), "JIRA_PROJECT=ND\n").unwrap();
         fs::write(
-            clients.join("Missing.env"),
+            clients.join("Acme/Missing.env"),
             format!("REPO_DIR={}\n", root.join("nowhere").display()),
         )
         .unwrap();
@@ -689,7 +689,7 @@ esac
         assert_eq!(lists("acme/broken"), 1, "{:?}", w.calls());
 
         let alpha = &got.repos[0];
-        assert_eq!(alpha.client.as_deref(), Some("Acme"));
+        assert_eq!(alpha.client, "Acme");
         assert_eq!(alpha.error, None);
         let numbers: Vec<u32> = alpha.pulls.iter().map(|p| p.number).collect();
         assert_eq!(numbers, [3, 9, 7], "newest update first");

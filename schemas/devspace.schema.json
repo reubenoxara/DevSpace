@@ -415,7 +415,7 @@
           }
         },
         "envFromClients": {
-          "description": "Variables to take from DevSpace's clients (Settings › Clients) at run\ntime, e.g. `[\"JIRA_EMAIL\", \"JIRA_API_TOKEN\", \"FIGMA_TOKEN\"]`: each is\nset from the shared settings, then from the run's client when the tool\nhas a `client` param and that client is in DevSpace's clients. Only\nkeys with a value there are set, so the tool's own `.env` still\napplies to the rest. Values are read by the runner when the run starts:\nthey never reach the database, the app's window or a schedule's plist,\nand secret ones are masked in the run's output. Env inputs and\n`setEnv` win over them.",
+          "description": "Variables to take from DevSpace's clients (Settings › Clients) at run\ntime, e.g. `[\"JIRA_EMAIL\", \"JIRA_API_TOKEN\", \"FIGMA_TOKEN\"]`: each is\nset from your logins, then from the run's client when the tool has a\n`client` param and that client is in DevSpace's clients. Only\nkeys with a value there are set, so the tool's own `.env` still\napplies to the rest. Values are read by the runner when the run starts:\nthey never reach the database, the app's window or a schedule's plist,\nand secret ones are masked in the run's output. Env inputs and\n`setEnv` win over them.",
           "type": "array",
           "default": [],
           "items": {

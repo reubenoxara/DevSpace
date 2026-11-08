@@ -1148,12 +1148,12 @@ Tasks:
   - outputs, worktrees and agent logs globs that only the old tools write
   - any pipeline, schedule or test set that names a removed tool. Schedules and pipelines that do are listed for the user first, never changed silently
 - [ ] Decide whether a manifest tool can still be `kind: agent`. The proposal is no: every agent is a runner agent, and the field goes or is refused by validation
-- [ ] The flat client layout removed:
+- [x] The flat client layout removed:
   - `clients::grouping` (`grouping.rs`), the Group page (`/settings/clients/group`, `GroupingPage.tsx`) and its commands and bindings
   - reading flat `<NAME>.env` files as repos with no client, and `shared.env` under `logins.env`, in the store, the views, `Client::load` and `envFromClients`
   - Import's refusal until the flat files are grouped, and anything in Settings › Clients that shows or explains them
   - `shared` as a reserved name stays reserved, so an old name can't come back with another meaning
-- [ ] A store that still has flat files at start-up (another Mac, or a restored backup) isn't read silently as something else: Settings › Clients names the files and says to move them into a client by hand or restore an older DevSpace to group them. They are never deleted or moved by DevSpace
+- [x] A store that still has flat files at start-up (another Mac, or a restored backup) isn't read silently as something else: Settings › Clients names the files and says to move them into a client by hand or restore an older DevSpace to group them. They are never deleted or moved by DevSpace
 - [ ] Services removed, after `review-ui` leaves code-review's manifest:
   - `src-tauri/src/services/`, its commands, bindings and capabilities, its start-up clean-up of `services/` records and its stop on quit (`RunEvent::Exit`)
   - the service page (`/tools/<project>/services/<id>`), the Scripts page's services list and `src/features/services/`
@@ -1173,6 +1173,14 @@ Tasks:
 - DevSpace reads nothing in jira-pickup's or code-review's `clients/`, `env` or `accounts/`.
 - The clients store has one layout, client folders with their repos, and no code reads flat client files.
 - DevSpace starts no services, and its CSP allows no frames.
+
+Built (2026-11-08), the flat client files:
+
+- **Removed**: `clients::grouping` with `grouping_plan` and `group_clients`, the Group page and its route, queries and mocks; `SHARED_FILE`, `ValueSource::Shared`, `ViewKind::Legacy`, Phase 16's `GROUPS`, `legacy_repos`, `grouping_needed` and `ClientList.legacy`; the logins page's shared settings under it; Import's refusal and its Group button; a repo page's "Not in a client yet"; and the `/settings/clients/shared` redirect to Connectors. The store now lists repos only in clients' folders, so `Client::load`, `envFromClients`, connections, Claude accounts' "used by", the pickers, the waiting PRs and every run's masking read only `logins.env` and the clients' folders. Import already wrote `logins.env` and client folders only; it now orders keys by the client's, the logins' and the repo's groups.
+- **Decided: a repo always has a client**, so `client` is a plain string, not optional, on the store's repos, `RepoSummary`, the Connectors page's repos (`RepoConnector`, `RepoRef`) and the Code review App's `WaitingRepo`. A connector's client settings always go on the client, never on the repo.
+- **Stray files**: `Store::stray_files` names every `*.env` in the store's own folder other than `logins.env` (so `shared.env` too; hidden files aside), by file name only, as `ClientList.strayFiles`; they're never opened, moved or deleted. Settings › Clients shows a warning above the clients naming them and saying to move each repo's file into its client's folder by hand (and `shared.env`'s logins into Settings › Connectors), or open them in an older DevSpace to group them; it offers no button. Decided: they're not masked in runs' output either, since nothing reads them, so no run gets their values; the folder stays on every agent's deny list.
+- `shared` stays reserved. `AGENTS.md`'s Config and secrets and Layout say so; its other Phase 24 items are left for those tasks.
+- Tests: Rust for a store with only grouped clients (no stray files), flat files reported without being read (not repos, not in any view, the run environment, the connector settings or the masked files, byte for byte the same after listing, connecting and a repo of the same name made in a client), Import working beside them and leaving them alone, `Client::load` not finding a flat file's repo and `shared.env` giving it nothing, and the pickers not offering them; the other tests moved off the flat layout. Vitest for the warning and the list without it.
 
 ### Later, maybe: running target code in a container sandbox
 

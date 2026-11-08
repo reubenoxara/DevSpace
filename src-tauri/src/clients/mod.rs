@@ -6,14 +6,14 @@
 //!   <Client>/client.env     what a client's repos share (its Jira site, …)
 //!   <Client>/<REPO>.env     one repo's own settings
 //!   claude-accounts/*.env   Claude accounts
-//!   <NAME>.env, shared.env  Phase 16's flat layout, until the user groups it
 //! ```
 //!
 //! A repo's values are `logins.env`, then its client's `client.env`, then its
 //! own file; a later non-empty value wins, and an empty one never hides an
-//! earlier one. Until the user groups them (`grouping`), Phase 16's flat
-//! files keep working: a flat `<NAME>.env` is a repo with no client, and
-//! `shared.env` plays the part of `logins.env` (under it, when both exist).
+//! earlier one. Every repo is in a client's folder. Phase 16's flat files
+//! (`<NAME>.env` and `shared.env` beside `logins.env`, from a store that was
+//! never grouped) are never read, moved or deleted: the list names them
+//! (`stray_files`) so the user can move them into a client by hand.
 //!
 //! A repo's name is what runs, schedules and the manifests' `client` params
 //! store, so it's unique across the store ignoring case, and "client" in
@@ -32,7 +32,6 @@
 
 pub mod accounts;
 pub mod connections;
-pub mod grouping;
 pub mod import;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,12 +55,11 @@ pub const DIR_NAME: &str = "clients";
 pub const LOGINS_FILE: &str = "logins.env";
 /// A client's own settings, in its folder.
 pub const CLIENT_FILE: &str = "client.env";
-/// Phase 16's shared settings, until the user groups the store.
-pub const SHARED_FILE: &str = "shared.env";
 /// Claude accounts' folder.
 pub const ACCOUNTS_DIR: &str = "claude-accounts";
 /// Names no client, repo or account can have, ignoring case: they name the
-/// store's own files and folders.
+/// store's own files and folders. `shared` named Phase 16's shared settings
+/// and stays reserved, so an old name can't come back meaning something else.
 pub const RESERVED: &[&str] = &["shared", "logins", "claude-accounts", "client"];
 /// When the Sigrid token in `logins.env` was saved (YYYY-MM-DD): it lasts
 /// a year. Not secret-looking, so it's shown.
@@ -113,67 +111,6 @@ pub type Group = (
     &'static str,
     &'static [(&'static str, &'static str)],
 );
-
-/// Every setting DevSpace knows, grouped as Phase 16's flat files show them
-/// (a flat repo's page). Every other key is kept and shown under Other.
-pub const GROUPS: &[Group] = &[
-    (
-        "jira",
-        "Jira",
-        &[
-            ("JIRA_URL", "The site, e.g. https://acme.atlassian.net"),
-            ("JIRA_EMAIL", "The Atlassian account's email"),
-            ("JIRA_API_TOKEN", "An API token from id.atlassian.com"),
-            ("JIRA_PROJECT", "The project key, e.g. FP"),
-        ],
-    ),
-    (
-        "repository",
-        "Repository",
-        &[
-            ("REPO_DIR", "The client's clone, e.g. ~/Workspace/acme/web"),
-            (
-                "GIT_SSH_KEY",
-                "The SSH key file git uses for it, e.g. ~/.ssh/acme",
-            ),
-        ],
-    ),
-    (
-        "claude",
-        "Claude",
-        &[("CLAUDE_ACCOUNT", "The Claude account its agent runs use")],
-    ),
-    (
-        "sandbox",
-        "Sandbox",
-        &[
-            (
-                "EXTRA_TOOLS",
-                "More tools its agents may use, comma-separated",
-            ),
-            (
-                "SANDBOX_DOMAINS",
-                "More hosts its agents' commands may reach, comma-separated",
-            ),
-        ],
-    ),
-    (
-        "connectors",
-        "Connectors",
-        &[
-            (
-                "CONFLUENCE_URL",
-                "Confluence, when it isn't JIRA_URL with /wiki",
-            ),
-            ("FIGMA_TOKEN", "A Figma personal access token"),
-            ("SLACK_TOKEN", "A Slack app's token with read scopes only"),
-            (
-                "DATABASE_URL",
-                "Staging Postgres, for a user that can only read",
-            ),
-        ],
-    ),
-];
 
 /// The known keys of `logins.env`.
 pub const LOGIN_GROUPS: &[Group] = &[
@@ -378,8 +315,6 @@ pub enum ViewKind {
     Logins,
     Client,
     Repo,
-    /// A repo in Phase 16's flat layout, not yet grouped into a client.
-    Legacy,
 }
 
 impl ViewKind {
@@ -388,7 +323,6 @@ impl ViewKind {
             ViewKind::Logins => LOGIN_GROUPS,
             ViewKind::Client => CLIENT_GROUPS,
             ViewKind::Repo => REPO_GROUPS,
-            ViewKind::Legacy => GROUPS,
         }
     }
 }
@@ -423,8 +357,6 @@ pub enum ValueSource {
     Client,
     /// `logins.env`.
     Logins,
-    /// Phase 16's `shared.env`, until the store is grouped.
-    Shared,
 }
 
 /// A value a file gets from elsewhere (or, for a login, where it's set).
@@ -535,8 +467,8 @@ fn login_statuses(base: &BTreeMap<String, String>) -> Vec<ServiceLogin> {
 #[serde(rename_all = "camelCase")]
 pub struct RepoSummary {
     pub name: String,
-    /// The client it belongs to; `None` for a repo in Phase 16's flat layout.
-    pub client: Option<String>,
+    /// The client it belongs to.
+    pub client: String,
     pub jira_project: Option<String>,
     /// `REPO_DIR`, with the home folder as `~`.
     pub repo: Option<String>,
@@ -559,10 +491,10 @@ pub struct ClientSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ClientList {
     pub clients: Vec<ClientSummary>,
-    /// Repos in Phase 16's flat layout, with no client yet.
-    pub legacy: Vec<RepoSummary>,
-    /// Phase 16's flat files are still there: the user should group them.
-    pub grouping_needed: bool,
+    /// Phase 16's flat files still in the store's folder (`shared.env`,
+    /// `<NAME>.env`), by file name only. DevSpace never reads them, so the
+    /// user should move each into a client by hand.
+    pub stray_files: Vec<String>,
     /// Each service's login (Jira, Confluence, Figma, Slack): set or missing.
     pub logins: Vec<ServiceLogin>,
     pub display_dir: String,
@@ -597,8 +529,8 @@ pub struct ClientView {
 #[serde(rename_all = "camelCase")]
 pub struct ClientOption {
     pub name: String,
-    /// The client, e.g. `Chill` for `Chill_Backend`; `None` when it has none
-    /// (Phase 16's flat files, or a tool's own client files).
+    /// The client, e.g. `Chill` for `Chill_Backend`; `None` for a tool's own
+    /// client files.
     pub group: Option<String>,
 }
 
@@ -614,8 +546,7 @@ pub struct Store {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoEntry {
     pub name: String,
-    /// `None` for a flat (Phase 16) file.
-    pub client: Option<String>,
+    pub client: String,
     pub path: PathBuf,
 }
 
@@ -623,7 +554,7 @@ pub struct RepoEntry {
 #[derive(Debug, Clone)]
 pub struct Resolved {
     pub name: String,
-    pub client: Option<String>,
+    pub client: String,
     pub values: BTreeMap<String, (String, ValueSource)>,
 }
 
@@ -738,10 +669,6 @@ impl Store {
         }
     }
 
-    pub(crate) fn shared_path(&self) -> PathBuf {
-        self.dir.join(SHARED_FILE)
-    }
-
     pub(crate) fn logins_path(&self) -> PathBuf {
         self.dir.join(LOGINS_FILE)
     }
@@ -754,11 +681,8 @@ impl Store {
         self.client_dir(client).join(CLIENT_FILE)
     }
 
-    pub(crate) fn repo_path(&self, client: Option<&str>, repo: &str) -> PathBuf {
-        match client {
-            Some(c) => self.client_dir(c).join(format!("{repo}.env")),
-            None => self.dir.join(format!("{repo}.env")),
-        }
+    pub(crate) fn repo_path(&self, client: &str, repo: &str) -> PathBuf {
+        self.client_dir(client).join(format!("{repo}.env"))
     }
 
     pub(crate) fn ensure_dir(&self) -> ClientsResult<()> {
@@ -787,8 +711,8 @@ impl Store {
             .find(|n| n.eq_ignore_ascii_case(name))
     }
 
-    /// Every repo: each client's, then the flat ones. A name is listed once
-    /// ignoring case, a client's repo before a flat file of the same name.
+    /// Every repo, client by client. A name is listed once ignoring case,
+    /// the first client's (sorted ignoring case) winning.
     pub fn repos(&self) -> Vec<RepoEntry> {
         let mut out: Vec<RepoEntry> = Vec::new();
         let mut push = |entry: RepoEntry| {
@@ -799,33 +723,30 @@ impl Store {
         for client in self.client_names() {
             for name in env_names(&self.client_dir(&client)) {
                 push(RepoEntry {
-                    path: self.repo_path(Some(&client), &name),
-                    client: Some(client.clone()),
+                    path: self.repo_path(&client, &name),
+                    client: client.clone(),
                     name,
                 });
             }
         }
-        for name in env_names(&self.dir) {
-            push(RepoEntry {
-                path: self.repo_path(None, &name),
-                client: None,
-                name,
-            });
-        }
         out
     }
 
-    /// Repos in Phase 16's flat layout.
-    pub fn legacy_repos(&self) -> Vec<RepoEntry> {
-        self.repos()
+    /// Phase 16's flat files left in the store's own folder: `shared.env`
+    /// and every other `*.env` beside `logins.env` (a store never grouped,
+    /// from another Mac or a backup). Names only: they're never opened,
+    /// moved or deleted, so the user can move them into a client by hand.
+    pub fn stray_files(&self) -> Vec<String> {
+        let mut out: Vec<String> = fs::read_dir(&self.dir)
             .into_iter()
-            .filter(|r| r.client.is_none())
-            .collect()
-    }
-
-    /// Whether Phase 16's flat files are still there to group.
-    pub fn grouping_needed(&self) -> bool {
-        is_regular_file(&self.shared_path()) || !self.legacy_repos().is_empty()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.ends_with(".env") && !n.starts_with('.') && n != LOGINS_FILE)
+            .collect();
+        out.sort_by_key(|n| n.to_lowercase());
+        out
     }
 
     /// Every repo's name, sorted ignoring case.
@@ -855,21 +776,19 @@ impl Store {
             .into_iter()
             .map(|r| ClientOption {
                 name: r.name,
-                group: r.client,
+                group: Some(r.client),
             })
             .collect();
         out.sort_by_key(|o| o.name.to_lowercase());
         out
     }
 
-    /// Every env file in the store (logins, shared, clients, repos, Claude
-    /// accounts), whose secret values every run's output masks.
+    /// Every env file in the store (logins, clients, repos, Claude accounts),
+    /// whose secret values every run's output masks.
     pub fn files(&self) -> Vec<PathBuf> {
         let mut files = Vec::new();
-        for path in [self.logins_path(), self.shared_path()] {
-            if is_regular_file(&path) {
-                files.push(path);
-            }
+        if is_regular_file(&self.logins_path()) {
+            files.push(self.logins_path());
         }
         for client in self.client_names() {
             let path = self.client_file(&client);
@@ -905,15 +824,9 @@ impl Store {
         Ok(values_of(&Self::read_file(path)?))
     }
 
-    /// What every repo starts from, with where each value comes from:
-    /// Phase 16's `shared.env`, then `logins.env`.
+    /// What every repo starts from: the logins, each marked as from there.
     fn base_sourced(&self) -> ClientsResult<BTreeMap<String, (String, ValueSource)>> {
         let mut out = BTreeMap::new();
-        overlay_sourced(
-            &mut out,
-            Self::read_values(&self.shared_path())?,
-            ValueSource::Shared,
-        );
         overlay_sourced(
             &mut out,
             Self::read_values(&self.logins_path())?,
@@ -922,8 +835,7 @@ impl Store {
         Ok(out)
     }
 
-    /// The logins every repo gets (with Phase 16's shared settings under
-    /// them, until the store is grouped), by key.
+    /// The logins every repo gets, by key.
     pub fn logins_values(&self) -> ClientsResult<BTreeMap<String, String>> {
         Ok(plain(&self.base_sourced()?))
     }
@@ -935,13 +847,11 @@ impl Store {
             return Ok(None);
         };
         let mut values = self.base_sourced()?;
-        if let Some(client) = &entry.client {
-            overlay_sourced(
-                &mut values,
-                Self::read_values(&self.client_file(client))?,
-                ValueSource::Client,
-            );
-        }
+        overlay_sourced(
+            &mut values,
+            Self::read_values(&self.client_file(&entry.client))?,
+            ValueSource::Client,
+        );
         overlay_sourced(
             &mut values,
             Self::read_values(&entry.path)?,
@@ -991,7 +901,7 @@ impl Store {
     fn client_repos(&self, client: &str) -> ClientsResult<Vec<RepoSummary>> {
         self.repos()
             .iter()
-            .filter(|r| r.client.as_deref() == Some(client))
+            .filter(|r| r.client == client)
             .map(|r| self.summary(r))
             .collect()
     }
@@ -1007,15 +917,9 @@ impl Store {
                 name,
             });
         }
-        let legacy = self
-            .legacy_repos()
-            .iter()
-            .map(|r| self.summary(r))
-            .collect::<ClientsResult<Vec<_>>>()?;
         Ok(ClientList {
             clients,
-            legacy,
-            grouping_needed: self.grouping_needed(),
+            stray_files: self.stray_files(),
             logins: login_statuses(&self.logins_values()?),
             display_dir: tilde(&self.dir),
         })
@@ -1033,7 +937,7 @@ impl Store {
     ) -> ClientsResult<ClientView> {
         let file = Self::read_file(path)?;
         let own = values_of(&file);
-        let repo = matches!(kind, ViewKind::Repo | ViewKind::Legacy);
+        let repo = kind == ViewKind::Repo;
         let connected = match &name {
             Some(n) if repo => self.connected(n)?,
             _ => None,
@@ -1071,17 +975,14 @@ impl Store {
         })
     }
 
-    /// `logins.env`'s page, with Phase 16's shared settings under it.
+    /// `logins.env`'s page.
     pub fn read_logins(&self) -> ClientsResult<ClientView> {
-        let shared = Self::read_values(&self.shared_path())?;
-        let mut under = BTreeMap::new();
-        overlay_sourced(&mut under, shared, ValueSource::Shared);
         self.view(
             ViewKind::Logins,
             None,
             None,
             &self.logins_path(),
-            under,
+            BTreeMap::new(),
             Vec::new(),
         )
     }
@@ -1109,21 +1010,15 @@ impl Store {
             .find_repo(name)
             .ok_or_else(|| ClientsError::NotFound(format!("{name} repo")))?;
         let mut under = self.base_sourced()?;
-        if let Some(client) = &entry.client {
-            overlay_sourced(
-                &mut under,
-                Self::read_values(&self.client_file(client))?,
-                ValueSource::Client,
-            );
-        }
-        let kind = match entry.client {
-            Some(_) => ViewKind::Repo,
-            None => ViewKind::Legacy,
-        };
+        overlay_sourced(
+            &mut under,
+            Self::read_values(&self.client_file(&entry.client))?,
+            ValueSource::Client,
+        );
         self.view(
-            kind,
+            ViewKind::Repo,
             Some(entry.name.clone()),
-            entry.client.clone(),
+            Some(entry.client.clone()),
             &entry.path,
             under,
             Vec::new(),
@@ -1260,7 +1155,7 @@ impl Store {
             .find_client(client)
             .ok_or_else(|| ClientsError::NotFound(format!("{client} client")))?;
         self.check_new_repo(name)?;
-        let path = self.repo_path(Some(&client), name);
+        let path = self.repo_path(&client, name);
         if fs::symlink_metadata(&path).is_ok() {
             return Err(ClientsError::Invalid(format!(
                 "{} is in the way.",
@@ -1328,12 +1223,12 @@ impl Store {
                 "There's already a {other} repo."
             )));
         }
-        rename_via_tmp(&entry.path, &self.repo_path(entry.client.as_deref(), to))?;
+        rename_via_tmp(&entry.path, &self.repo_path(&entry.client, to))?;
         self.read_repo(to)
     }
 
-    /// Moves a repo's file into another client's folder (a flat one into a
-    /// client, too). Its values then build on that client's.
+    /// Moves a repo's file into another client's folder. Its values then
+    /// build on that client's.
     pub fn move_repo(&self, name: &str, client: &str) -> ClientsResult<ClientView> {
         let entry = self
             .find_repo(name)
@@ -1341,7 +1236,7 @@ impl Store {
         let client = self
             .find_client(client)
             .ok_or_else(|| ClientsError::NotFound(format!("{client} client")))?;
-        if entry.client.as_deref() == Some(client.as_str()) {
+        if entry.client == client {
             return self.read_repo(&entry.name);
         }
         if fs::symlink_metadata(&entry.path)?.file_type().is_symlink() {
@@ -1350,7 +1245,7 @@ impl Store {
                 tilde(&entry.path)
             )));
         }
-        let to = self.repo_path(Some(&client), &entry.name);
+        let to = self.repo_path(&client, &entry.name);
         if fs::symlink_metadata(&to).is_ok() {
             return Err(ClientsError::Invalid(format!(
                 "{} is in the way.",
@@ -1403,7 +1298,6 @@ impl Store {
     pub(crate) fn fingerprint_into(&self, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         let mut files = self.files();
-        files.push(self.shared_path());
         files.push(self.logins_path());
         for f in files {
             f.hash(h);

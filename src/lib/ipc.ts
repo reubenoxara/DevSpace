@@ -127,11 +127,6 @@ import {
   type ServiceLogin,
   type ValueSource,
   type ViewKind,
-  type GroupChoice,
-  type GroupingPlan,
-  type GroupingRepo,
-  type GroupingClient,
-  type GroupingResult,
   type ConnectorStatus_Serialize,
   type KeyGroup_Serialize,
   type KnownKey,
@@ -199,7 +194,7 @@ export const ipc = {
   saveJsonConfig: (projectId: string, fileId: string, version: string, text: string) =>
     unwrap(commands.saveJsonConfig(projectId, fileId, version, text)),
 
-  /** DevSpace's clients with their repos, flat repos left to group, and which logins are set. */
+  /** DevSpace's clients with their repos, Phase 16's flat files left over (names only), and which logins are set. */
   listClients: () => unwrap(commands.listClients()),
   /** Your logins (`logins.env`); secrets as a hint at most. */
   readLogins: () => unwrap(commands.readLogins()),
@@ -225,11 +220,6 @@ export const ipc = {
   moveRepo: (name: string, client: string) => unwrap(commands.moveRepo(name, client)),
   /** Moves the repo's file to the Trash. */
   deleteRepo: (name: string) => unwrap(commands.deleteRepo(name)),
-  /** What grouping the flat files would do (`null`: the suggested clients); changes nothing. */
-  groupingPlan: (choices: GroupChoice[] | null) => unwrap(commands.groupingPlan(choices)),
-  /** Fails with `conflict` when the store changed since the plan. */
-  groupClients: (fingerprint: string, choices: GroupChoice[]) =>
-    unwrap(commands.groupClients(fingerprint, choices)),
   /** What importing from the tools' files would do; reads them, changes nothing. */
   clientImportPlan: () => unwrap(commands.clientImportPlan()),
   /** Picks are option ids, never values. Fails with `conflict` when a file changed. */
@@ -567,16 +557,7 @@ export type { ModelChoice };
 export type AccountChanges = AccountChanges_Deserialize;
 export type RepoConnector = RepoConnector_Serialize;
 export type KeySource = KeySource_Serialize;
-export type {
-  ServiceLogin,
-  ValueSource,
-  ViewKind,
-  GroupChoice,
-  GroupingPlan,
-  GroupingRepo,
-  GroupingClient,
-  GroupingResult,
-};
+export type { ServiceLogin, ValueSource, ViewKind };
 export type ImportPlan = ImportPlan_Serialize;
 export type ImportTarget = ImportTarget_Serialize;
 export type ImportKey = ImportKey_Serialize;

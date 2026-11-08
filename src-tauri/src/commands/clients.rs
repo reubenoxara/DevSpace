@@ -9,7 +9,6 @@ use tauri_specta::Event;
 use crate::agents::Service;
 use crate::agents::connectors::ConnectorSettings;
 use crate::agents::run::Client;
-use crate::clients::grouping::{GroupChoice, GroupingPlan, GroupingResult};
 use crate::clients::import::{self, ImportChoice, ImportPlan, ImportResult};
 use crate::clients::{ClientList, ClientView, Store};
 use crate::config::EnvChange;
@@ -31,8 +30,8 @@ pub(super) fn rescan(app: &AppHandle) {
     }
 }
 
-/// Every client with its repos, the flat repos left to group, and whether
-/// each service's login is set; nothing secret.
+/// Every client with its repos, Phase 16's flat files left over (names only),
+/// and whether each service's login is set; nothing secret.
 #[tauri::command]
 #[specta::specta]
 pub fn list_clients(app: AppHandle) -> AppResult<ClientList> {
@@ -188,28 +187,6 @@ pub fn delete_repo(app: AppHandle, name: String) -> AppResult<()> {
     store(&app).delete_repo(&name, crate::trash::move_to_trash)?;
     rescan(&app);
     Ok(())
-}
-
-/// What grouping Phase 16's flat files into clients would do, with the
-/// clients chosen so far (`None`: the ones the names suggest). Changes nothing.
-#[tauri::command]
-#[specta::specta]
-pub fn grouping_plan(app: AppHandle, choices: Option<Vec<GroupChoice>>) -> AppResult<GroupingPlan> {
-    Ok(store(&app).grouping_plan(choices.as_deref())?)
-}
-
-/// Groups the flat files into the chosen clients, if nothing changed since
-/// the plan, and moves Phase 16's files to the Trash.
-#[tauri::command]
-#[specta::specta]
-pub fn group_clients(
-    app: AppHandle,
-    fingerprint: String,
-    choices: Vec<GroupChoice>,
-) -> AppResult<GroupingResult> {
-    let result = store(&app).apply_grouping(&choices, &fingerprint, crate::trash::move_to_trash)?;
-    rescan(&app);
-    Ok(result)
 }
 
 /// What importing from the tools' files would do. Reads them, changes nothing.

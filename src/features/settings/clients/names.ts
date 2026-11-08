@@ -24,17 +24,15 @@ export function accountNameProblem(name: string): string | null {
   return clientNameProblem(name);
 }
 
-/** A client's page, or a repo's in Phase 16's flat layout (which has no client yet). */
+/** A client's page. */
 export function clientPath(name: string) {
   return `/settings/clients/${encodeURIComponent(name)}`;
 }
 
 /** A repo's page under its client. */
-export function repoPath(client: string | null | undefined, repo: string) {
-  return client ? `${clientPath(client)}/${encodeURIComponent(repo)}` : clientPath(repo);
+export function repoPath(client: string, repo: string) {
+  return `${clientPath(client)}/${encodeURIComponent(repo)}`;
 }
-
-export const GROUP_PATH = "/settings/clients/group";
 
 export const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -45,8 +43,6 @@ export function sourceLabel(v: Pick<SourcedVar, "from" | "fromName">): string {
       return `From ${v.fromName ?? "the client"}`;
     case "logins":
       return "From Logins";
-    case "shared":
-      return "From the shared settings";
     case "repo":
       return "Its own";
     default:
