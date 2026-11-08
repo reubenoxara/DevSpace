@@ -3,7 +3,6 @@ import {
   ipc,
   type ConnectorServiceId,
   type EnvChange,
-  type GroupChoice,
   type ImportChoice,
   type ViewKind,
 } from "@/lib/ipc";
@@ -16,7 +15,6 @@ export const clientKeys = {
   list: ["clients", "list"] as const,
   client: (name: string) => ["clients", "client", name] as const,
   repo: (name: string) => ["clients", "repo", name] as const,
-  grouping: (choices: GroupChoice[] | null) => ["clients", "grouping", choices] as const,
   importPlan: ["clients", "importPlan"] as const,
   connectors: ["clients", "connectors"] as const,
 };
@@ -126,26 +124,6 @@ export function useMoveRepo() {
 export function useDeleteRepo() {
   const refresh = useRefreshClients();
   return useMutation({ mutationFn: (name: string) => ipc.deleteRepo(name), onSuccess: refresh });
-}
-
-/** What grouping would do with these choices (`null`: the suggested clients). Key names only. */
-export function useGroupingPlan(choices: GroupChoice[] | null) {
-  return useQuery({
-    queryKey: clientKeys.grouping(choices),
-    queryFn: () => ipc.groupingPlan(choices),
-    refetchOnWindowFocus: false,
-    // Keep showing the last preview while the next one is read.
-    placeholderData: (previous) => previous,
-  });
-}
-
-export function useGroupClients() {
-  const refresh = useRefreshClients();
-  return useMutation({
-    mutationFn: (a: { fingerprint: string; choices: GroupChoice[] }) =>
-      ipc.groupClients(a.fingerprint, a.choices),
-    onSuccess: refresh,
-  });
 }
 
 export function useImportPlan() {

@@ -23,7 +23,6 @@ import { SessionCrumb, SessionPage } from "@/features/agents/SessionPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ClientCrumb, ClientRoute } from "@/features/settings/clients/ClientPage";
 import { RepoCrumb, RepoRoute } from "@/features/settings/clients/RepoPage";
-import { GroupingPage } from "@/features/settings/clients/GroupingPage";
 import { ImportClientsPage } from "@/features/settings/clients/ImportClientsPage";
 import { ConnectorsPage } from "@/features/settings/connectors/ConnectorsCard";
 import { ConnectorCrumb, ConnectorPage } from "@/features/settings/connectors/ConnectorPage";
@@ -118,14 +117,6 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <SettingsPage /> },
           {
-            path: "clients/group",
-            element: <GroupingPage />,
-            handle: { crumb: "Group into clients" },
-          },
-          // Phase 16's shared settings: your logins are on Settings › Connectors now.
-          { path: "clients/shared", element: <Navigate to="/settings/connectors" replace /> },
-          {
-            // A client, or a repo in Phase 16's flat layout until it's grouped.
             path: "clients/:name",
             handle: { crumb: ClientCrumb },
             children: [

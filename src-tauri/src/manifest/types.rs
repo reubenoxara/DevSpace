@@ -108,8 +108,8 @@ pub struct Tool {
     pub set_env: BTreeMap<String, String>,
     /// Variables to take from DevSpace's clients (Settings › Clients) at run
     /// time, e.g. `["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"]`: each is
-    /// set from the shared settings, then from the run's client when the tool
-    /// has a `client` param and that client is in DevSpace's clients. Only
+    /// set from your logins, then from the run's client when the tool has a
+    /// `client` param and that client is in DevSpace's clients. Only
     /// keys with a value there are set, so the tool's own `.env` still
     /// applies to the rest. Values are read by the runner when the run starts:
     /// they never reach the database, the app's window or a schedule's plist,

@@ -21,7 +21,6 @@ import { ClientConnectors } from "./ClientConnectors";
 import { ConfirmDialog, NameDialog } from "./dialogs";
 import { clientPath, repoPath, sameName } from "./names";
 import { useClientView, useClients, useDeleteClient, useNewRepo, useRenameClient } from "./queries";
-import { RepoPage } from "./RepoPage";
 import { SettingsForm } from "./SettingsForm";
 
 /** The client named in the URL, as a crumb; a link when a repo's page is open under it. */
@@ -44,10 +43,7 @@ export function ClientCrumb() {
   );
 }
 
-/**
- * `/settings/clients/<name>`: a client's page, or a repo in Phase 16's flat
- * layout (which has no client yet) until it's grouped.
- */
+/** `/settings/clients/<name>`: a client's page. */
 export function ClientRoute() {
   const { name = "" } = useParams();
   const list = useClients();
@@ -60,8 +56,6 @@ export function ClientRoute() {
   }
   const data = list.data;
   if (data?.clients.some((c) => sameName(c.name, name))) return <ClientPage name={name} />;
-  const legacy = data?.legacy.find((r) => sameName(r.name, name));
-  if (legacy) return <RepoPage name={legacy.name} />;
   return (
     <Page title={name}>
       <EmptyState

@@ -181,8 +181,7 @@ impl Store {
     }
 
     /// Connects `service` to `name`, saving its settings: `repo` on the repo,
-    /// `client` on its client (on the repo itself when it has none). Only
-    /// the service's own keys are taken. `also` are more repos of the same
+    /// `client` on its client. Only the service's own keys are taken. `also` are more repos of the same
     /// client to connect, for a service with no settings of the repo's own.
     pub fn connect(
         &self,
@@ -219,10 +218,7 @@ impl Store {
             if found.name.eq_ignore_ascii_case(&entry.name) {
                 continue;
             }
-            if !repo_keys(service).is_empty()
-                || found.client.is_none()
-                || found.client != entry.client
-            {
+            if !repo_keys(service).is_empty() || found.client != entry.client {
                 return Err(ClientsError::Invalid(format!(
                     "{} can't be connected along with {}.",
                     found.name, entry.name
@@ -233,23 +229,16 @@ impl Store {
 
         // Settings first, then the connections, so a refused value connects
         // nothing.
-        match &entry.client {
-            Some(c) if !client.is_empty() => {
-                let path = self.client_file(c);
-                self.save_file(&path, c, &crate::config::version(&path), client)?;
-            }
-            _ => {}
+        if !client.is_empty() {
+            let path = self.client_file(&entry.client);
+            self.save_file(&path, &entry.client, &crate::config::version(&path), client)?;
         }
-        let mut own: Vec<EnvChange> = repo.to_vec();
-        if entry.client.is_none() {
-            own.extend(client.iter().cloned());
-        }
-        if !own.is_empty() {
+        if !repo.is_empty() {
             self.save_file(
                 &entry.path,
                 &entry.name,
                 &crate::config::version(&entry.path),
-                &own,
+                repo,
             )?;
         }
         for e in std::iter::once(&entry).chain(others.iter()) {

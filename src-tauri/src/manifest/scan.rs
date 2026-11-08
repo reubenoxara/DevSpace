@@ -519,9 +519,11 @@ mod tests {
         let root = dir.path();
         write(root, "tools/pickup/clients/Acme.env", "");
         write(root, "tools/pickup/clients/zeta.env", "");
-        write(root, "data/clients/ACME.env", "");
-        write(root, "data/clients/beta.env", "");
+        write(root, "data/clients/Old/ACME.env", "");
+        write(root, "data/clients/Old/beta.env", "");
+        // Phase 16's flat files are never offered.
         write(root, "data/clients/shared.env", "");
+        write(root, "data/clients/Stray.env", "");
         write(root, "data/clients/Gamma/client.env", "");
         write(root, "data/clients/Gamma/Gamma_Web.env", "");
         write(root, "data/clients/Zeta/ZETA.env", "");
@@ -563,8 +565,8 @@ mod tests {
         assert_eq!(
             options("agents"),
             [
-                ("Acme".to_string(), None),
-                ("beta".to_string(), None),
+                ("Acme".to_string(), Some("Old".to_string())),
+                ("beta".to_string(), Some("Old".to_string())),
                 ("Gamma_Web".to_string(), Some("Gamma".to_string())),
                 ("zeta".to_string(), Some("Zeta".to_string())),
             ]

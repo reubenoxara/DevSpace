@@ -1383,10 +1383,10 @@ fn keep_with_run(report: &Path, run_dir: &Path) -> Result<(), String> {
 /// Where a repo's settings in DevSpace's clients came from, for the run's
 /// output: `DevSpace's clients (Chill › Chill_Backend)`.
 fn store_source(resolved: &crate::clients::Resolved) -> String {
-    match &resolved.client {
-        Some(client) => format!("DevSpace's clients ({client} › {})", resolved.name),
-        None => format!("DevSpace's clients ({})", resolved.name),
-    }
+    format!(
+        "DevSpace's clients ({} › {})",
+        resolved.client, resolved.name
+    )
 }
 
 /// A client's settings: DevSpace's own (the logins, then the repo's client,
@@ -4863,24 +4863,39 @@ echo '{{"type":"agent_settled","aborted":false}}'"#,
         assert_eq!(c.home, pickup);
 
         // Once it's in DevSpace's clients, only those files are read.
-        fs::create_dir_all(&store.dir).unwrap();
-        fs::write(store.dir.join("shared.env"), "JIRA_EMAIL=me@example.com\n").unwrap();
-        fs::write(store.dir.join("ACME.env"), "JIRA_PROJECT=NEW\n").unwrap();
+        fs::create_dir_all(store.dir.join("Acme")).unwrap();
+        fs::write(store.dir.join("logins.env"), "JIRA_EMAIL=me@example.com\n").unwrap();
+        fs::write(store.dir.join("Acme/ACME.env"), "JIRA_PROJECT=NEW\n").unwrap();
         let c = Client::load_from(&store, &m, &root, "Acme").unwrap();
         assert_eq!(c.var("JIRA_PROJECT").unwrap(), "NEW");
         assert_eq!(c.var("JIRA_EMAIL").unwrap(), "me@example.com");
         assert!(c.account.is_none(), "the tool's env isn't read");
         assert!(c.repo_dir.is_none());
-        assert_eq!(c.source, "DevSpace's clients (ACME)");
+        assert_eq!(c.source, "DevSpace's clients (Acme › ACME)");
         assert_eq!(c.home, pickup, "Claude logins stay in the tool's folder");
 
         // A client only in DevSpace's clients.
-        fs::write(store.dir.join("Beta.env"), "JIRA_PROJECT=BE\n").unwrap();
+        fs::write(store.dir.join("Acme/Beta.env"), "JIRA_PROJECT=BE\n").unwrap();
         let c = Client::load_from(&store, &m, &root, "beta").unwrap();
         assert_eq!(c.var("JIRA_PROJECT").unwrap(), "BE");
         assert_eq!(c.home, pickup);
         let err = Client::load_from(&store, &m, &root, "nope").err().unwrap();
         assert!(err.contains("Settings › Clients"), "{err}");
+
+        // Phase 16's flat files are never read: a flat repo isn't found, and
+        // `shared.env` gives nothing to the repos that are.
+        fs::write(
+            store.dir.join("shared.env"),
+            "JIRA_EMAIL=old@example.com\nJIRA_API_TOKEN=tok-flat-fixture-1\n",
+        )
+        .unwrap();
+        fs::write(store.dir.join("Flat.env"), "JIRA_PROJECT=FLAT\n").unwrap();
+        let err = Client::load_from(&store, &m, &root, "flat").err().unwrap();
+        assert!(err.contains("No settings for client `flat`"), "{err}");
+        assert!(Client::from_store(&store, "Flat").is_err());
+        let c = Client::load_from(&store, &m, &root, "beta").unwrap();
+        assert_eq!(c.var("JIRA_EMAIL").unwrap(), "me@example.com");
+        assert!(c.var("JIRA_API_TOKEN").is_err());
         let c = Client::from_store(&store, "BETA").unwrap();
         assert_eq!(c.var("JIRA_EMAIL").unwrap(), "me@example.com");
 
@@ -4925,11 +4940,11 @@ echo '{{"type":"agent_settled","aborted":false}}'"#,
         let store = base.join("Application Support/DevSpace/clients");
         fs::create_dir_all(&store).unwrap();
         fs::write(
-            store.join("shared.env"),
+            store.join("logins.env"),
             "JIRA_API_TOKEN=tok-in-the-store-1\n",
         )
         .unwrap();
-        // And in the grouped layout's subfolders.
+        // And in clients' folders.
         fs::create_dir_all(store.join("Chill")).unwrap();
         fs::write(
             store.join("Chill/Chill_Backend.env"),
@@ -4990,7 +5005,7 @@ echo '{{"type":"agent_settled","aborted":false}}'"#,
             crate::agents::pi::extension(&profile_file, &deny, std::slice::from_ref(&work), &work);
         assert!(ext.contains(&format!("\"dir\":\"{dir}\"")), "{ext}");
         let re = Regex::new(&crate::agents::sandbox::path_regex(&dir)).unwrap();
-        assert!(re.is_match(&format!("{dir}/shared.env")));
+        assert!(re.is_match(&format!("{dir}/logins.env")));
         assert!(re.is_match(&format!("{dir}/Chill/Chill_Backend.env")));
         assert!(re.is_match(&format!("{dir}/Chill/client.env")));
         let profile =
@@ -5013,7 +5028,7 @@ echo '{{"type":"agent_settled","aborted":false}}'"#,
         let refused = cat(&config.join("work/.claude.json"));
         assert!(!refused.status.success());
         assert!(!String::from_utf8_lossy(&refused.stdout).contains("tok-in-a-config"));
-        let refused = cat(&store.join("shared.env"));
+        let refused = cat(&store.join("logins.env"));
         assert!(!refused.status.success());
         assert!(!String::from_utf8_lossy(&refused.stdout).contains("tok-in-the-store"));
         for file in ["Chill/Chill_Backend.env", "Chill/client.env"] {

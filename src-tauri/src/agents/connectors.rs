@@ -245,7 +245,7 @@ pub struct KeySource {
 #[serde(rename_all = "camelCase")]
 pub struct RepoConnector {
     pub repo: String,
-    pub client: Option<String>,
+    pub client: String,
     pub ready: bool,
     pub missing: Vec<String>,
     pub keys: Vec<KeySource>,
@@ -279,7 +279,7 @@ pub struct ConnectorSettings {
 #[serde(rename_all = "camelCase")]
 pub struct RepoRef {
     pub repo: String,
-    pub client: Option<String>,
+    pub client: String,
 }
 
 fn reads_of(service: Service) -> Vec<ReadInfo> {
@@ -312,23 +312,20 @@ pub fn settings(store: &Store) -> ClientsResult<Vec<ConnectorSettings>> {
             let (name, description, login) = about(service);
             let login_keys: Vec<SourcedVar> = login_keys(service)
                 .iter()
-                .map(|key| {
-                    let own = logins.vars.iter().find(|v| v.key == *key && !v.empty);
-                    let under = logins.inherited.iter().find(|v| v.var.key == *key);
-                    match (own, under) {
-                        (Some(v), _) => SourcedVar {
+                .map(
+                    |key| match logins.vars.iter().find(|v| v.key == *key && !v.empty) {
+                        Some(v) => SourcedVar {
                             var: v.clone(),
                             from: Some(ValueSource::Logins),
                             from_name: None,
                         },
-                        (None, Some(v)) => v.clone(),
-                        (None, None) => SourcedVar {
+                        None => SourcedVar {
                             var: crate::config::env_var(key, "", is_secret(key, ""), None),
                             from: None,
                             from_name: None,
                         },
-                    }
-                })
+                    },
+                )
                 .collect();
             ConnectorSettings {
                 id: service,
