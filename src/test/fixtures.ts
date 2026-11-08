@@ -104,7 +104,6 @@ export function makeManifest(overrides: Partial<Manifest> = {}): Manifest {
     clients: ["clients/*.env"],
     configFiles: [],
     outputs: [],
-    services: [],
     worktrees: null,
     agentLogs: null,
     agents: null,

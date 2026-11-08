@@ -99,14 +99,6 @@
       ],
       "default": null
     },
-    "services": {
-      "description": "Long-running processes with a web UI, such as a local review server.",
-      "type": "array",
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/Service"
-      }
-    },
     "tools": {
       "description": "The commands this project offers. At least one.",
       "type": "array",
@@ -367,91 +359,6 @@
         {
           "type": "string"
         }
-      ]
-    },
-    "Service": {
-      "type": "object",
-      "properties": {
-        "command": {
-          "description": "The program and its arguments, run without a shell.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "cwd": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "description": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        },
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "port": {
-          "description": "How DevSpace picks the port: it sets `env` to a free port from `default`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ServicePort"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "setEnv": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "default": {}
-        },
-        "urlPattern": {
-          "description": "Regex matched against the service's output to find the URL to open, for\nservers that print a link with a token. Without it, DevSpace opens\n`http://127.0.0.1:<port>/`.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "name",
-        "command"
-      ]
-    },
-    "ServicePort": {
-      "type": "object",
-      "properties": {
-        "default": {
-          "type": "integer",
-          "format": "uint16",
-          "maximum": 65535,
-          "minimum": 0
-        },
-        "env": {
-          "description": "Variable the service reads its port from, e.g. `PORT`.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "env",
-        "default"
       ]
     },
     "Tool": {

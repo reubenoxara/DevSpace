@@ -297,14 +297,6 @@ export const commands = {
 	removePlugin: (projectId: string, name: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("remove_plugin", { projectId, name })),
 	/**  A downloaded plugin's skill, sub-agent or command, with its files. */
 	pluginItem: (projectId: string, name: string, id: string) => typedError<PluginItemView_Serialize, AppError>(__TAURI_INVOKE("plugin_item", { projectId, name, id })),
-	/**  The project's services and whether each is running. */
-	listServices: (projectId: string) => typedError<ServiceInfo_Serialize[], AppError>(__TAURI_INVOKE("list_services", { projectId })),
-	startService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("start_service", { projectId, serviceId })),
-	stopService: (projectId: string, serviceId: string) => typedError<null, AppError>(__TAURI_INVOKE("stop_service", { projectId, serviceId })),
-	/**  Stops it, waits for it to end, and starts it again. */
-	restartService: (projectId: string, serviceId: string) => typedError<ServiceInfo_Serialize, AppError>(__TAURI_INVOKE("restart_service", { projectId, serviceId })),
-	/**  What the service has printed, secrets masked. */
-	serviceLog: (projectId: string, serviceId: string) => __TAURI_INVOKE<string>("service_log", { projectId, serviceId }),
 	/**  Every schedule, one tool's when both ids are given, or one pipeline's. */
 	listSchedules: (projectId: string | null, toolId: string | null, pipelineId: string | null) => typedError<ScheduleView_Serialize[], AppError>(__TAURI_INVOKE("list_schedules", { projectId, toolId, pipelineId })),
 	/**
@@ -443,7 +435,6 @@ export const commands = {
 export const events = {
 	navigate: makeEvent<Navigate, Navigate>("navigate"),
 	projectsChanged: makeEvent<ProjectsChanged, ProjectsChanged>("projects-changed"),
-	servicesChanged: makeEvent<ServicesChanged, ServicesChanged>("services-changed"),
 };
 
 /* Types */
@@ -2781,8 +2772,6 @@ export type Manifest_Deserialize = {
 	configFiles?: ConfigFile_Deserialize[],
 	/**  Files the tools produce, shown in the Outputs tab. */
 	outputs?: Output[],
-	/**  Long-running processes with a web UI, such as a local review server. */
-	services?: Service_Deserialize[],
 	/**
 	 *  The folders an agent keeps its git worktrees in, as one `*` in the last
 	 *  part of a path relative to `root`, e.g. `worktrees/*`. DevSpace only
@@ -2851,8 +2840,6 @@ export type Manifest_Serialize = {
 	configFiles: ConfigFile_Serialize[],
 	/**  Files the tools produce, shown in the Outputs tab. */
 	outputs: Output[],
-	/**  Long-running processes with a web UI, such as a local review server. */
-	services: Service_Serialize[],
 	/**
 	 *  The folders an agent keeps its git worktrees in, as one `*` in the last
 	 *  part of a path relative to `root`, e.g. `worktrees/*`. DevSpace only
@@ -4359,50 +4346,6 @@ export type Schedule_Serialize = {
 	pipeline: PipelineTarget_Serialize | null,
 };
 
-export type Service = Service_Serialize | Service_Deserialize;
-
-export type ServiceInfo = ServiceInfo_Serialize | ServiceInfo_Deserialize;
-
-export type ServiceInfo_Deserialize = {
-	id: string,
-	name: string,
-	description?: string | null,
-	status: ServiceStatus,
-	port?: number | null,
-	/**  The page to show, once known. */
-	url?: string | null,
-	/**  Seconds since 1970. */
-	startedAt?: number | null,
-	exitCode?: number | null,
-	error?: string | null,
-	/**
-	 *  Whether the page lets DevSpace show it in a frame: `None` until checked.
-	 *  Pages that send `frame-ancestors 'none'` or `X-Frame-Options: DENY`
-	 *  only open in the browser.
-	 */
-	embeddable?: boolean | null,
-};
-
-export type ServiceInfo_Serialize = {
-	id: string,
-	name: string,
-	description: string | null,
-	status: ServiceStatus,
-	port: number | null,
-	/**  The page to show, once known. */
-	url: string | null,
-	/**  Seconds since 1970. */
-	startedAt: number | null,
-	exitCode: number | null,
-	error: string | null,
-	/**
-	 *  Whether the page lets DevSpace show it in a frame: `None` until checked.
-	 *  Pages that send `frame-ancestors 'none'` or `X-Frame-Options: DENY`
-	 *  only open in the browser.
-	 */
-	embeddable: boolean | null,
-};
-
 /**  Whether the user's login to a service is set, by key name only. */
 export type ServiceLogin = {
 	service: ConnectorServiceId,
@@ -4411,61 +4354,6 @@ export type ServiceLogin = {
 	/**  Its login keys that have no value, e.g. `JIRA_API_TOKEN`. */
 	missing: string[],
 };
-
-export type ServicePort = {
-	/**  Variable the service reads its port from, e.g. `PORT`. */
-	env: string,
-	default: number,
-};
-
-export type ServiceStatus = 
-/**  Not started since DevSpace opened. */
-"idle" | 
-/**  Started; its port hasn't answered yet. */
-"starting" | "running" | 
-/**  Stopped from DevSpace. */
-"stopped" | 
-/**  Ended by itself, or never answered on its port. */
-"failed";
-
-export type Service_Deserialize = {
-	id: string,
-	name: string,
-	description?: string | null,
-	/**  The program and its arguments, run without a shell. */
-	command: string[],
-	cwd?: string | null,
-	/**  How DevSpace picks the port: it sets `env` to a free port from `default`. */
-	port?: ServicePort | null,
-	setEnv?: { [key in string]: string },
-	/**
-	 *  Regex matched against the service's output to find the URL to open, for
-	 *  servers that print a link with a token. Without it, DevSpace opens
-	 *  `http://127.0.0.1:<port>/`.
-	 */
-	urlPattern?: string | null,
-};
-
-export type Service_Serialize = {
-	id: string,
-	name: string,
-	description: string | null,
-	/**  The program and its arguments, run without a shell. */
-	command: string[],
-	cwd: string | null,
-	/**  How DevSpace picks the port: it sets `env` to a free port from `default`. */
-	port: ServicePort | null,
-	setEnv: { [key in string]: string },
-	/**
-	 *  Regex matched against the service's output to find the URL to open, for
-	 *  servers that print a link with a token. Without it, DevSpace opens
-	 *  `http://127.0.0.1:<port>/`.
-	 */
-	urlPattern: string | null,
-};
-
-/**  A service started, became ready, found its link or stopped: refetch services. */
-export type ServicesChanged = null;
 
 export type SessionView = SessionView_Serialize | SessionView_Deserialize;
 

@@ -53,7 +53,6 @@ import type {
   Outputs,
   ToolPreview,
   OutputTarget,
-  ServiceInfo,
   ShowIn,
   Worktree,
   WorktreeDiff,
@@ -293,12 +292,6 @@ export const ipc = {
   updatePlugin:
     vi.fn<(projectId: string, name: string, commit: string) => Promise<PluginLibrary>>(),
   removePlugin: vi.fn<(projectId: string, name: string) => Promise<PluginLibrary>>(),
-  listServices: vi.fn<(projectId: string) => Promise<ServiceInfo[]>>(),
-  startService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
-  stopService: vi.fn<(projectId: string, serviceId: string) => Promise<null>>(),
-  restartService: vi.fn<(projectId: string, serviceId: string) => Promise<ServiceInfo>>(),
-  serviceLog: vi.fn<(projectId: string, serviceId: string) => Promise<string>>(),
-  onServicesChanged: vi.fn<(onChange: () => void) => Promise<() => void>>(),
   listSchedules:
     vi.fn<
       (filter?: {
@@ -564,12 +557,6 @@ export function resetIpc() {
   ipc.checkPluginUpdate.mockReset();
   ipc.updatePlugin.mockReset();
   ipc.removePlugin.mockReset();
-  ipc.listServices.mockReset().mockResolvedValue([]);
-  ipc.startService.mockReset();
-  ipc.stopService.mockReset().mockResolvedValue(null);
-  ipc.restartService.mockReset();
-  ipc.serviceLog.mockReset().mockResolvedValue("");
-  ipc.onServicesChanged.mockReset().mockResolvedValue(() => {});
   ipc.listSchedules.mockReset().mockResolvedValue([]);
   ipc.saveSchedule.mockReset();
   ipc.setScheduleEnabled.mockReset();

@@ -16,7 +16,6 @@ pub mod pipelines;
 pub mod plugins;
 pub mod runs;
 pub mod schedules;
-pub mod services;
 
 use std::path::PathBuf;
 

@@ -24,14 +24,14 @@ export function useNeedsYouCount(): number {
   return useHomeSummary().data?.needsYou.length ?? 0;
 }
 
-/** Re-reads Home when a service or the scanned projects change. Mount on Home. */
+/** Re-reads Home when the scanned projects change. Mount on Home. */
 export function useHomeListeners() {
   const client = useQueryClient();
   useEffect(() => {
     const refresh = () => void client.invalidateQueries({ queryKey: homeKeys.summary });
     const unlisten: (() => void)[] = [];
     let cancelled = false;
-    for (const listen of [ipc.onServicesChanged, ipc.onProjectsChanged]) {
+    for (const listen of [ipc.onProjectsChanged]) {
       listen(refresh)
         .then((fn) => (cancelled ? fn() : unlisten.push(fn)))
         .catch(() => {

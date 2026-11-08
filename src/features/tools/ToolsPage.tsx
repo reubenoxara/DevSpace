@@ -7,18 +7,14 @@ import {
   FolderSearch,
   RefreshCw,
   Search,
-  Server,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
-import { useServices } from "@/features/services/queries";
-import type { Project, Service, Tool } from "@/lib/ipc";
+import type { Project, Tool } from "@/lib/ipc";
 import { useProjects, useRescanProjects, useWorkspaces } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { ToolBadges, ToolIcon } from "./ToolBadges";
@@ -110,13 +106,8 @@ export function ToolsPage() {
           {visible.length === 0 ? (
             <p className="text-sm text-fg-muted">No tools match “{query}”.</p>
           ) : (
-            visible.map(({ project, tools, services }) => (
-              <ProjectSection
-                key={project.manifestPath}
-                project={project}
-                tools={tools}
-                services={services}
-              />
+            visible.map(({ project, tools }) => (
+              <ProjectSection key={project.manifestPath} project={project} tools={tools} />
             ))
           )}
         </div>
@@ -125,9 +116,9 @@ export function ToolsPage() {
   );
 }
 
-type Visible = { project: Project; tools: Tool[]; services: Service[] };
+type Visible = { project: Project; tools: Tool[] };
 
-/** Projects with the tools and services matching `query`. Broken projects match on their name only. */
+/** Projects with the tools matching `query`. Broken projects match on their name only. */
 function filterProjects(projects: Project[], query: string): Visible[] {
   const q = query.trim().toLowerCase();
   return (
@@ -137,28 +128,22 @@ function filterProjects(projects: Project[], query: string): Visible[] {
       .map((project) => {
         const ok = !project.errors.length;
         const tools = ok ? (project.manifest?.tools ?? []) : [];
-        const services = ok ? (project.manifest?.services ?? []) : [];
-        if (!q) return { project, tools, services };
+        if (!q) return { project, tools };
         const projectMatches = project.name.toLowerCase().includes(q);
         const matches = (x: { name: string; description: string | null }) =>
           projectMatches ||
           x.name.toLowerCase().includes(q) ||
           (x.description ?? "").toLowerCase().includes(q);
-        const visible = {
-          project,
-          tools: tools.filter(matches),
-          services: services.filter(matches),
-        };
-        return projectMatches || visible.tools.length || visible.services.length ? visible : null;
+        const visible = { project, tools: tools.filter(matches) };
+        return projectMatches || visible.tools.length ? visible : null;
       })
       .filter((x): x is Visible => x !== null)
   );
 }
 
-function ProjectSection({ project, tools, services }: Visible) {
+function ProjectSection({ project, tools }: Visible) {
   const broken = project.errors.length > 0;
   const count = project.manifest?.tools.length ?? 0;
-  const serviceCount = project.manifest?.services.length ?? 0;
 
   return (
     <section aria-label={project.name} className="flex flex-col gap-3">
@@ -170,8 +155,6 @@ function ProjectSection({ project, tools, services }: Visible) {
         {!broken && (
           <span className="shrink-0 text-xs text-fg-muted">
             {count} {count === 1 ? "tool" : "tools"}
-            {serviceCount > 0 &&
-              ` · ${serviceCount} ${serviceCount === 1 ? "service" : "services"}`}
           </span>
         )}
       </header>
@@ -203,45 +186,10 @@ function ProjectSection({ project, tools, services }: Visible) {
               </Link>
             </li>
           ))}
-          {services.length > 0 && <ServiceRows project={project} services={services} />}
         </ul>
       )}
     </section>
   );
-}
-
-/** A project's services, with whether each is running, opening their own page. */
-function ServiceRows({ project, services }: { project: Project; services: Service[] }) {
-  const status = useServices(project.id);
-  return services.map((service) => {
-    const info = status.data?.find((s) => s.id === service.id);
-    return (
-      <li key={service.id}>
-        <Link
-          to={`/tools/${encodeURIComponent(project.id)}/services/${encodeURIComponent(service.id)}`}
-          className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
-        >
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-border bg-bg">
-            <Server className="size-4 text-fg-muted" strokeWidth={1.5} />
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="text-sm font-medium text-fg">{service.name}</span>
-            {service.description && (
-              <span className="truncate text-sm text-fg-muted">{service.description}</span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
-            {info && info.status !== "idle" && <StatusDot status={info.status} />}
-            <Badge>Service</Badge>
-          </div>
-          <ChevronRight
-            className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
-            strokeWidth={1.5}
-          />
-        </Link>
-      </li>
-    );
-  });
 }
 
 function ManifestErrors({ project }: { project: Project }) {

@@ -20,7 +20,6 @@ import { OrchestrationCrumb, OrchestrationPage } from "@/features/pipelines/Orch
 import { RunsPage } from "@/features/runs/RunsPage";
 import { RunCrumb, RunPage } from "@/features/runs/RunPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
-import { ServiceCrumb, ServicePage } from "@/features/services/ServicePage";
 import { SessionCrumb, SessionPage } from "@/features/agents/SessionPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { ClientCrumb, ClientRoute } from "@/features/settings/clients/ClientPage";
@@ -51,11 +50,6 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <ToolsPage /> },
           { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: ToolCrumb } },
-          {
-            path: ":projectId/services/:serviceId",
-            element: <ServicePage />,
-            handle: { crumb: ServiceCrumb },
-          },
         ],
       },
       {

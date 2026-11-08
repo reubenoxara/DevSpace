@@ -18,7 +18,6 @@ mod paths;
 mod pipelines;
 mod runs;
 mod schedule;
-mod services;
 mod settings;
 mod shell_env;
 mod trash;
@@ -141,11 +140,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::plugins::update_plugin,
             commands::plugins::remove_plugin,
             commands::plugins::plugin_item,
-            commands::services::list_services,
-            commands::services::start_service,
-            commands::services::stop_service,
-            commands::services::restart_service,
-            commands::services::service_log,
             commands::schedules::list_schedules,
             commands::schedules::save_schedule,
             commands::schedules::set_schedule_enabled,
@@ -196,7 +190,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .events(tauri_specta::collect_events![
             events::ProjectsChanged,
-            events::ServicesChanged,
             events::Navigate
         ])
 }
@@ -303,7 +296,6 @@ pub fn run() {
             paths.ensure()?;
             let conn = db::open(&paths.db_path())?;
             app.manage(db::Db::new(conn));
-            let service_records = paths.data_dir.join("services");
             app.manage(schedule::launchd::Agents {
                 dir: paths::home_dir().join("Library/LaunchAgents"),
                 logs_dir: paths.data_dir.join("schedules"),
@@ -319,7 +311,6 @@ pub fn run() {
             app.manage(runs::launch::InputPipes::default());
             app.manage(runs::launch::Streams::default());
             app.manage(agentlogs::sessions::AgentLogs::default());
-            app.manage(services::Services::with_records(service_records));
             app.manage(apps::chat::Chats::default());
             commands::watch_workspaces(app.handle())?;
             app.manage(commands::app::PendingNavigation::default());
@@ -354,11 +345,6 @@ pub fn run() {
             // and trim run history to the retention setting.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                // Services a killed or crashed DevSpace left running.
-                let stopped = handle.state::<services::Services>().stop_leftovers();
-                if stopped > 0 {
-                    eprintln!("DevSpace: stopped {stopped} service(s) left from the last session");
-                }
                 handle.state::<shell_env::ShellEnv>().get();
                 // Schedules' LaunchAgents: written, loaded and pointing at this binary.
                 match commands::schedules::repair_agents(&handle) {
@@ -391,10 +377,8 @@ pub fn run() {
             }
             // Clicking the Dock icon (or opening the app again) shows the window.
             tauri::RunEvent::Reopen { .. } => show_main_window(app),
-            // Services and chats belong to the app, unlike runs: stop them
-            // when it quits.
+            // Chats belong to the app, unlike runs: stop them when it quits.
             tauri::RunEvent::Exit => {
-                app.state::<services::Services>().stop_all();
                 app.state::<apps::chat::Chats>().stop_all();
             }
             _ => {}

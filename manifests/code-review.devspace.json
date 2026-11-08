@@ -150,23 +150,6 @@
       "command": ["./install.sh"]
     }
   ],
-  "services": [
-    {
-      "id": "review-ui",
-      "name": "Review UI",
-      "description": "PRs waiting for your review, reports on the diff, and approved comments pushed as a draft review.",
-      "command": ["./review-ui.sh"],
-      "port": {
-        "env": "PORT",
-        "default": 4780
-      },
-      "setEnv": {
-        "NO_OPEN": "1",
-        "REVIEW_FRAME_ANCESTORS": "tauri://localhost http://localhost:1420"
-      },
-      "urlPattern": "http://127\\.0\\.0\\.1:\\d+/\\S*"
-    }
-  ],
   "clients": ["clients/*.env", "../jira-pickup/clients/*.env"],
   "configFiles": [
     {

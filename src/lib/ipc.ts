@@ -88,7 +88,6 @@ import {
   type OutputFile_Serialize,
   type OutputTarget,
   type Outputs_Serialize,
-  type ServiceInfo_Serialize,
   type ShowIn,
   type Worktree_Serialize,
   type WorktreeDiff_Serialize,
@@ -104,7 +103,6 @@ import {
   type RunFilter_Deserialize,
   type RunEvent_Deserialize,
   type RunInputs_Serialize,
-  type Service_Serialize,
   type ShellEnvStatus_Serialize,
   type Tool_Serialize,
   type HomeSummary_Serialize,
@@ -392,17 +390,6 @@ export const ipc = {
     unwrap(commands.updatePlugin(projectId, name, commit)),
   removePlugin: (projectId: string, name: string) => unwrap(commands.removePlugin(projectId, name)),
 
-  listServices: (projectId: string) => unwrap(commands.listServices(projectId)),
-  startService: (projectId: string, serviceId: string) =>
-    unwrap(commands.startService(projectId, serviceId)),
-  stopService: (projectId: string, serviceId: string) =>
-    unwrap(commands.stopService(projectId, serviceId)),
-  restartService: (projectId: string, serviceId: string) =>
-    unwrap(commands.restartService(projectId, serviceId)),
-  serviceLog: (projectId: string, serviceId: string) => commands.serviceLog(projectId, serviceId),
-  /** Calls `onChange` when any service starts, becomes ready or stops. Returns an unlisten function. */
-  onServicesChanged: (onChange: () => void) => events.servicesChanged.listen(() => onChange()),
-
   listSchedules: (filter: { projectId?: string; toolId?: string; pipelineId?: string } = {}) =>
     unwrap(
       commands.listSchedules(
@@ -561,7 +548,6 @@ export type Project = Project_Serialize;
 export type Manifest = Manifest_Serialize;
 export type Tool = Tool_Serialize;
 export type Param = Param_Serialize;
-export type Service = Service_Serialize;
 export type ConfigFile = ConfigFile_Serialize;
 export type ConfigFiles = ConfigFiles_Serialize;
 export type ConfigEntry = ConfigEntry_Serialize;
@@ -606,7 +592,6 @@ export type OutputFile = OutputFile_Serialize;
 export type Worktree = Worktree_Serialize;
 export type WorktreeDiff = WorktreeDiff_Serialize;
 export type DiffStat = DiffStat_Serialize;
-export type ServiceInfo = ServiceInfo_Serialize;
 export type AgentSession = AgentSession_Serialize;
 export type AgentFiles = AgentFiles_Serialize;
 export type AgentDef = AgentDef_Serialize;
@@ -709,7 +694,6 @@ export type {
   OutputTarget,
   LoginStatus,
   NotificationSettings,
-  ServiceStatus,
   Shape,
   ShowIn,
   Retention,

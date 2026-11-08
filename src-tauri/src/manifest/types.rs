@@ -39,9 +39,6 @@ pub struct Manifest {
     /// Files the tools produce, shown in the Outputs tab.
     #[serde(default)]
     pub outputs: Vec<Output>,
-    /// Long-running processes with a web UI, such as a local review server.
-    #[serde(default)]
-    pub services: Vec<Service>,
     /// The folders an agent keeps its git worktrees in, as one `*` in the last
     /// part of a path relative to `root`, e.g. `worktrees/*`. DevSpace only
     /// reads them: branch, commits ahead of the base, and the diff.
@@ -265,33 +262,3 @@ pub struct Output {
     pub glob: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Service {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    /// The program and its arguments, run without a shell.
-    pub command: Vec<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    /// How DevSpace picks the port: it sets `env` to a free port from `default`.
-    #[serde(default)]
-    pub port: Option<ServicePort>,
-    #[serde(default)]
-    pub set_env: BTreeMap<String, String>,
-    /// Regex matched against the service's output to find the URL to open, for
-    /// servers that print a link with a token. Without it, DevSpace opens
-    /// `http://127.0.0.1:<port>/`.
-    #[serde(default)]
-    pub url_pattern: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ServicePort {
-    /// Variable the service reads its port from, e.g. `PORT`.
-    pub env: String,
-    pub default: u16,
-}

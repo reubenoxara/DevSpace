@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::types::{CommandPart, DefaultValue, Manifest, Param, ParamType, Scalar, Service, Tool};
+use super::types::{CommandPart, DefaultValue, Manifest, Param, ParamType, Scalar, Tool};
 
 /// Parses a manifest, naming the field that failed, e.g.
 /// `tools[0].kind: unknown variant `bot`, expected `script` or `agent``.
@@ -17,6 +17,9 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
     serde_path_to_error::deserialize(de).map_err(|err| {
         let path = err.path().to_string();
         let inner = err.into_inner();
+        if path == "services" && inner.to_string().starts_with("unknown field `services`") {
+            return REMOVED_SERVICES.into();
+        }
         if path == "." {
             inner.to_string()
         } else {
@@ -24,6 +27,10 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         }
     })
 }
+
+/// Services (long-running processes shown in a frame) were removed in Phase 24.
+pub const REMOVED_SERVICES: &str = "services: DevSpace no longer runs services; remove this field \
+     (a tool that needs a page of its own can be an App)";
 
 /// Checks that don't touch the filesystem.
 pub fn validate(m: &Manifest) -> Vec<String> {
@@ -46,18 +53,6 @@ pub fn validate(m: &Manifest) -> Vec<String> {
             issues.push(format!("{at}.id: `{}` is used by another tool", tool.id));
         }
         validate_tool(m, tool, &at, &mut issues);
-    }
-
-    let mut service_ids = HashSet::new();
-    for (i, service) in m.services.iter().enumerate() {
-        let at = format!("services[{i}]");
-        if !service_ids.insert(service.id.as_str()) {
-            issues.push(format!(
-                "{at}.id: `{}` is used by another service",
-                service.id
-            ));
-        }
-        validate_service(service, &at, &mut issues);
     }
 
     for (i, pattern) in m.clients.iter().enumerate() {
@@ -338,44 +333,6 @@ fn validate_param(m: &Manifest, p: &Param, at: &str, is_env: bool, issues: &mut 
     }
 }
 
-fn validate_service(s: &Service, at: &str, issues: &mut Vec<String>) {
-    if !is_slug(&s.id) {
-        issues.push(format!("{at}.id: use lowercase letters, digits and dashes"));
-    }
-    if s.name.trim().is_empty() {
-        issues.push(format!("{at}.name: can't be empty"));
-    }
-    if s.command.first().is_none_or(|p| p.is_empty()) {
-        issues.push(format!("{at}.command: can't be empty"));
-    }
-    if let Some(cwd) = &s.cwd
-        && !is_relative(cwd)
-    {
-        issues.push(format!("{at}.cwd: must be a relative path"));
-    }
-    if let Some(port) = &s.port {
-        if !is_env_name(&port.env) {
-            issues.push(format!(
-                "{at}.port.env: `{}` isn't a valid variable name",
-                port.env
-            ));
-        }
-        if port.default == 0 {
-            issues.push(format!("{at}.port.default: must be between 1 and 65535"));
-        }
-    }
-    for key in s.set_env.keys() {
-        if !is_env_name(key) {
-            issues.push(format!("{at}.setEnv: `{key}` isn't a valid variable name"));
-        }
-    }
-    if let Some(pattern) = &s.url_pattern
-        && let Err(err) = Regex::new(pattern)
-    {
-        issues.push(format!("{at}.urlPattern: {err}"));
-    }
-}
-
 /// Checks against the files next to the manifest: working directories exist and
 /// programs given as paths (`./run.sh`) exist and are executable. Bare program
 /// names (`node`) are looked up on `PATH` at run time.
@@ -391,16 +348,6 @@ pub fn check_files(m: &Manifest, dir: &Path) -> Vec<String> {
             tool.cwd.as_deref(),
             program,
             &format!("tools[{i}]"),
-            &mut issues,
-        );
-    }
-    for (i, service) in m.services.iter().enumerate() {
-        let program = service.command.first().map(String::as_str);
-        check_program(
-            dir,
-            service.cwd.as_deref(),
-            program,
-            &format!("services[{i}]"),
             &mut issues,
         );
     }
@@ -731,23 +678,9 @@ mod tests {
     }
 
     #[test]
-    fn services_are_checked() {
-        let mut m = minimal();
-        m["services"] = json!([{
-            "id": "ui", "name": "UI", "command": ["./ui.sh"],
-            "port": { "env": "port", "default": 0 },
-            "urlPattern": "http://(unclosed"
-        }]);
-        let issues = issues_for(m);
-        assert_issue(
-            &issues,
-            "services[0].port.env: `port` isn't a valid variable name",
-        );
-        assert_issue(
-            &issues,
-            "services[0].port.default: must be between 1 and 65535",
-        );
-        assert_issue(&issues, "services[0].urlPattern:");
+    fn services_are_refused_as_removed() {
+        let err = parse(r#"{"id":"d","name":"D","tools":[],"services":[]}"#).unwrap_err();
+        assert_eq!(err, REMOVED_SERVICES);
     }
 
     #[test]
