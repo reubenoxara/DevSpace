@@ -121,7 +121,7 @@ pub struct AgentDef {
     #[serde(default)]
     pub report_fields: Vec<String>,
     /// Other tools it may have DevSpace run, and its limits, when it's
-    /// started as an orchestration.
+    /// it's an orchestrator step in a pipeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrates: Option<Orchestrates>,
     /// Runs that share a key never overlap (`runs::concurrency`), e.g.
@@ -159,7 +159,7 @@ fn default_max_cost() -> f64 {
     5.0
 }
 
-/// Variables an orchestration's coordinator sets on its orchestrator's runs.
+/// Variables a pipeline's coordinator sets on an orchestrator step's runs.
 pub const ORCHESTRATION_ENV: &str = "DEVSPACE_ORCHESTRATION";
 pub const RESUME_SESSION_ENV: &str = "DEVSPACE_RESUME_SESSION";
 pub const RESUME_MESSAGE_ENV: &str = "DEVSPACE_RESUME_MESSAGE";
@@ -787,9 +787,9 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
     env.extend(claude_inputs(
         &crate::clients::Store::user().account_names(),
     ));
-    // The session to resume and the message to resume it with: set by an
-    // orchestration's coordinator, or a pipeline's when the user asks for
-    // changes. The Run form hides `DEVSPACE_` inputs.
+    // The session to resume and the message to resume it with: set by a
+    // pipeline's coordinator, for an orchestrator step's next round or when
+    // the user asks for changes. The Run form hides `DEVSPACE_` inputs.
     for name in [RESUME_SESSION_ENV, RESUME_MESSAGE_ENV] {
         env.push(param(name, ParamType::String, name, false));
     }

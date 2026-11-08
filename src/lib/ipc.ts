@@ -52,6 +52,7 @@ import {
   type PreviewItem_Serialize,
   type StepState_Serialize,
   type Step_Serialize,
+  type Caps_Serialize,
   type PipelineInput_Serialize,
   type Condition as ConditionType,
   type ConditionOp,
@@ -328,18 +329,15 @@ export const ipc = {
   pipelineLanes: (batchId: string) => unwrap(commands.pipelineLanes(batchId)),
   runQueue: () => unwrap(commands.runQueue()),
   listOrchestrators: () => unwrap(commands.listOrchestrators()),
-  startOrchestration: (projectId: string, agentId: string, inputs: RunInputs) =>
-    unwrap(commands.startOrchestration(projectId, agentId, inputs)),
-  listOrchestrations: () => unwrap(commands.listOrchestrations()),
-  getOrchestration: (id: string) => unwrap(commands.getOrchestration(id)),
-  decideOrchestrationItem: (
-    id: string,
+  /** Approve or decline a request, or answer a question, in an orchestrator step. */
+  decideStepRequest: (
+    runId: string,
+    stepId: string,
     position: number,
     approve: boolean,
     answer: string | null,
-  ) => unwrap(commands.decideOrchestrationItem(id, position, approve, answer)),
-  allowMoreOrchestration: (id: string) => unwrap(commands.allowMoreOrchestration(id)),
-  stopOrchestration: (id: string) => unwrap(commands.stopOrchestration(id)),
+  ) => unwrap(commands.decideStepRequest(runId, stepId, position, approve, answer)),
+  allowMoreStep: (runId: string, stepId: string) => unwrap(commands.allowMoreStep(runId, stepId)),
   setRunLimits: (limits: RunLimits) => unwrap(commands.setRunLimits(limits)),
   resumeAccount: (account: string) => unwrap(commands.resumeAccount(account)),
   listPipelineRuns: (pipelineId: string | null) => unwrap(commands.listPipelineRuns(pipelineId)),
@@ -635,6 +633,7 @@ export type ToolPreview = Preview_Serialize;
 export type ToolPreviewItem = PreviewItem_Serialize;
 export type StepState = StepState_Serialize;
 export type PipelineStep = Step_Serialize;
+export type StepCaps = Caps_Serialize;
 export type PipelineInput = PipelineInput_Serialize;
 export type Condition = ConditionType;
 export type { ConditionOp, PipelineStatus, StepStatus, DecisionKind };

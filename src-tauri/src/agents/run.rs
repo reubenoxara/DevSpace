@@ -136,7 +136,7 @@ pub struct Setup {
     /// The run's folder in DevSpace's data folder, where a copy of the report
     /// is kept for the run page (`RUN_DIR_ENV`, set by the runner).
     pub run_dir: Option<PathBuf>,
-    /// Set when an orchestration's coordinator started this run.
+    /// Set when a pipeline's coordinator started this run as an orchestrator step.
     pub orchestration: Option<OrchestrationRun>,
     /// A session to resume with a message file, outside an orchestration:
     /// a pipeline step the user asked to change, with their feedback.

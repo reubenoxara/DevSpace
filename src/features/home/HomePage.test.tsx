@@ -62,7 +62,7 @@ describe("Home", () => {
             detail: "Waits for an answer · round 2",
             ticket: "DE-77",
             since: minutesAgo(30),
-            link: "/pipelines/orchestrations/o1",
+            link: "/pipelines/runs/pr1",
           }),
           makeNeedsYou({
             key: "run:r1",
@@ -108,7 +108,7 @@ describe("Home", () => {
     const question = rows[1];
     expect(within(question).getByRole("link", { name: "Answer" })).toHaveAttribute(
       "href",
-      "/pipelines/orchestrations/o1",
+      "/pipelines/runs/pr1",
     );
     expect(question).toHaveTextContent("round 2");
 

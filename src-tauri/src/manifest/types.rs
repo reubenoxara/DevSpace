@@ -261,4 +261,3 @@ pub struct Output {
     /// Glob relative to `root`, e.g. `reports/*.md`.
     pub glob: String,
 }
-

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type PointerEvent } from "react";
-import { GitFork, Hand, Lock, TriangleAlert, UserCheck } from "lucide-react";
+import { GitFork, Hand, Lock, Network, TriangleAlert, UserCheck } from "lucide-react";
 import { StatusDot } from "@/components/ui/status-dot";
 import type { PipelineStep, StepStatus } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,7 @@ export function PipelineCanvas({
   steps,
   toolName,
   publishes,
+  orchestrates,
   selected,
   onSelect,
   statuses,
@@ -23,6 +24,8 @@ export function PipelineCanvas({
   steps: PipelineStep[];
   toolName: (step: PipelineStep) => string;
   publishes: (step: PipelineStep) => boolean;
+  /** For an orchestrator step: what it may ask for and its caps. */
+  orchestrates?: (step: PipelineStep) => string | undefined;
   selected?: string | null;
   onSelect?: (id: string) => void;
   statuses?: Record<string, StepStatus>;
@@ -98,6 +101,7 @@ export function PipelineCanvas({
           const locked = publishes(step);
           const gated = locked || step.gate.manual;
           const issues = problems?.(step.id) ?? 0;
+          const orchestrator = orchestrates?.(step);
           return (
             <button
               key={step.id}
@@ -109,13 +113,22 @@ export function PipelineCanvas({
                 "focus-ring absolute flex flex-col justify-center gap-1 rounded-md border border-border bg-bg-subtle px-3 text-left transition-colors hover:bg-bg-hover",
                 selected === step.id && "border-fg",
                 issues > 0 && "border-error/60",
-                status === "waiting" && "border-warning/60",
+                (status === "waiting" || status === "asking") && "border-warning/60",
               )}
               style={{ left: x, top: y, width: BOX_W, height: BOX_H }}
             >
               <span className="flex items-center gap-1.5">
                 <span className="truncate font-mono text-[13px]">{step.id}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1 text-fg-muted">
+                  {orchestrator && (
+                    <span title={orchestrator} className="flex">
+                      <Network
+                        className="size-3.5"
+                        strokeWidth={1.5}
+                        aria-label={`Orchestrator: ${orchestrator}`}
+                      />
+                    </span>
+                  )}
                   {step.gate.review && (
                     <UserCheck
                       className="size-3.5"

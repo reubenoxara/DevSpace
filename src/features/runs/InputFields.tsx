@@ -39,7 +39,7 @@ export function InputFields({
   errors: Record<string, string>;
   onChange: (section: "params" | "env", name: string, value: InputValue) => void;
 }) {
-  // Set by an orchestration's coordinator, never by hand.
+  // Set by a pipeline's coordinator, never by hand.
   const visible = tool.env.filter((p) => !p.name.startsWith("DEVSPACE_"));
   // A runner agent's account, model and effort go under their own heading.
   const runner = isRunnerAgentTool(tool);

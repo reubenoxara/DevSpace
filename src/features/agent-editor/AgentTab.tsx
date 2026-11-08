@@ -1188,7 +1188,7 @@ function SettingsForm({
       </Field>
       <Field
         label="Orchestrates"
-        hint="Tools it may have DevSpace run when started as an orchestration (Pipelines page), as project/tool. It asks through files; each request is checked, runs that publish wait for you, and it's resumed with the results."
+        hint="Tools it may have DevSpace run when it's a pipeline step, as project/tool. It asks through files; each request is checked, runs that publish wait for you, and it's resumed with the results."
       >
         {(id) => (
           <TagInput

@@ -34,6 +34,29 @@
     "name"
   ],
   "$defs": {
+    "Caps": {
+      "description": "An orchestrator step's caps, each lower than or equal to its agent's.",
+      "type": "object",
+      "properties": {
+        "maxCostUsd": {
+          "description": "Most it may spend before waiting for Allow more, in US dollars.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxSpawns": {
+          "description": "Most runs it may start before waiting for Allow more.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      }
+    },
     "Condition": {
       "type": "object",
       "properties": {
@@ -122,6 +145,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "caps": {
+          "description": "For an orchestrator: lower caps than its `agent.json` has, for this\npipeline. Never higher.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Caps"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "gate": {
           "$ref": "#/$defs/Gate",

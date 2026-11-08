@@ -427,13 +427,16 @@ fn gates(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// What orchestrator steps' orchestrations wait for: each opens its
+/// pipeline run's page.
 fn orchestration_requests(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
     let waiting: Vec<(String, u32, String)> = {
         let mut stmt = conn.prepare(
             "SELECT i.orchestration_id, i.position, COALESCE(i.waiting_since, o.created_at)
              FROM orchestration_items i JOIN orchestrations o ON o.id = i.orchestration_id
              WHERE i.status IN ('approval', 'question', 'cap')
-               AND o.status IN ('running', 'waiting')",
+               AND o.status IN ('running', 'waiting')
+               AND o.pipeline_run_id IS NOT NULL",
         )?;
         stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?
@@ -492,7 +495,10 @@ fn orchestration_requests(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlit
             ticket,
             since: Some(since),
             until: None,
-            link: format!("/pipelines/orchestrations/{id}"),
+            link: format!(
+                "/pipelines/runs/{}",
+                o.pipeline_run_id.as_deref().unwrap_or_default()
+            ),
             action: None,
             scheduled: false,
         });

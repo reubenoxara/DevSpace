@@ -16,8 +16,9 @@ import {
   type StepState,
 } from "@/lib/ipc";
 import { BeforeContinue } from "./BeforeContinue";
+import { OrchestratorRounds } from "./OrchestratorRounds";
 import { PipelineCanvas } from "./PipelineCanvas";
-import { pipelineStatus, stepStatus } from "./model";
+import { orchestratorSummary, pipelineStatus, stepStatus } from "./model";
 import { usePipelineLanes, usePipelineRun } from "./queries";
 
 export function PipelineRunCrumb() {
@@ -55,7 +56,9 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
   const { run } = view;
   const states = Object.fromEntries(run.steps.map((s) => [s.stepId, s]));
   const info = Object.fromEntries(view.steps.map((s) => [s.stepId, s]));
-  const waiting = run.steps.filter((s) => s.status === "waiting" || s.status === "review");
+  const waiting = run.steps.filter(
+    (s) => s.status === "waiting" || s.status === "review" || s.status === "asking",
+  );
   const [selected, setSelected] = useState<string | null>(
     waiting[0]?.stepId ?? run.steps.find((s) => s.status === "failed")?.stepId ?? null,
   );
@@ -113,6 +116,15 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
             steps={run.def.steps}
             toolName={(s) => info[s.id]?.toolName ?? s.toolId}
             publishes={(s) => !!info[s.id]?.publishes}
+            orchestrates={(s) => {
+              const o = states[s.id]?.orchestration;
+              return o
+                ? orchestratorSummary(
+                    { tools: o.tools, maxSpawns: o.maxSpawns, maxCostUsd: o.maxCostUsd },
+                    null,
+                  )
+                : undefined;
+            }}
             statuses={Object.fromEntries(run.steps.map((s) => [s.stepId, s.status]))}
             selected={selected}
             onSelect={setSelected}
@@ -269,6 +281,14 @@ function StepPanel({
       )}
       {state.status === "review" && (
         <ReviewGate runId={runId} state={state} act={act} />
+      )}
+      {state.orchestration && (
+        <OrchestratorRounds
+          runId={runId}
+          stepId={state.stepId}
+          o={state.orchestration}
+          act={act}
+        />
       )}
       {decisions.length > 0 && <Decisions decisions={decisions} />}
       {state.status === "failed" && !stopped && (

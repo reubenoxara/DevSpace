@@ -140,6 +140,7 @@ fn setup(max_spawns: u32) -> (tempfile::TempDir, Connection, Fake, String) {
             max_spawns,
             max_cost_usd: 5.0,
         },
+        Some(("pr1", "conduct")),
     )
     .unwrap();
     (tmp, conn, fake, id)

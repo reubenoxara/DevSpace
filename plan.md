@@ -1096,15 +1096,15 @@ Shape:
 
 Tasks:
 
-- [ ] The coordinator: `pipelines::coordinator` runs an orchestrator step using `orchestrations`' request checking, rounds and resume. One process and one lock; `__orchestrate` goes
-- [ ] Migration: requested runs and their decisions in the pipeline tables. Past orchestrations are moved across, or kept read-only (see the questions below)
-- [ ] Validation: an orchestrator step's caps aren't above `agent.json`'s. A pipeline whose orchestrator lists a tool that isn't found has a problem shown on the canvas
-- [ ] Canvas: an orchestrator node shows the tools it may request and its caps. The step inspector edits the caps
-- [ ] Pipeline run page: the step's rounds and requested runs, with Approve, Answer, Allow more and Stop on the page. Retry restarts the orchestrator from the start; Request changes resumes its session with the feedback
-- [ ] Home, the menu bar and notifications: an orchestrator step's waiting requests are pipeline items and open the pipeline run page
-- [ ] Remove the orchestration pages, the Pipelines page's Orchestrations section and `__orchestrate`
-- [ ] Tests: Phase 15's coordinator tests moved onto pipeline steps, plus an orchestrator followed by a fixed step that takes its fields, a lane each with its own caps, a lowered cap, and a requested run unable to orchestrate
-- [ ] `AGENTS.md`: Orchestrations folded into Pipelines
+- [x] The coordinator: `pipelines::coordinator` runs an orchestrator step using `orchestrations`' request checking, rounds and resume. One process and one lock; `__orchestrate` goes
+- [x] Migration: requested runs and their decisions in the pipeline tables. Past orchestrations are moved across, or kept read-only (see the questions below)
+- [x] Validation: an orchestrator step's caps aren't above `agent.json`'s. A pipeline whose orchestrator lists a tool that isn't found has a problem shown on the canvas
+- [x] Canvas: an orchestrator node shows the tools it may request and its caps. The step inspector edits the caps
+- [x] Pipeline run page: the step's rounds and requested runs, with Approve, Answer, Allow more and Stop on the page. Retry restarts the orchestrator from the start; Request changes resumes its session with the feedback
+- [x] Home, the menu bar and notifications: an orchestrator step's waiting requests are pipeline items and open the pipeline run page
+- [x] Remove the orchestration pages, the Pipelines page's Orchestrations section and `__orchestrate`
+- [x] Tests: Phase 15's coordinator tests moved onto pipeline steps, plus an orchestrator followed by a fixed step that takes its fields, a lane each with its own caps, a lowered cap, and a requested run unable to orchestrate
+- [x] `AGENTS.md`: Orchestrations folded into Pipelines
 
 **Done when:**
 
@@ -1116,6 +1116,15 @@ Open questions for the user:
 
 - Should past orchestrations be moved into pipeline runs, or kept as read-only history until retention deletes them? The proposal is read-only, since there are few and no real one has run.
 - Should an orchestrator also be able to request a fixed pipeline, not only tools? The proposal is no for now (depth one, and a pipeline can publish).
+
+Built (2026-11-08, on the `phases-23-24` branch; no real orchestrator has run, since no agent in `agents/` has `orchestrates` yet, so the done-when isn't checked in the app):
+
+- **Decided: the orchestration tables stay, linked to the step.** Migration 13 adds `pipeline_run_id` and `step_id` to `orchestrations` and `orchestration_id` to `pipeline_steps`, rather than moving requests into the pipeline tables: an orchestration is exactly an orchestrator step's rounds, and `orchestrations::tick` already does the checking, so the pipeline's coordinator calls it (through a `StepOps` adapter onto its own `Ops`) instead of a second engine. Approve, answers and Allow more stay on `orchestration_items` (`approved`, `answer`), not `pipeline_decisions`, whose `decision` column only takes `approved` and `changes`. Home reads them from there and opens the pipeline run.
+- **Past orchestrations:** the user's database had none, so migration 13 stops any unfinished one ("Orchestrations now run as pipeline steps") and nothing shows them. An orchestrator can't request a pipeline (as proposed).
+- **The coordinator** (`pipelines::coordinator`): a step whose tool takes `DEVSPACE_ORCHESTRATION` starts an orchestration with the agent's caps lowered by the step's (`pipelines::step_caps`) and is ticked every pass while `running` or `asking`. A new step status, `asking`, is an orchestrator waiting for the user: the pipeline is `waiting` and the coordinator exits until `decide_step_request` or `allow_more_step` sets it running and starts it again. Finished, the step's run is the orchestrator's latest run, so later steps take its report's fields; with a review gate it waits for review, and Request changes resumes its session as a new round (`orchestrations::resume`). Retry clears the link and starts a new orchestration; Stop stops it. `__orchestrate`, its log and lock, and the orchestration commands and pages are gone; notifications go to the pipeline run.
+- **Pages:** the run page's step panel shows the orchestration's rounds (`OrchestratorRounds.tsx`: each request with why, inputs, status, reason and run, Approve / Decline, Answer / Decline, Allow more). The editor's inspector has an **Orchestrator** section with what it may ask for and its caps (Most runs, Most spend; empty for the agent's own), and hides `DEVSPACE_` inputs; the canvas marks an orchestrator step with an icon whose label says what it may ask for and its caps. The Pipelines page's Orchestrations section is gone.
+- Tests: Phase 15's orchestration tests still cover the engine; new coordinator tests run an orchestrator step that asks for two runs and a question, waits (`asking`), is answered, resumes with the results and hands its verdict to the next step; a step's lowered caps; Stop. Validation: caps only on orchestrators and only lower, and a listed tool that isn't found. Vitest for the run page's requests (Approve, Answer, Allow more) and the editor's caps.
+- Not built: starting an orchestrator from its agent's page as a one-step pipeline (put it in a pipeline; Run this step only works); the canvas node doesn't grow as runs start (the run page lists them); a test of lanes each with their own caps (each lane is its own pipeline run, so its own orchestration).
 
 ### Phase 24: Retiring the hand-written agents, the flat client files and services
 
@@ -1154,7 +1163,7 @@ Tasks:
   - Import's refusal until the flat files are grouped, and anything in Settings › Clients that shows or explains them
   - `shared` as a reserved name stays reserved, so an old name can't come back with another meaning
 - [ ] A store that still has flat files at start-up (another Mac, or a restored backup) isn't read silently as something else: Settings › Clients names the files and says to move them into a client by hand or restore an older DevSpace to group them. They are never deleted or moved by DevSpace
-- [ ] Services removed, after `review-ui` leaves code-review's manifest:
+- [x] Services removed, after `review-ui` leaves code-review's manifest (built 2026-11-08; decided: the data folder's `services/` records are left alone, since nothing reads them; a service a crashed older DevSpace left running is no longer stopped at start-up; the CSP is `frame-src 'none'`; a manifest with `services` gets "services: DevSpace no longer runs services; remove this field (a tool that needs a page of its own can be an App)"):
   - `src-tauri/src/services/`, its commands, bindings and capabilities, its start-up clean-up of `services/` records and its stop on quit (`RunEvent::Exit`)
   - the service page (`/tools/<project>/services/<id>`), the Scripts page's services list and `src/features/services/`
   - `ServicesChanged`: Home and the sidebar's count keep their 5 s re-read and `ProjectsChanged`

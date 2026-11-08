@@ -251,4 +251,20 @@ pub const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (pipeline_run_id, step_id, position)
     );
     "#,
+    // 13: orchestrators run as pipeline steps: an orchestration belongs to a
+    // pipeline run's step, and the step knows its latest orchestration.
+    // Orchestrations started on their own are stopped, since nothing drives
+    // them any more.
+    r#"
+    ALTER TABLE orchestrations ADD COLUMN pipeline_run_id TEXT;
+    ALTER TABLE orchestrations ADD COLUMN step_id TEXT;
+    ALTER TABLE pipeline_steps ADD COLUMN orchestration_id TEXT;
+    UPDATE orchestration_items SET status = 'declined', reason = 'Stopped.'
+     WHERE status IN ('pending', 'approval', 'question', 'cap', 'running')
+       AND orchestration_id IN (SELECT id FROM orchestrations WHERE status IN ('running', 'waiting'));
+    UPDATE orchestrations
+       SET status = 'stopped', reason = 'Orchestrations now run as pipeline steps.',
+           ended_at = COALESCE(ended_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+     WHERE status IN ('running', 'waiting');
+    "#,
 ];

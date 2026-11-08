@@ -113,8 +113,9 @@ fn kinds(list: &[NeedsYou]) -> Vec<(NeedKind, String)> {
 
 fn add_orchestration(conn: &Connection, id: &str, inputs: &RunInputs) {
     conn.execute(
-        "INSERT INTO orchestrations (id, project_id, agent_id, inputs_json, status, max_spawns, max_cost)
-         VALUES (?1, 'agents', 'conductor', ?2, 'waiting', 5, 5.0)",
+        "INSERT INTO orchestrations (id, project_id, agent_id, inputs_json, status, max_spawns, max_cost,
+                                     pipeline_run_id, step_id)
+         VALUES (?1, 'agents', 'conductor', ?2, 'waiting', 5, 5.0, 'pr1', 'conduct')",
         params![id, serde_json::to_string(inputs).unwrap()],
     )
     .unwrap();
@@ -281,7 +282,7 @@ fn lists_each_kind_that_waits_with_paused_accounts_and_scheduled_failures_first(
     assert_eq!(question.kind, NeedKind::Question);
     assert_eq!(question.title, "conductor asks: Is this in scope?");
     assert_eq!(question.ticket.as_deref(), Some("DE-77"));
-    assert_eq!(question.link, "/pipelines/orchestrations/o1");
+    assert_eq!(question.link, "/pipelines/runs/pr1");
     assert!(question.since.is_some(), "the trigger sets waiting_since");
     assert_eq!(by_key("orchestration:o1:1").kind, NeedKind::Approval);
     assert_eq!(

@@ -1,5 +1,5 @@
-//! Orchestrations: a runner agent with `orchestrates` in its `agent.json`
-//! decides at run time what else should run. It never calls out of its
+//! Orchestrations: a runner agent with `orchestrates` in its `agent.json`,
+//! placed as a pipeline step, decides at run time what else should run. It never calls out of its
 //! sandbox: it writes request files (`{"kind":"run","tool":"project/tool",
 //! "inputs":{…}}` or `{"kind":"ask","question":"…"}`) and ends its session.
 //! DevSpace checks each one (the tool must be on its list, the inputs must
@@ -9,13 +9,13 @@
 //! (`claude --resume`) with the results. Runs it starts can't orchestrate
 //! (depth one), and past its caps (runs and spend) it waits for the user.
 //!
-//! `DevSpace __orchestrate <id> --db <path>` drives one, detached like a
-//! pipeline's coordinator.
+//! Each orchestration belongs to a pipeline run's step and is driven by that
+//! pipeline's coordinator (`pipelines::coordinator`), which calls `tick`
+//! while the step runs; the step ends when the orchestration does.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,6 @@ use crate::manifest::command::{InputValue, RunInputs};
 use crate::manifest::types::Tool;
 use crate::runs::{Run, RunStatus};
 
-pub const ORCHESTRATE_ARG: &str = "__orchestrate";
 /// An orchestration that goes round more often than this has lost its way.
 const MAX_ROUNDS: i64 = 10;
 /// How much of each report goes back to the orchestrator.
@@ -170,6 +169,9 @@ pub struct Orchestration {
     pub max_cost_usd: f64,
     pub created_at: String,
     pub ended_at: Option<String>,
+    /// The pipeline run and step it belongs to.
+    pub pipeline_run_id: Option<String>,
+    pub step_id: Option<String>,
     pub items: Vec<Item>,
 }
 
@@ -180,23 +182,45 @@ impl Orchestration {
             .filter(|i| i.kind == ItemKind::Run && i.run_id.is_some())
             .count() as u32
     }
+
+    /// The orchestrator's latest run: the one whose report is the step's.
+    pub fn latest_run(&self) -> Option<&str> {
+        self.items
+            .iter()
+            .rev()
+            .filter(|i| i.kind == ItemKind::Orchestrator)
+            .find_map(|i| i.run_id.as_deref())
+    }
+
+    /// Whether something in it waits for the user's Allow more.
+    pub fn capped(&self) -> bool {
+        self.items.iter().any(|i| i.status == ItemStatus::Cap)
+            || (self.status == OrchestrationStatus::Waiting
+                && self
+                    .reason
+                    .as_deref()
+                    .is_some_and(|r| r.starts_with("Spent")))
+    }
 }
 
 // ---- Storage ----
 
 /// Records a new orchestration with the orchestrator's list of tools and
-/// caps as they are now.
+/// caps as they are now, for a pipeline run's step (`pipeline`: its run id
+/// and step id).
 pub fn create(
     conn: &Connection,
     project_id: &str,
     agent_id: &str,
     inputs: &RunInputs,
     orchestrates: &crate::agents::Orchestrates,
+    pipeline: Option<(&str, &str)>,
 ) -> rusqlite::Result<String> {
     let id = crate::runs::new_id();
     conn.execute(
-        "INSERT INTO orchestrations (id, project_id, agent_id, inputs_json, tools_json, status, max_spawns, max_cost)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7)",
+        "INSERT INTO orchestrations (id, project_id, agent_id, inputs_json, tools_json, status, max_spawns, max_cost,
+                                     pipeline_run_id, step_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8, ?9)",
         params![
             id,
             project_id,
@@ -204,7 +228,9 @@ pub fn create(
             serde_json::to_string(inputs).unwrap_or_default(),
             serde_json::to_string(&orchestrates.tools).unwrap_or_default(),
             orchestrates.max_spawns,
-            orchestrates.max_cost_usd
+            orchestrates.max_cost_usd,
+            pipeline.map(|p| p.0),
+            pipeline.map(|p| p.1)
         ],
     )?;
     Ok(id)
@@ -243,7 +269,7 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Orchestration
     let row = conn
         .query_row(
             "SELECT id, project_id, agent_id, inputs_json, status, reason, session_id, max_spawns,
-                    max_cost, created_at, ended_at, tools_json
+                    max_cost, created_at, ended_at, tools_json, pipeline_run_id, step_id
              FROM orchestrations WHERE id = ?1",
             [id],
             |r| {
@@ -260,6 +286,8 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Orchestration
                     max_cost_usd: r.get(8)?,
                     created_at: r.get(9)?,
                     ended_at: r.get(10)?,
+                    pipeline_run_id: r.get(12)?,
+                    step_id: r.get(13)?,
                     items: vec![],
                 })
             },
@@ -272,22 +300,6 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Orchestration
         }
         None => Ok(None),
     }
-}
-
-pub fn list(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<Orchestration>> {
-    let ids: Vec<String> = {
-        let mut stmt = conn
-            .prepare("SELECT id FROM orchestrations ORDER BY created_at DESC, id DESC LIMIT ?1")?;
-        stmt.query_map([limit], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    let mut out = Vec::new();
-    for id in ids {
-        if let Some(o) = get(conn, &id)? {
-            out.push(o);
-        }
-    }
-    Ok(out)
 }
 
 pub fn set_status(
@@ -935,6 +947,36 @@ fn start_orchestrator(
     }
 }
 
+/// Resumes a finished orchestrator's session with `message` (the user's
+/// feedback when they ask a step for changes) as a new round, so it can ask
+/// for more. Returns whether the caller can stop driving it for now.
+pub fn resume(
+    conn: &Connection,
+    id: &str,
+    message: &Path,
+    ops: &mut dyn Ops,
+) -> rusqlite::Result<bool> {
+    let Some(o) = get(conn, id)? else {
+        return Ok(true);
+    };
+    let round = o.items.iter().map(|i| i.round).max().map_or(0, |r| r + 1);
+    let key = format!("{}/{}", o.project_id, o.agent_id);
+    let pos = add_item(
+        conn,
+        id,
+        round,
+        ItemKind::Orchestrator,
+        Some(&key),
+        Some(&o.inputs),
+        None,
+        None,
+        ItemStatus::Pending,
+        None,
+    )?;
+    set_status(conn, id, OrchestrationStatus::Running, None)?;
+    start_orchestrator(conn, &o, pos, Some(message), ops)
+}
+
 /// Stops an orchestration: its running runs are stopped, nothing else starts.
 pub fn stop(conn: &Connection, o: &Orchestration) -> Result<(), String> {
     set_status(conn, &o.id, OrchestrationStatus::Stopped, None).map_err(|e| e.to_string())?;
@@ -957,191 +999,6 @@ pub fn stop(conn: &Connection, o: &Orchestration) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-pub fn data_dir(db_path: &Path) -> PathBuf {
-    db_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("orchestrations")
-}
-
-/// Starts the coordinator detached, with the login-shell environment in memory.
-pub fn spawn(
-    exe: &Path,
-    db_path: &Path,
-    id: &str,
-    shell_env: &BTreeMap<String, String>,
-) -> std::io::Result<u32> {
-    use std::os::unix::process::CommandExt;
-    let dir = data_dir(db_path);
-    fs::create_dir_all(&dir)?;
-    let log = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join(format!("{id}.log")))?;
-    let mut cmd = std::process::Command::new(exe);
-    cmd.arg(ORCHESTRATE_ARG)
-        .arg(id)
-        .arg("--db")
-        .arg(db_path)
-        .env_clear()
-        .envs(shell_env)
-        .stdin(std::process::Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log);
-    // SAFETY: setsid is async-signal-safe and only affects the child.
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = cmd.spawn()?;
-    let pid = child.id();
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(pid)
-}
-
-struct Live {
-    exe: PathBuf,
-    db_path: PathBuf,
-    runs_dir: PathBuf,
-    env: BTreeMap<String, String>,
-    conn: Connection,
-    projects: Option<Vec<crate::manifest::Project>>,
-}
-
-impl Live {
-    fn projects(&mut self) -> &[crate::manifest::Project] {
-        if self.projects.is_none() {
-            let workspaces = crate::workspaces::list(&self.conn).unwrap_or_default();
-            self.projects = Some(crate::manifest::scan::scan_all(&workspaces));
-        }
-        self.projects.as_deref().unwrap_or_default()
-    }
-    fn find(&mut self, key: &str) -> Option<(crate::manifest::Project, Tool)> {
-        let (project, tool) = key.split_once('/')?;
-        let p = self
-            .projects()
-            .iter()
-            .find(|p| p.id == project && p.errors.is_empty())?
-            .clone();
-        let t = p
-            .manifest
-            .as_ref()?
-            .tools
-            .iter()
-            .find(|t| t.id == tool)?
-            .clone();
-        Some((p, t))
-    }
-}
-
-impl Ops for Live {
-    fn tool(&mut self, key: &str) -> Option<(Tool, Vec<String>)> {
-        self.find(key).map(|(p, t)| (t, p.clients))
-    }
-    fn start(&mut self, key: &str, inputs: RunInputs) -> Result<String, String> {
-        let (project, tool) = self
-            .find(key)
-            .ok_or_else(|| format!("There's no tool {key} now."))?;
-        let setup = crate::runs::launch::RunnerSetup {
-            exe: &self.exe,
-            db_path: &self.db_path,
-            runs_dir: &self.runs_dir,
-            shell_env: &self.env,
-        };
-        crate::runs::launch::start(
-            &self.conn,
-            &setup,
-            &project,
-            &tool,
-            inputs,
-            crate::runs::Trigger::Manual,
-            None,
-        )
-        .map(|r| r.id)
-        .map_err(|e| e.to_string())
-    }
-    fn run(&mut self, run_id: &str) -> Option<Run> {
-        crate::runs::get(&self.conn, run_id).ok().flatten()
-    }
-    fn message_file(&mut self, id: &str, round: u32) -> PathBuf {
-        data_dir(&self.db_path)
-            .join(id)
-            .join(format!("round-{round}.md"))
-    }
-    fn notify_waiting(&mut self, o: &Orchestration, what: &str) {
-        let message = crate::notify::Message {
-            run_id: format!("{}{}", crate::notify::ORCHESTRATION_PREFIX, o.id),
-            title: format!("{} is waiting", o.agent_id),
-            subtitle: Some("Orchestration".into()),
-            body: what.to_string(),
-            thread: "orchestrations".into(),
-        };
-        if let Err(e) = crate::notify::send(&message) {
-            eprintln!("couldn't send the notification: {e}");
-        }
-    }
-}
-
-/// Entry point for `DevSpace __orchestrate <id> --db <path>`.
-pub fn main(args: &[String]) -> i32 {
-    let (id, db_path) = match args {
-        [id, flag, db] if flag == "--db" => (id.clone(), PathBuf::from(db)),
-        _ => {
-            eprintln!("usage: DevSpace {ORCHESTRATE_ARG} <orchestration id> --db <path>");
-            return 2;
-        }
-    };
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("can't find the DevSpace binary: {e}");
-            return 1;
-        }
-    };
-    let dir = data_dir(&db_path);
-    let _ = fs::create_dir_all(&dir);
-    let Some(_lock) = crate::pipelines::coordinator::lock(
-        &dir.join(format!("{id}.lock")),
-        Duration::from_secs(15),
-    ) else {
-        eprintln!("another coordinator has this orchestration");
-        return 0;
-    };
-    let runs_dir = db_path.parent().unwrap_or(Path::new(".")).join("runs");
-    loop {
-        let (Ok(conn), Ok(own)) = (crate::db::open(&db_path), crate::db::open(&db_path)) else {
-            eprintln!("couldn't open the database");
-            return 1;
-        };
-        let _ = crate::runs::reconcile(&conn);
-        let mut live = Live {
-            exe: exe.clone(),
-            db_path: db_path.clone(),
-            runs_dir: runs_dir.clone(),
-            env: std::env::vars().collect(),
-            conn: own,
-            projects: None,
-        };
-        match tick(&conn, &id, &mut live) {
-            Ok(true) => return 0,
-            Ok(false) => {}
-            Err(e) => {
-                eprintln!("{e}");
-                return 1;
-            }
-        }
-        drop(live);
-        drop(conn);
-        std::thread::sleep(Duration::from_secs(3));
-    }
 }
 
 #[cfg(test)]
