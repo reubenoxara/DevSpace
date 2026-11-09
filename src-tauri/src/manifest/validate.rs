@@ -138,7 +138,7 @@ fn validate_tool(m: &Manifest, tool: &Tool, at: &str, issues: &mut Vec<String>) 
         if !names.insert(param.name.as_str()) {
             issues.push(format!("{p_at}.name: `{}` is declared twice", param.name));
         }
-        validate_param(m, param, &p_at, false, issues);
+        validate_param(m, tool, param, &p_at, false, issues);
     }
 
     let mut env_names = HashSet::new();
@@ -152,7 +152,7 @@ fn validate_tool(m: &Manifest, tool: &Tool, at: &str, issues: &mut Vec<String>) 
         if !env_names.insert(param.name.as_str()) {
             issues.push(format!("{p_at}.name: `{}` is declared twice", param.name));
         }
-        validate_param(m, param, &p_at, true, issues);
+        validate_param(m, tool, param, &p_at, true, issues);
     }
     for key in tool.set_env.keys() {
         if !is_env_name(key) {
@@ -229,7 +229,10 @@ fn validate_command(tool: &Tool, at: &str, issues: &mut Vec<String>) {
     }
 
     for (i, param) in tool.params.iter().enumerate() {
-        if !used.contains(param.name.as_str()) {
+        // A client param can only pick whose values the run takes from
+        // DevSpace's clients (`envFromClients`).
+        let picks_values = param.kind == ParamType::Client && !tool.env_from_clients.is_empty();
+        if !used.contains(param.name.as_str()) && !picks_values {
             issues.push(format!(
                 "{at}.params[{i}]: `{{{}}}` isn't used in the command",
                 param.name
@@ -238,7 +241,14 @@ fn validate_command(tool: &Tool, at: &str, issues: &mut Vec<String>) {
     }
 }
 
-fn validate_param(m: &Manifest, p: &Param, at: &str, is_env: bool, issues: &mut Vec<String>) {
+fn validate_param(
+    m: &Manifest,
+    tool: &Tool,
+    p: &Param,
+    at: &str,
+    is_env: bool,
+    issues: &mut Vec<String>,
+) {
     if !p.options.is_empty() && p.kind != ParamType::Enum {
         issues.push(format!("{at}.options: only `enum` params have options"));
     }
@@ -281,7 +291,9 @@ fn validate_param(m: &Manifest, p: &Param, at: &str, is_env: bool, issues: &mut 
             }
         }
         ParamType::Client => {
-            if m.clients.is_empty() {
+            // A tool that takes values from DevSpace's clients picks from
+            // its repos, so it needs no globs of its own.
+            if m.clients.is_empty() && tool.env_from_clients.is_empty() {
                 issues.push(format!(
                     "{at}.type: `client` params need the project's `clients` globs"
                 ));
@@ -556,6 +568,28 @@ mod tests {
         assert_issue(
             &issues,
             "tools[0].params[0]: `{ticket}` isn't used in the command",
+        );
+    }
+
+    #[test]
+    fn a_client_param_can_just_pick_the_repo_whose_values_a_script_takes() {
+        let tool = |env_from_clients: Value| {
+            json!({
+                "id": "p", "name": "P",
+                "tools": [{
+                    "id": "t", "name": "T", "kind": "script",
+                    "command": ["node", "t.js"],
+                    "envFromClients": env_from_clients,
+                    "params": [{ "name": "client", "type": "client" }]
+                }]
+            })
+        };
+        assert_eq!(issues_for(tool(json!(["REPO_DIR"]))), Vec::<String>::new());
+        let issues = issues_for(tool(json!([])));
+        assert_issue(&issues, "`{client}` isn't used in the command");
+        assert_issue(
+            &issues,
+            "`client` params need the project's `clients` globs",
         );
     }
 

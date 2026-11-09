@@ -1,0 +1,142 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Tickets from a plan",
+  "description": "Previews the Jira tickets in a tickets file (a refactor's plan, say), creates them once you continue, then picks each up one at a time with jira-pickup: each waits for your review, and publishing its draft PR waits for Continue.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Repo",
+      "required": true
+    },
+    {
+      "name": "file",
+      "label": "Tickets file",
+      "required": true
+    },
+    {
+      "name": "epic",
+      "label": "Epic",
+      "required": false
+    }
+  ],
+  "forEach": [
+    {
+      "id": "each-ticket",
+      "after": [
+        "create"
+      ],
+      "items": "{create.tickets}",
+      "oneAtATime": true,
+      "carryOn": false,
+      "max": 20
+    }
+  ],
+  "steps": [
+    {
+      "id": "preview-tickets",
+      "projectId": "pipeline-tools",
+      "toolId": "preview-tickets",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "file": "{inputs.file}",
+        "epic": "{inputs.epic}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "create",
+      "projectId": "pipeline-tools",
+      "toolId": "create-tickets",
+      "after": [
+        "preview-tickets"
+      ],
+      "inputs": {
+        "client": "{inputs.client}",
+        "file": "{inputs.file}",
+        "epic": "{inputs.epic}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "pickup",
+      "projectId": "agents",
+      "toolId": "jira-pickup",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "target": "{each-ticket.item}"
+      },
+      "gate": {
+        "manual": false,
+        "review": true,
+        "condition": null
+      },
+      "in": "each-ticket"
+    },
+    {
+      "id": "preview",
+      "projectId": "jira-pickup",
+      "toolId": "publish-preview",
+      "after": [
+        "pickup"
+      ],
+      "inputs": {
+        "worktree": "{pickup.worktree}",
+        "key": "{each-ticket.item}",
+        "as": "{pickup.remoteBranch}",
+        "prFile": "{pickup.prFile}",
+        "summary": "{pickup.prTitle}",
+        "ticketUrl": "{pickup.ticketUrl}",
+        "sshKey": "{pickup.gitSshKey}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": {
+          "step": "pickup",
+          "field": "outcome",
+          "op": "is",
+          "value": "ready-for-pr"
+        }
+      },
+      "in": "each-ticket"
+    },
+    {
+      "id": "publish",
+      "projectId": "jira-pickup",
+      "toolId": "publish",
+      "after": [
+        "preview"
+      ],
+      "inputs": {
+        "worktree": "{pickup.worktree}",
+        "key": "{each-ticket.item}",
+        "as": "{pickup.remoteBranch}",
+        "prFile": "{pickup.prFile}",
+        "summary": "{pickup.prTitle}",
+        "ticketUrl": "{pickup.ticketUrl}",
+        "sshKey": "{pickup.gitSshKey}"
+      },
+      "gate": {
+        "manual": true,
+        "review": false,
+        "condition": {
+          "step": "pickup",
+          "field": "outcome",
+          "op": "is",
+          "value": "ready-for-pr"
+        }
+      },
+      "in": "each-ticket"
+    }
+  ]
+}

@@ -4,15 +4,21 @@ import userEvent from "@testing-library/user-event";
 import { makeManifest, makeParam, makeProject, makeTool } from "@/test/fixtures";
 import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
-import type { PipelineDef, PipelineRunView, PipelineView } from "@/lib/ipc";
+import type { PipelineDef, PipelineRunView, PipelineView, StepStatus } from "@/lib/ipc";
 import {
   BOX_H,
   BOX_W,
+  addBox,
+  boxItems,
   clientChoices,
+  layoutCanvas,
   layoutSteps,
+  moveStep,
   nextStepId,
+  removeBox,
   removeStep,
   renameStep,
+  stepsBefore,
 } from "./model";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
@@ -650,5 +656,220 @@ describe("pipeline model", () => {
     expect(removed.steps[0].gate.condition).toBeNull();
     expect(nextStepId(def().steps, "triage")).toBe("triage-2");
     expect(nextStepId([], "Bug Triage!")).toBe("bug-triage");
+  });
+});
+
+/** find → for each PR in {find.prs}: review → summary. */
+const boxed = (): PipelineDef => ({
+  name: "Review open PRs",
+  description: null,
+  inputs: [],
+  forEach: [
+    { id: "each", after: ["find"], items: "{find.prs}", oneAtATime: false, carryOn: false, max: 20 },
+  ],
+  steps: [
+    {
+      id: "find",
+      projectId: "agents",
+      toolId: "bug-triage",
+      after: [],
+      inputs: {},
+      gate: { manual: false, review: false, condition: null },
+    },
+    {
+      id: "review",
+      projectId: "agents",
+      toolId: "bug-triage",
+      after: [],
+      inputs: { target: "{each.item}" },
+      gate: { manual: false, review: false, condition: null },
+      in: "each",
+    },
+    {
+      id: "summary",
+      projectId: "agents",
+      toolId: "bug-triage",
+      after: ["each"],
+      inputs: { target: "{each.count}" },
+      gate: { manual: false, review: false, condition: null },
+    },
+  ],
+});
+
+describe("for-each boxes in the model", () => {
+  it("draws a box as a frame round its steps, between what it comes after and before", () => {
+    const { steps, boxes } = layoutCanvas(boxed().steps, boxed().forEach!);
+    const at = (id: string) => steps.find((p) => p.step.id === id)!;
+    const frame = boxes[0];
+    expect(at("find").x + BOX_W).toBeLessThan(frame.x);
+    expect(at("review").x).toBeGreaterThan(frame.x);
+    expect(at("review").y).toBeGreaterThan(frame.y);
+    expect(at("review").x + BOX_W).toBeLessThan(frame.x + frame.w);
+    expect(at("summary").x).toBeGreaterThan(frame.x + frame.w);
+    // Without boxes, steps sit where layoutSteps puts them.
+    const flat = def();
+    expect(layoutCanvas(flat.steps, []).steps).toEqual(layoutSteps(flat.steps).placed);
+  });
+
+  it("renames, removes and moves boxes with their references", () => {
+    const renamed = renameStep(boxed(), "each", "every-pr");
+    expect(renamed.steps[1].in).toBe("every-pr");
+    expect(renamed.steps[1].inputs.target).toBe("{every-pr.item}");
+    expect(renamed.steps[2].after).toEqual(["every-pr"]);
+    expect(renameStep(boxed(), "find", "list").forEach![0]).toMatchObject({
+      after: ["list"],
+      items: "{list.prs}",
+    });
+
+    const removed = removeBox(boxed(), "each");
+    expect(removed.forEach).toEqual([]);
+    expect(removed.steps[1].in).toBeUndefined();
+    expect(removed.steps[2].after).toEqual([]);
+
+    const out = moveStep(boxed(), "review", null);
+    expect(out.steps[1].in).toBeUndefined();
+    const into = moveStep(boxed(), "find", "each");
+    expect(into.steps[0].in).toBe("each");
+    expect(into.forEach![0].after).toEqual([]);
+
+    const added = addBox(boxed(), ["summary"]);
+    expect(added.id).toBe("for-each");
+    expect(added.def.forEach![1]).toMatchObject({ after: ["summary"], max: 20 });
+  });
+
+  it("knows a box's steps come after what the box comes after", () => {
+    expect(stepsBefore(boxed(), "review")).toEqual(["find"]);
+    expect(stepsBefore(boxed(), "summary")).toEqual(["find", "each"]);
+  });
+
+  it("sums up each item of a running box", () => {
+    const d = boxed();
+    d.steps.push(
+      { ...d.steps[1], id: "review#1", copy: { item: 1, value: "41", of: "review", afterEnded: [] } },
+      { ...d.steps[1], id: "review#2", copy: { item: 2, value: "44", of: "review", afterEnded: [] } },
+    );
+    const items = boxItems(
+      d.steps,
+      { "review#1": { status: "failed" }, "review#2": { status: "running" } },
+      "each",
+    );
+    expect(items.map((i) => [i.value, i.outcome])).toEqual([
+      ["41", "failed"],
+      ["44", null],
+    ]);
+  });
+});
+
+describe("for-each boxes in the editor", () => {
+  it("adds a box after the step picked and a step into it, and saves both", async () => {
+    const user = userEvent.setup();
+    const d = boxed();
+    d.forEach = [];
+    d.steps = [d.steps[0]];
+    ipc.getPipeline.mockResolvedValue(view({ def: d }));
+    ipc.savePipeline.mockImplementation(async (_id, saved) => view({ def: saved }));
+    renderApp("/pipelines/p1");
+
+    const canvas = await screen.findByRole("group", { name: "Pipeline canvas" });
+    await user.click(await within(canvas).findByRole("button", { name: /^Step find/ }));
+    await user.click(screen.getByRole("button", { name: "Add for each" }));
+    const inspector = screen.getByRole("complementary", { name: "Box for-each" });
+    await user.type(within(inspector).getByLabelText("For each of"), "{{find.prs}");
+    await user.click(within(inspector).getByRole("checkbox", { name: /One at a time/ }));
+    await user.click(screen.getByRole("button", { name: "Add step to box" }));
+    expect(screen.getByRole("complementary", { name: "Step step" })).toHaveTextContent(
+      "{for-each.item} is the item",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(ipc.savePipeline).toHaveBeenCalled());
+    const saved = ipc.savePipeline.mock.calls[0][1];
+    expect(saved.forEach).toEqual([
+      {
+        id: "for-each",
+        after: ["find"],
+        items: "{find.prs}",
+        oneAtATime: true,
+        carryOn: false,
+        max: 20,
+      },
+    ]);
+    expect(saved.steps[1]).toMatchObject({ id: "step", in: "for-each", after: [] });
+  });
+
+  it("shows a box's problems and won't run a step in it on its own", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue(
+      view({ def: boxed(), problems: ["forEach.each.max: between 1 and 20."] }),
+    );
+    renderApp("/pipelines/p1");
+    const canvas = await screen.findByRole("group", { name: "Pipeline canvas" });
+    const box = within(canvas).getByRole("group", { name: "For each box each" });
+    expect(within(box).getByLabelText("1 problem")).toBeInTheDocument();
+    await user.click(within(box).getByRole("button", { name: /^Box each/ }));
+    expect(screen.getByRole("complementary", { name: "Box each" })).toHaveTextContent(
+      "between 1 and 20.",
+    );
+    await user.click(within(canvas).getByRole("button", { name: /^Step review/ }));
+    expect(screen.getByRole("button", { name: "Run this step only" })).toBeDisabled();
+  });
+});
+
+describe("for-each boxes in a run", () => {
+  it("lists each item's steps, opens one, and continues every waiting item", async () => {
+    const user = userEvent.setup();
+    const d = boxed();
+    d.steps.push(
+      { ...d.steps[1], id: "review#1", copy: { item: 1, value: "41", of: "review", afterEnded: [] } },
+      { ...d.steps[1], id: "review#2", copy: { item: 2, value: "44", of: "review", afterEnded: [] } },
+    );
+    const state = (stepId: string, status: StepStatus) => ({
+      stepId,
+      status,
+      runId: null,
+      reason: null,
+      waitingSince: null,
+      continuedAt: null,
+    });
+    const v = runView();
+    v.run.def = d;
+    v.run.steps = [
+      state("find", "succeeded"),
+      state("summary", "pending"),
+      state("each", "running"),
+      state("review#1", "waiting"),
+      state("review#2", "waiting"),
+    ];
+    v.steps = d.steps.map((s) => ({
+      stepId: s.id,
+      toolName: "Bug triage",
+      publishes: false,
+      preview: false,
+      fields: {},
+      command: null,
+      commandError: null,
+    }));
+    ipc.pipelineRunView.mockResolvedValue(v);
+    renderApp("/pipelines/runs/r1");
+
+    const items = await screen.findByRole("region", { name: "Items of each" });
+    expect(within(items).getAllByRole("listitem")).toHaveLength(2);
+    await user.click(within(items).getByRole("button", { name: "review for 44 (Waiting for you)" }));
+    const panel = screen.getByRole("complementary", { name: "Step review#2" });
+    expect(within(panel).getByRole("button", { name: "Continue" })).toBeInTheDocument();
+
+    await user.click(within(items).getByRole("button", { name: "Continue all 2 waiting" }));
+    await waitFor(() => expect(ipc.continuePipelineStep).toHaveBeenCalledTimes(2));
+    expect(ipc.continuePipelineStep).toHaveBeenCalledWith("r1", "review#1");
+    expect(ipc.continuePipelineStep).toHaveBeenCalledWith("r1", "review#2");
+
+    await user.click(
+      within(screen.getByRole("group", { name: "Pipeline canvas" })).getByRole("button", {
+        name: /^Box each/,
+      }),
+    );
+    expect(screen.getByRole("complementary", { name: "Box each" })).toHaveTextContent(
+      "all at once",
+    );
   });
 });

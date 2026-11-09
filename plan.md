@@ -1197,7 +1197,7 @@ Built (2026-11-08), the flat client files:
 
 ### Phase 25: A "for each" box in pipelines
 
-> **Agreed with the user (2026-11-09); not started.**
+> **Agreed with the user (2026-11-09); built 2026-11-09.** Not yet tried in the app, and neither trial pipeline has run.
 
 Asked for by the user (2026-11-08), in place of orchestrators. Lanes (Phase 14) already run a pipeline once per value, but only for values typed when it starts. What's missing is running work once **for each item of a list an earlier step produced**: each open PR an earlier step found, each ticket an earlier step created. Then "review every open PR" and "refactor, make tickets, implement each" are pipelines you can see on the canvas, with every decision yours.
 
@@ -1233,17 +1233,27 @@ Both tools go in the Workflows repo (`../Workflows/scripts/`), built there follo
 
 **Scripts need a way to give fields.** Today only runner agents get `DEVSPACE_RUN_DIR`, so a script step offers just `status` and `exitCode`. Every run should get it, and a script's `report.md` there gives its fields as an agent's does (the same `report_fields`).
 
+Decisions while building (2026-11-09):
+
+- **No migration.** When a box starts, the coordinator adds a copy of each of its steps for each item to the pipeline run's stored definition (`triage#1`, `triage#2`…; `#` is never in a step's own id) with a row each, and the box gets a row of its own. Gates, review and Request changes, Retry, Skip, Continue and Home then work on copies unchanged.
+- **The item is `{<box>.item}`**, like any other placeholder, instead of naming it with `as`.
+- **A step goes in or out of a box with "In box"** in its inspector, not by dragging; dragging from a port still wires steps, within one box or outside boxes.
+- **A box has no gate of its own** in the first cut: its steps do. Its fields are `count`, `succeeded`, `failed`, `skipped`, `items` and `status`.
+- **Script fields:** every run now gets `DEVSPACE_RUN_DIR`; the runner masks secrets in the `report.md` a run leaves and removes one that isn't a plain file, and only a runner agent's `fields.json` is read.
+- **A script's client param may only pick the repo** whose values it takes (`envFromClients`), with DevSpace's repos in its picker, so the Pipeline tools take `REPO_DIR` and the Jira settings from DevSpace's clients.
+- **Tickets from a plan** starts from a tickets file you give it: there's no refactor-planning agent yet to write one.
+
 Tasks:
 
-- [ ] `DEVSPACE_RUN_DIR` for every run, and a script's `report.md` giving its step's fields (shown in the run page's Report tab as an agent's is)
-- [ ] `forEach` boxes and steps' `in` in the pipeline types and schema, with validation (the list's placeholder, wiring across the box's edge, `max`, no nesting) and the committed-pipelines test
-- [ ] Migration: box and item on `pipeline_steps`
-- [ ] The coordinator: splitting the list when the box's earlier steps are done, starting each item's steps (all at once or one at a time), per-item gates and Request changes, stopping on failure, and the box's result fields
-- [ ] Canvas: the box frame, dragging steps in and out, its inspector
-- [ ] Run page: the box's items and their steps, Continue all
-- [ ] In `../Workflows`: a script listing a client repo's open PRs (read only, `gh`) and one creating Jira tickets from a file (dry run with a preview, then for real), each with a manifest here, `envFromClients` for the Jira login, and `publishes` and `preview` on the second
-- [ ] Two pipelines to try it: review every open PR in a repo, and plan a refactor → create its tickets → for each ticket, pick it up
-- [ ] Tests, and `AGENTS.md`'s Pipelines section
+- [x] `DEVSPACE_RUN_DIR` for every run, and a script's `report.md` giving its step's fields (shown in the run page's Report tab as an agent's is)
+- [x] `forEach` boxes and steps' `in` in the pipeline types and schema, with validation (the list's placeholder, wiring across the box's edge, `max`, no nesting) and the committed-pipelines test
+- [x] ~~Migration: box and item on `pipeline_steps`~~ Not needed: see the decisions above
+- [x] The coordinator: splitting the list when the box's earlier steps are done, starting each item's steps (all at once or one at a time), per-item gates and Request changes, stopping on failure, and the box's result fields
+- [x] Canvas: the box frame, dragging steps in and out, its inspector
+- [x] Run page: the box's items and their steps, Continue all
+- [x] In `../Workflows`: a script listing a client repo's open PRs (read only, `gh`) and one creating Jira tickets from a file (dry run with a preview, then for real), each with a manifest here, `envFromClients` for the Jira login, and `publishes` and `preview` on the second
+- [x] Two pipelines to try it: review every open PR in a repo, and plan a refactor → create its tickets → for each ticket, pick it up
+- [x] Tests, and `AGENTS.md`'s Pipelines section
 
 ### Later, maybe: running target code in a container sandbox
 

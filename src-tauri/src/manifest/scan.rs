@@ -190,10 +190,13 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
         if root.is_dir() {
             errors.extend(validate::check_files(m, &root));
             clients = validate::resolve_clients(m, &root);
-            // Runner agents read DevSpace's clients first, so their pickers
-            // offer those too, each name once whatever its case, under the
-            // client each repo belongs to.
-            let store = if m.agents.is_some() {
+            // Runner agents read DevSpace's clients first, and a script that
+            // takes values from them (`envFromClients`) reads its repo's, so
+            // their pickers offer those too, each name once whatever its
+            // case, under the client each repo belongs to.
+            let reads_store =
+                m.agents.is_some() || m.tools.iter().any(|t| !t.env_from_clients.is_empty());
+            let store = if reads_store {
                 crate::clients::Store::user().options()
             } else {
                 Vec::new()
@@ -203,7 +206,7 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
                     clients.push(option.name.clone());
                 }
             }
-            if m.agents.is_some() {
+            if reads_store {
                 clients.sort_by_key(|c| c.to_lowercase());
             }
             client_options = clients

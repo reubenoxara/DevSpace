@@ -14,8 +14,8 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 use super::{
-    Fields, PipelineRun, PipelineStatus, Step, StepStatus, get_run, run_inputs, set_status,
-    set_step,
+    Fields, ForEach, PipelineRun, PipelineStatus, Step, StepStatus, get_run, run_inputs,
+    set_status, set_step,
 };
 use crate::manifest::command::RunInputs;
 use crate::manifest::types::Tool;
@@ -196,40 +196,89 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
         }
     }
 
-    // Steps that can start, in order, so a step that's passed over passes
-    // over the steps after it in the same pass.
-    let order: Vec<Step> = match super::order(&run.def) {
-        Ok(o) => o.into_iter().cloned().collect(),
+    // Finished boxes' fields.
+    for b in &run.def.for_each {
+        if run
+            .steps
+            .iter()
+            .any(|s| s.step_id == b.id && s.status == StepStatus::Succeeded)
+        {
+            fields.insert(b.id.clone(), super::box_fields(&run, &b.id));
+        }
+    }
+
+    // Steps and boxes that can start, in order, so one that's passed over
+    // passes over the ones after it in the same pass.
+    let order: Vec<Node> = match super::order(&run.def) {
+        Ok(o) => o.into_iter().map(owned).collect(),
         Err(_) => {
             set_status(conn, id, PipelineStatus::Failed)?;
             return Ok(true);
         }
     };
-    for step in &order {
+    let mut started_a_box = false;
+    for node in &order {
+        let node_id = node.id().to_string();
         let status_of = |sid: &str, run: &PipelineRun| {
             run.steps
                 .iter()
                 .find(|s| s.step_id == sid)
                 .map(|s| s.status)
         };
-        let Some(state) = run.steps.iter().find(|s| s.step_id == step.id).cloned() else {
+        let Some(state) = run.steps.iter().find(|s| s.step_id == node_id).cloned() else {
             continue;
         };
-        if !matches!(state.status, StepStatus::Pending | StepStatus::Waiting) {
-            continue;
-        }
         let set = |run: &mut PipelineRun,
                    status: StepStatus,
                    step_run: Option<&str>,
                    reason: Option<&str>|
          -> rusqlite::Result<()> {
-            set_step(conn, id, &step.id, status, step_run, reason)?;
-            if let Some(s) = run.steps.iter_mut().find(|s| s.step_id == step.id) {
+            set_step(conn, id, &node_id, status, step_run, reason)?;
+            if let Some(s) = run.steps.iter_mut().find(|s| s.step_id == node_id) {
                 s.status = status;
             }
             Ok(())
         };
-        if let Some(stuck) = step.after.iter().find(|a| {
+
+        // A box that has started moves on with its items' steps.
+        if let Node::Box(b) = node
+            && !matches!(state.status, StepStatus::Pending)
+        {
+            if !matches!(state.status, StepStatus::Running | StepStatus::Failed) {
+                continue;
+            }
+            let outcomes = super::box_outcomes(&run, &b.id);
+            let failed = outcomes
+                .iter()
+                .filter(|(_, o)| *o == Some(StepStatus::Failed))
+                .count();
+            let next = if outcomes.iter().any(|(_, o)| o.is_none()) {
+                (StepStatus::Running, None)
+            } else if failed > 0 {
+                (
+                    StepStatus::Failed,
+                    Some(format!("{failed} of {} items failed.", outcomes.len())),
+                )
+            } else {
+                (StepStatus::Succeeded, None)
+            };
+            if next.0 != state.status || next.1 != state.reason {
+                set(&mut run, next.0, None, next.1.as_deref())?;
+            }
+            if next.0 == StepStatus::Succeeded {
+                fields.insert(b.id.clone(), super::box_fields(&run, &b.id));
+            }
+            continue;
+        }
+
+        if !matches!(state.status, StepStatus::Pending | StepStatus::Waiting) {
+            continue;
+        }
+        let after: &[String] = match node {
+            Node::Step(s) => &s.after,
+            Node::Box(b) => &b.after,
+        };
+        if let Some(stuck) = after.iter().find(|a| {
             matches!(
                 status_of(a, &run),
                 Some(StepStatus::Failed | StepStatus::NotRun)
@@ -243,10 +292,43 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
             )?;
             continue;
         }
-        if !step
-            .after
+        if !after
             .iter()
             .all(|a| status_of(a, &run).is_none_or(StepStatus::lets_others_go))
+        {
+            continue;
+        }
+
+        let step = match node {
+            Node::Step(s) => s,
+            Node::Box(b) => {
+                match super::box_items(b, &run.inputs, &fields) {
+                    Err(e) => set(&mut run, StepStatus::Failed, None, Some(&e))?,
+                    Ok(items) if items.is_empty() => {
+                        set(
+                            &mut run,
+                            StepStatus::Succeeded,
+                            None,
+                            Some("The list was empty."),
+                        )?;
+                        fields.insert(b.id.clone(), super::box_fields(&run, &b.id));
+                    }
+                    Ok(items) => {
+                        run.def = super::expand_box(conn, &run, &b.id, &items)?;
+                        if let Some(s) = run.steps.iter_mut().find(|s| s.step_id == b.id) {
+                            s.status = StepStatus::Running;
+                        }
+                        started_a_box = true;
+                    }
+                }
+                continue;
+            }
+        };
+        // One at a time, carrying on: the item before has to have ended.
+        if let Some(c) = &step.copy
+            && c.after_ended
+                .iter()
+                .any(|a| status_of(a, &run).is_some_and(StepStatus::is_active))
         {
             continue;
         }
@@ -302,20 +384,55 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
         }
     }
 
-    let has = |st: StepStatus| run.steps.iter().any(|s| s.status == st);
-    // Steps still pending wait behind a running or waiting step: in step
-    // order, every other pending step was settled above.
-    let status = if has(StepStatus::Running) {
+    // Steps only: a box is running while its items' steps are, which these
+    // already say. Steps still pending wait behind a running or waiting step:
+    // in order, every other pending step was settled above.
+    let boxes: Vec<&str> = run.def.for_each.iter().map(|b| b.id.as_str()).collect();
+    let has = |st: StepStatus| {
+        run.steps
+            .iter()
+            .any(|s| s.status == st && !boxes.contains(&s.step_id.as_str()))
+    };
+    let status = if has(StepStatus::Running) || started_a_box {
+        // A box that just started has its items' steps to start next pass.
         PipelineStatus::Running
     } else if has(StepStatus::Waiting) || has(StepStatus::Review) {
         PipelineStatus::Waiting
-    } else if has(StepStatus::Failed) {
+    } else if has(StepStatus::Failed)
+        || run
+            .steps
+            .iter()
+            .any(|s| s.status == StepStatus::Failed && boxes.contains(&s.step_id.as_str()))
+    {
         PipelineStatus::Failed
     } else {
         PipelineStatus::Finished
     };
     set_status(conn, id, status)?;
     Ok(status != PipelineStatus::Running)
+}
+
+/// A node that doesn't borrow the run, so the run can change as it goes.
+#[derive(Debug, Clone)]
+enum Node {
+    Step(Box<Step>),
+    Box(ForEach),
+}
+
+impl Node {
+    fn id(&self) -> &str {
+        match self {
+            Node::Step(s) => &s.id,
+            Node::Box(b) => &b.id,
+        }
+    }
+}
+
+fn owned(n: super::Node<'_>) -> Node {
+    match n {
+        super::Node::Step(s) => Node::Step(Box::new(s.clone())),
+        super::Node::Box(b) => Node::Box(b.clone()),
+    }
 }
 
 /// Stops a pipeline run: its running steps' runs are stopped and nothing
@@ -970,5 +1087,251 @@ mod tests {
         assert_eq!(status(&conn, &id, "b"), StepStatus::Pending);
         assert!(!tick(&conn, &id, &mut fake).unwrap());
         assert_eq!(status(&conn, &id, "b"), StepStatus::Running);
+    }
+
+    /// find → for each PR in {find.prs}: review → check → summary.
+    fn box_def(one_at_a_time: bool, carry_on: bool) -> PipelineDef {
+        let mut d = def(vec![
+            step("find", &[], &[]),
+            step("review", &[], &[("target", "{each.item}")]),
+            step("check", &["review"], &[("target", "{review.verdict}")]),
+            step(
+                "summary",
+                &["each"],
+                &[("target", "{each.succeeded}/{each.count}")],
+            ),
+        ]);
+        d.steps[1].in_box = Some("each".into());
+        d.steps[2].in_box = Some("each".into());
+        d.for_each = vec![ForEach {
+            id: "each".into(),
+            after: vec!["find".into()],
+            items: "{find.prs}".into(),
+            one_at_a_time,
+            carry_on,
+            max: 20,
+        }];
+        d
+    }
+
+    fn box_fake() -> Fake {
+        let mut fake = Fake::default();
+        for t in ["find", "review", "check", "summary"] {
+            fake.tools
+                .insert(t.into(), tool(t, vec![param("target", false)]));
+        }
+        fake
+    }
+
+    fn started(fake: &Fake) -> Vec<(String, String)> {
+        use crate::manifest::command::InputValue;
+        fake.started
+            .iter()
+            .map(|(id, i)| {
+                let target = match i.params.get("target") {
+                    Some(InputValue::Text(t)) => t.clone(),
+                    _ => String::new(),
+                };
+                (id.clone(), target)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_box_runs_its_steps_for_each_item_then_what_comes_after() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
+        let mut fake = box_fake();
+        let d = box_def(false, false);
+        assert_eq!(
+            validate(&d, &|_, t| fake.tools.get(t).cloned()),
+            Vec::<String>::new()
+        );
+        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
+
+        // Only find has a row to start with; the box waits for it.
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "each"), StepStatus::Pending);
+        finish(
+            &mut fake,
+            "find",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "prs: 41, 44\n")),
+        );
+
+        // The box starts: a copy of each of its steps for each PR.
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "each"), StepStatus::Running);
+        let run = get_run(&conn, &id).unwrap().unwrap();
+        let copies: Vec<&str> = run
+            .def
+            .steps
+            .iter()
+            .filter(|s| s.copy.is_some())
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(copies, ["review#1", "check#1", "review#2", "check#2"]);
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(
+            started(&fake)[1..],
+            [
+                ("review#1".to_string(), "41".to_string()),
+                ("review#2".to_string(), "44".to_string())
+            ]
+        );
+
+        // Each item's next step takes its own item's fields.
+        finish(
+            &mut fake,
+            "review#1",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "verdict: ok\n")),
+        );
+        finish(
+            &mut fake,
+            "review#2",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "verdict: changes\n")),
+        );
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(
+            started(&fake)[3..],
+            [
+                ("check#1".to_string(), "ok".to_string()),
+                ("check#2".to_string(), "changes".to_string())
+            ]
+        );
+        assert_eq!(status(&conn, &id, "summary"), StepStatus::Pending);
+
+        // Once every item is done, the box has succeeded and summary gets its count.
+        finish(&mut fake, "check#1", RunStatus::Succeeded, None);
+        finish(&mut fake, "check#2", RunStatus::Succeeded, None);
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "each"), StepStatus::Succeeded);
+        assert_eq!(
+            started(&fake).last().unwrap(),
+            &("summary".to_string(), "2/2".to_string())
+        );
+        let run = get_run(&conn, &id).unwrap().unwrap();
+        let f = box_fields(&run, "each");
+        assert_eq!(f["items"], "41 44");
+        assert_eq!(f["failed"], "0");
+        finish(&mut fake, "summary", RunStatus::Succeeded, None);
+        assert!(tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(
+            get_run(&conn, &id).unwrap().unwrap().status,
+            PipelineStatus::Finished
+        );
+    }
+
+    #[test]
+    fn one_at_a_time_a_failure_stops_the_rest_until_it_is_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
+        let mut fake = box_fake();
+        let id = create_run(&conn, "pl", &box_def(true, false), &BTreeMap::new(), None).unwrap();
+        tick(&conn, &id, &mut fake).unwrap();
+        finish(
+            &mut fake,
+            "find",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "prs: 41 44\n")),
+        );
+        tick(&conn, &id, &mut fake).unwrap();
+        tick(&conn, &id, &mut fake).unwrap();
+        // Only the first item starts.
+        assert_eq!(status(&conn, &id, "review#1"), StepStatus::Running);
+        assert_eq!(status(&conn, &id, "review#2"), StepStatus::Pending);
+
+        finish(&mut fake, "review#1", RunStatus::Failed, None);
+        assert!(tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "review#2"), StepStatus::NotRun);
+        assert_eq!(status(&conn, &id, "each"), StepStatus::Failed);
+        assert_eq!(status(&conn, &id, "summary"), StepStatus::NotRun);
+        let run = get_run(&conn, &id).unwrap().unwrap();
+        assert_eq!(run.status, PipelineStatus::Failed);
+        // The box itself can't be retried; its failed step can.
+        assert!(!reopen_step(&conn, &run, "each", false).unwrap());
+        assert!(reopen_step(&conn, &run, "review#1", false).unwrap());
+        assert_eq!(status(&conn, &id, "review#2"), StepStatus::Pending);
+        assert_eq!(status(&conn, &id, "summary"), StepStatus::Pending);
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "review#1"), StepStatus::Running);
+        assert_eq!(status(&conn, &id, "each"), StepStatus::Running);
+    }
+
+    #[test]
+    fn one_at_a_time_can_carry_on_after_a_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
+        let mut fake = box_fake();
+        let id = create_run(&conn, "pl", &box_def(true, true), &BTreeMap::new(), None).unwrap();
+        tick(&conn, &id, &mut fake).unwrap();
+        finish(
+            &mut fake,
+            "find",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "prs: 41 44\n")),
+        );
+        tick(&conn, &id, &mut fake).unwrap();
+        tick(&conn, &id, &mut fake).unwrap();
+        assert_eq!(status(&conn, &id, "review#2"), StepStatus::Pending);
+        finish(&mut fake, "review#1", RunStatus::Failed, None);
+        assert!(!tick(&conn, &id, &mut fake).unwrap());
+        assert_eq!(status(&conn, &id, "check#1"), StepStatus::NotRun);
+        assert_eq!(status(&conn, &id, "review#2"), StepStatus::Running);
+        finish(
+            &mut fake,
+            "review#2",
+            RunStatus::Succeeded,
+            Some((tmp.path(), "verdict: ok\n")),
+        );
+        tick(&conn, &id, &mut fake).unwrap();
+        finish(&mut fake, "check#2", RunStatus::Succeeded, None);
+        assert!(tick(&conn, &id, &mut fake).unwrap());
+        let run = get_run(&conn, &id).unwrap().unwrap();
+        assert_eq!(status(&conn, &id, "each"), StepStatus::Failed);
+        assert_eq!(
+            run.steps
+                .iter()
+                .find(|s| s.step_id == "each")
+                .unwrap()
+                .reason
+                .as_deref(),
+            Some("1 of 2 items failed.")
+        );
+        assert_eq!(status(&conn, &id, "summary"), StepStatus::NotRun);
+    }
+
+    #[test]
+    fn a_box_with_no_items_succeeds_and_one_with_too_many_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
+        for (prs, want, reason) in [
+            ("prs: \n", StepStatus::Succeeded, "The list was empty."),
+            (
+                "prs: 1 2 3\n",
+                StepStatus::Failed,
+                "The list has 3 items, more than the box's most of 2.",
+            ),
+        ] {
+            let mut fake = box_fake();
+            let mut d = box_def(false, false);
+            d.for_each[0].max = 2;
+            let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
+            tick(&conn, &id, &mut fake).unwrap();
+            finish(
+                &mut fake,
+                "find",
+                RunStatus::Succeeded,
+                Some((tmp.path(), prs)),
+            );
+            tick(&conn, &id, &mut fake).unwrap();
+            let run = get_run(&conn, &id).unwrap().unwrap();
+            let each = run.steps.iter().find(|s| s.step_id == "each").unwrap();
+            assert_eq!(each.status, want);
+            assert_eq!(each.reason.as_deref(), Some(reason));
+            assert!(run.def.steps.iter().all(|s| s.copy.is_none()));
+        }
     }
 }

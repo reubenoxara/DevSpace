@@ -154,6 +154,7 @@ fn read_one(folder: &Folder, id: &str, path: PathBuf) -> Pipeline {
             name: id.to_string(),
             description: None,
             inputs: vec![],
+            for_each: vec![],
             steps: vec![],
         }),
         version: version(&path),

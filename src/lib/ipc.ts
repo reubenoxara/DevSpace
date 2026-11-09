@@ -45,6 +45,8 @@ import {
   type PreviewItem_Serialize,
   type StepState_Serialize,
   type Step_Serialize,
+  type ForEach_Serialize,
+  type StepCopy_Serialize,
   type PipelineInput_Serialize,
   type Condition as ConditionType,
   type ConditionOp,
@@ -591,6 +593,8 @@ export type ToolPreview = Preview_Serialize;
 export type ToolPreviewItem = PreviewItem_Serialize;
 export type StepState = StepState_Serialize;
 export type PipelineStep = Step_Serialize;
+export type ForEachBox = ForEach_Serialize;
+export type StepCopy = StepCopy_Serialize;
 export type PipelineInput = PipelineInput_Serialize;
 export type Condition = ConditionType;
 export type { ConditionOp, PipelineStatus, StepStatus, DecisionKind };

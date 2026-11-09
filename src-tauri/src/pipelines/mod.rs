@@ -10,6 +10,13 @@
 //! always waits for Continue, whatever the pipeline says, and Continue is
 //! only offered on the pipeline run's page.
 //!
+//! A **for each** box runs the steps inside it once for each item of a list
+//! (an earlier step's report field, or an input). The steps in a box are
+//! templates: when the box starts, the coordinator adds a copy of each for
+//! every item to the pipeline run's definition (`triage#1`, `triage#2`…, see
+//! `expand_box`), so gates, reviews, Retry and Skip work on each copy as on
+//! any step. Steps wired after the box wait for every item.
+//!
 //! Definitions are files in the repo, `<id>.json` in the folder a manifest's
 //! `pipelines` names (`files`), so they can be shared like agents; pipeline
 //! runs live in SQLite with the definition they ran. Each pipeline run is driven
@@ -41,9 +48,49 @@ pub struct PipelineDef {
     /// What the pipeline asks for when it starts, e.g. the client and ticket.
     #[serde(default)]
     pub inputs: Vec<PipelineInput>,
+    /// Boxes whose steps run once for each item of a list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub for_each: Vec<ForEach>,
     #[serde(default)]
     pub steps: Vec<Step>,
 }
+
+/// The most items a for-each box runs, as for lanes.
+pub const MAX_ITEMS: u32 = 20;
+
+fn default_max() -> u32 {
+    MAX_ITEMS
+}
+
+/// A box of steps run once for each item of a list. Its steps name it with
+/// `in`; inside, `{<box>.item}` is the item. Steps after it get its `count`,
+/// `succeeded`, `failed`, `skipped`, `items` and `status`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ForEach {
+    /// Lowercase letters, digits and `-`, like a step's.
+    pub id: String,
+    /// The steps (or boxes) that finish before the box starts.
+    #[serde(default)]
+    pub after: Vec<String>,
+    /// The list, as text with placeholders (`{find.prs}`), split at commas,
+    /// spaces and new lines.
+    pub items: String,
+    /// Starts the next item only once the last one is done, for work on the
+    /// same files. Otherwise every item starts at once (within the queue's
+    /// limits).
+    #[serde(default)]
+    pub one_at_a_time: bool,
+    /// One at a time, a failed item doesn't stop the items after it.
+    #[serde(default)]
+    pub carry_on: bool,
+    /// The most items it runs; more fails the box. 20 at most.
+    #[serde(default = "default_max")]
+    pub max: u32,
+}
+
+/// The fields a for-each box gives the steps after it.
+pub const BOX_FIELDS: [&str; 6] = ["count", "succeeded", "failed", "skipped", "items", "status"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +117,53 @@ pub struct Step {
     pub inputs: BTreeMap<String, String>,
     #[serde(default)]
     pub gate: Gate,
+    /// The for-each box it's in, if any.
+    #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")]
+    pub in_box: Option<String>,
+    /// Set by DevSpace on the copies of a box's steps it adds when the box
+    /// starts; never in a pipeline file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub copy: Option<StepCopy>,
+}
+
+/// Which item a copy of a box's step runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StepCopy {
+    /// 1 for the first item.
+    pub item: u32,
+    pub value: String,
+    /// The step in the box it's a copy of.
+    pub of: String,
+    /// Steps that must have ended, however they ended, before it starts: the
+    /// item before's, when one at a time carries on after a failure.
+    #[serde(default)]
+    pub after_ended: Vec<String>,
+}
+
+impl Step {
+    /// A step in a box that hasn't been copied for an item: it never runs
+    /// itself.
+    pub fn is_template(&self) -> bool {
+        self.in_box.is_some() && self.copy.is_none()
+    }
+}
+
+/// A step or a for-each box: what the coordinator moves along.
+#[derive(Debug, Clone, Copy)]
+pub enum Node<'a> {
+    Step(&'a Step),
+    Box(&'a ForEach),
+}
+
+impl<'a> Node<'a> {
+    pub fn id(&self) -> &'a str {
+        match self {
+            Node::Step(s) => &s.id,
+            Node::Box(b) => &b.id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
@@ -135,60 +229,94 @@ fn valid_input_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// The steps in an order where each comes after the steps it waits for, or
-/// the steps on a cycle.
-pub fn order(def: &PipelineDef) -> Result<Vec<&Step>, Vec<String>> {
+/// What a node waits for: a step's `after` (and a copy's `after_ended`), or
+/// a box's `after` and the copies of its steps.
+fn deps<'a>(def: &'a PipelineDef, id: &str) -> Vec<&'a str> {
+    if let Some(b) = def.for_each.iter().find(|b| b.id == id) {
+        let copies = def
+            .steps
+            .iter()
+            .filter(|s| s.copy.is_some() && s.in_box.as_deref() == Some(id))
+            .map(|s| s.id.as_str());
+        return b.after.iter().map(String::as_str).chain(copies).collect();
+    }
+    def.steps
+        .iter()
+        .find(|s| s.id == id)
+        .map(|s| {
+            s.after
+                .iter()
+                .chain(s.copy.iter().flat_map(|c| &c.after_ended))
+                .map(String::as_str)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The steps that run and the boxes, in an order where each comes after
+/// what it waits for, or the ids on a cycle. A box's own steps (templates)
+/// aren't in it: their copies are, once the box has started.
+pub fn order(def: &PipelineDef) -> Result<Vec<Node<'_>>, Vec<String>> {
+    let nodes: Vec<Node> = def
+        .steps
+        .iter()
+        .filter(|s| !s.is_template())
+        .map(Node::Step)
+        .chain(def.for_each.iter().map(Node::Box))
+        .collect();
+    let known: BTreeSet<&str> = nodes.iter().map(Node::id).collect();
     let mut done: BTreeSet<&str> = BTreeSet::new();
     let mut out = Vec::new();
-    while out.len() < def.steps.len() {
+    while out.len() < nodes.len() {
         let before = out.len();
-        for s in &def.steps {
-            if !done.contains(s.id.as_str())
-                && s.after
+        for n in &nodes {
+            if !done.contains(n.id())
+                && deps(def, n.id())
                     .iter()
-                    .all(|a| done.contains(a.as_str()) || !def.steps.iter().any(|x| &x.id == a))
+                    .all(|a| done.contains(a) || !known.contains(a))
             {
-                done.insert(&s.id);
-                out.push(s);
+                done.insert(n.id());
+                out.push(*n);
             }
         }
         if out.len() == before {
-            return Err(def
-                .steps
+            return Err(nodes
                 .iter()
-                .filter(|s| !done.contains(s.id.as_str()))
-                .map(|s| s.id.clone())
+                .filter(|n| !done.contains(n.id()))
+                .map(|n| n.id().to_string())
                 .collect());
         }
     }
     Ok(out)
 }
 
-/// Every step `id` waits for, directly or not.
+/// Every step or box `id` waits for, directly or not.
 pub fn ancestors<'a>(def: &'a PipelineDef, id: &str) -> BTreeSet<&'a str> {
     let mut seen = BTreeSet::new();
-    let mut todo: Vec<&str> = def
-        .steps
-        .iter()
-        .find(|s| s.id == id)
-        .map(|s| s.after.iter().map(String::as_str).collect())
-        .unwrap_or_default();
+    let mut todo = deps(def, id);
     while let Some(next) = todo.pop() {
-        if let Some(step) = def.steps.iter().find(|s| s.id == next)
-            && seen.insert(step.id.as_str())
+        let node = def
+            .steps
+            .iter()
+            .map(|s| s.id.as_str())
+            .chain(def.for_each.iter().map(|b| b.id.as_str()))
+            .find(|n| *n == next);
+        if let Some(n) = node
+            && seen.insert(n)
         {
-            todo.extend(step.after.iter().map(String::as_str));
+            todo.extend(deps(def, n));
         }
     }
     seen
 }
 
-/// Every step that waits for `id`, directly or not.
+/// Every step or box that waits for `id`, directly or not.
 pub fn descendants<'a>(def: &'a PipelineDef, id: &str) -> BTreeSet<&'a str> {
     def.steps
         .iter()
-        .filter(|s| ancestors(def, &s.id).contains(id))
         .map(|s| s.id.as_str())
+        .chain(def.for_each.iter().map(|b| b.id.as_str()))
+        .filter(|n| ancestors(def, n).contains(id))
         .collect()
 }
 
@@ -212,8 +340,9 @@ pub fn placeholders(text: &str) -> Vec<(String, String)> {
     out
 }
 
-/// What's wrong with a pipeline, as `steps.<id>: message` lines. `tool`
-/// finds a step's tool among the scanned projects.
+/// What's wrong with a pipeline, as `steps.<id>: message` (and
+/// `forEach.<id>: message`) lines. `tool` finds a step's tool among the
+/// scanned projects.
 pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) -> Vec<String> {
     let mut problems = Vec::new();
     if def.name.trim().is_empty() {
@@ -237,38 +366,162 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
         problems.push("steps: add a step.".to_string());
     }
     let mut ids = BTreeSet::new();
-    for s in &def.steps {
-        if !valid_step_id(&s.id) || s.id == "inputs" {
+    for (what, id) in def
+        .steps
+        .iter()
+        .map(|s| ("steps", &s.id))
+        .chain(def.for_each.iter().map(|b| ("forEach", &b.id)))
+    {
+        if !valid_step_id(id) || id == "inputs" {
             problems.push(format!(
-                "steps.{}: name it with lowercase letters, digits and -, not \"inputs\".",
-                s.id
+                "{what}.{id}: name it with lowercase letters, digits and -, not \"inputs\"."
             ));
-        } else if !ids.insert(s.id.as_str()) {
+        } else if !ids.insert(id.as_str()) {
             problems.push(format!(
-                "steps.{}: there are two steps with this name.",
-                s.id
+                "{what}.{id}: there's another step or box with this name."
             ));
         }
     }
+    // The box each step is in.
+    let box_of = |id: &str| -> Option<&str> {
+        def.steps
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.in_box.as_deref())
+    };
     if let Err(cycle) = order(def) {
         problems.push(format!(
             "steps: {} wait for each other, so none of them could start.",
             cycle.join(", ")
         ));
     }
+    for b in &def.for_each {
+        let at = format!("forEach.{}", b.id);
+        if !def.steps.iter().any(|s| s.in_box.as_deref() == Some(&b.id)) {
+            problems.push(format!("{at}: put a step in the box."));
+        }
+        if b.items.trim().is_empty() {
+            problems.push(format!(
+                "{at}.items: say what the list is, e.g. {{find.prs}}."
+            ));
+        }
+        if b.max == 0 || b.max > MAX_ITEMS {
+            problems.push(format!("{at}.max: between 1 and {MAX_ITEMS}."));
+        }
+        if b.carry_on && !b.one_at_a_time {
+            problems.push(format!(
+                "{at}.carryOn: only items run one at a time stop after a failure."
+            ));
+        }
+        for a in &b.after {
+            if a == &b.id {
+                problems.push(format!("{at}.after: a box can't wait for itself."));
+            } else if !ids.contains(a.as_str()) {
+                problems.push(format!("{at}.after: there's no step {a}."));
+            } else if let Some(inner) = box_of(a) {
+                problems.push(format!(
+                    "{at}.after: {a} is in the box {inner}; wire this after {inner} instead."
+                ));
+            }
+        }
+        let before = ancestors(def, &b.id);
+        for (a, f) in placeholders(&b.items) {
+            if a == "inputs" {
+                if !names.contains(f.as_str()) {
+                    problems.push(format!("{at}.items: the pipeline has no input {f}."));
+                }
+            } else if !before.contains(a.as_str()) {
+                problems.push(format!(
+                    "{at}.items: {{{a}…}} needs {a} to be among the steps this box comes after."
+                ));
+            }
+        }
+        // Its steps, in an order where each comes after the ones it waits for.
+        let inner: Vec<&Step> = def
+            .steps
+            .iter()
+            .filter(|s| s.in_box.as_deref() == Some(&b.id))
+            .collect();
+        let mut done: BTreeSet<&str> = BTreeSet::new();
+        loop {
+            let before = done.len();
+            for s in &inner {
+                if s.after
+                    .iter()
+                    .all(|a| done.contains(a.as_str()) || box_of(a) != Some(&b.id))
+                {
+                    done.insert(&s.id);
+                }
+            }
+            if done.len() == inner.len() {
+                break;
+            }
+            if done.len() == before {
+                let cycle: Vec<&str> = inner
+                    .iter()
+                    .map(|s| s.id.as_str())
+                    .filter(|s| !done.contains(s))
+                    .collect();
+                problems.push(format!(
+                    "{at}: {} wait for each other, so none of them could start.",
+                    cycle.join(", ")
+                ));
+                break;
+            }
+        }
+    }
     for s in &def.steps {
         let at = format!("steps.{}", s.id);
+        if s.copy.is_some() {
+            problems.push(format!(
+                "{at}: copy is written by DevSpace while a box runs, never in a pipeline file."
+            ));
+        }
+        let in_box = s.in_box.as_deref();
+        if let Some(b) = in_box
+            && !def.for_each.iter().any(|x| x.id == b)
+        {
+            problems.push(format!("{at}.in: there's no for-each box {b}."));
+        }
         for a in &s.after {
             if a == &s.id {
                 problems.push(format!("{at}.after: a step can't wait for itself."));
             } else if !ids.contains(a.as_str()) {
                 problems.push(format!("{at}.after: there's no step {a}."));
+            } else if in_box.is_some() && box_of(a) != in_box {
+                problems.push(format!(
+                    "{at}.after: a step in a box comes after steps in the same box only; wire the box after {a} instead."
+                ));
+            } else if in_box.is_none()
+                && let Some(inner) = box_of(a)
+            {
+                problems.push(format!(
+                    "{at}.after: {a} is in the box {inner}; wire this after {inner} instead."
+                ));
             }
         }
-        let before = ancestors(def, &s.id);
-        let check_ref = |what: &str, step: &str| -> Option<String> {
+        // What it may name: what it comes after, and inside a box, what the
+        // box comes after and the box's item.
+        let mut before = ancestors(def, &s.id);
+        if let Some(b) = in_box {
+            before.extend(ancestors(def, b));
+        }
+        let check_ref = |what: &str, step: &str, field: &str| -> Option<String> {
             if step == "inputs" {
                 return None;
+            }
+            if Some(step) == in_box {
+                return (field != "item").then(|| {
+                    format!("{at}.{what}: inside the box, {{{step}.item}} is the item; its other fields are for the steps after it.")
+                });
+            }
+            if def.for_each.iter().any(|b| b.id == step) && before.contains(step) {
+                return (!BOX_FIELDS.contains(&field)).then(|| {
+                    format!(
+                        "{at}.{what}: the box {step} gives {}, not {field}.",
+                        BOX_FIELDS.join(", ")
+                    )
+                });
             }
             (!before.contains(step)).then(|| {
                 format!("{at}.{what}: {{{step}…}} needs {step} to be among the steps this one comes after.")
@@ -281,11 +534,11 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
                         "{at}.inputs.{name}: the pipeline has no input {b}."
                     ));
                 }
-                problems.extend(check_ref(&format!("inputs.{name}"), &a));
+                problems.extend(check_ref(&format!("inputs.{name}"), &a, &b));
             }
         }
         if let Some(c) = &s.gate.condition {
-            problems.extend(check_ref("gate", &c.step));
+            problems.extend(check_ref("gate", &c.step, &c.field));
         }
         let Some(t) = tool(&s.project_id, &s.tool_id) else {
             problems.push(format!(
@@ -373,6 +626,40 @@ pub fn render(
     Ok(out)
 }
 
+/// `text` with each `{a.b}` placeholder that `swap` returns text for replaced
+/// by it, and the rest left as they are.
+fn swap_placeholders(text: &str, swap: impl Fn(&str, &str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let inner = &after[..close];
+        match inner.split_once('.') {
+            Some((a, b)) if !inner.contains(char::is_whitespace) => match swap(a, b) {
+                Some(r) => out.push_str(&r),
+                None => {
+                    out.push('{');
+                    out.push_str(inner);
+                    out.push('}');
+                }
+            },
+            _ => {
+                out.push('{');
+                out.push_str(inner);
+                out.push('}');
+            }
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A step's run inputs: its rendered values, typed for the tool's inputs.
 pub fn run_inputs(
     step: &Step,
@@ -428,9 +715,12 @@ pub fn fields_of(run: &crate::runs::Run) -> Fields {
         f.insert("exitCode".into(), code.to_string());
     }
     // The runner's own fields (a runner agent's worktree, branch, repo and
-    // ticket link) come before the report's, which can't change them.
+    // ticket link) come before the report's, which can't change them. Only
+    // agent mode writes them: a script's run folder isn't trusted for them.
     let own = std::path::Path::new(&run.log_path).with_file_name(crate::agents::run::RUN_FIELDS);
-    if let Ok(text) = std::fs::read_to_string(own)
+    let agent = run.argv.get(1).map(String::as_str) == Some(crate::agents::AGENT_ARG);
+    if agent
+        && let Ok(text) = std::fs::read_to_string(own)
         && let Ok(serde_json::Value::Object(map)) = serde_json::from_str(&text)
     {
         for (k, v) in map {
@@ -455,6 +745,7 @@ fn parse_def(text: &str) -> PipelineDef {
         name: "Unreadable pipeline".into(),
         description: None,
         inputs: vec![],
+        for_each: vec![],
         steps: vec![],
     })
 }
@@ -515,7 +806,7 @@ pub enum StepStatus {
 }
 
 impl StepStatus {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Waiting => "waiting",
@@ -544,6 +835,13 @@ impl StepStatus {
     /// Done, as far as later steps are concerned.
     pub fn lets_others_go(self) -> bool {
         matches!(self, Self::Succeeded | Self::Skipped)
+    }
+    /// Not done yet: it may still run, or waits for the user.
+    pub fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Pending | Self::Waiting | Self::Running | Self::Review | Self::Revise
+        )
     }
 }
 
@@ -601,14 +899,241 @@ pub fn create_run(
             batch_id
         ],
     )?;
-    for (i, s) in def.steps.iter().enumerate() {
+    // A row for each step that runs and each box; a box's steps get theirs
+    // when it starts (`expand_box`).
+    let nodes = def
+        .steps
+        .iter()
+        .filter(|s| !s.is_template())
+        .map(|s| &s.id)
+        .chain(def.for_each.iter().map(|b| &b.id));
+    for (i, node) in nodes.enumerate() {
         tx.execute(
             "INSERT INTO pipeline_steps (pipeline_run_id, step_id, position, status) VALUES (?1, ?2, ?3, 'pending')",
-            params![id, s.id, i as i64],
+            params![id, node, i as i64],
         )?;
     }
     tx.commit()?;
     Ok(id)
+}
+
+/// The id of item `n`'s copy of a box's step `of`: `triage#2`. `#` is never
+/// in a step's own id, so copies can't clash with steps.
+pub fn copy_id(of: &str, n: u32) -> String {
+    format!("{of}#{n}")
+}
+
+/// The copies of a box's steps for each item, as they'd be added to the
+/// definition: their `after`, inputs and condition point at the same item's
+/// copies, and `{<box>.item}` is the item. One at a time, an item's first
+/// steps come after every step of the item before (or only after it has
+/// ended, with `carry_on`).
+pub fn box_copies(def: &PipelineDef, b: &ForEach, items: &[String]) -> Vec<Step> {
+    let inner: Vec<&Step> = def
+        .steps
+        .iter()
+        .filter(|s| s.is_template() && s.in_box.as_deref() == Some(&b.id))
+        .collect();
+    let is_inner = |id: &str| inner.iter().any(|s| s.id == id);
+    let mut out = Vec::new();
+    for (i, value) in items.iter().enumerate() {
+        let n = i as u32 + 1;
+        let earlier: Vec<String> = if n > 1 && b.one_at_a_time {
+            inner.iter().map(|s| copy_id(&s.id, n - 1)).collect()
+        } else {
+            Vec::new()
+        };
+        for t in &inner {
+            let swap = |a: &str, f: &str| -> Option<String> {
+                if a == b.id && f == "item" {
+                    Some(value.clone())
+                } else if is_inner(a) {
+                    Some(format!("{{{}.{f}}}", copy_id(a, n)))
+                } else {
+                    None
+                }
+            };
+            let mut after: Vec<String> = t.after.iter().map(|a| copy_id(a, n)).collect();
+            let mut after_ended = Vec::new();
+            if t.after.is_empty() {
+                if b.carry_on {
+                    after_ended = earlier.clone();
+                } else {
+                    after.extend(earlier.iter().cloned());
+                }
+            }
+            let mut gate = t.gate.clone();
+            if let Some(c) = &mut gate.condition
+                && is_inner(&c.step)
+            {
+                c.step = copy_id(&c.step, n);
+            }
+            out.push(Step {
+                id: copy_id(&t.id, n),
+                project_id: t.project_id.clone(),
+                tool_id: t.tool_id.clone(),
+                after,
+                inputs: t
+                    .inputs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), swap_placeholders(v, swap)))
+                    .collect(),
+                gate,
+                in_box: Some(b.id.clone()),
+                copy: Some(StepCopy {
+                    item: n,
+                    value: value.clone(),
+                    of: t.id.clone(),
+                    after_ended,
+                }),
+            });
+        }
+    }
+    out
+}
+
+/// Starts a box: its steps' copies for each item go into the pipeline run's
+/// definition, each with a pending row, and the box is running.
+pub fn expand_box(
+    conn: &Connection,
+    run: &PipelineRun,
+    box_id: &str,
+    items: &[String],
+) -> rusqlite::Result<PipelineDef> {
+    let mut def = run.def.clone();
+    let Some(b) = def.for_each.iter().find(|b| b.id == box_id).cloned() else {
+        return Ok(def);
+    };
+    let copies = box_copies(&def, &b, items);
+    let tx = conn.unchecked_transaction()?;
+    let mut position: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(position), 0) FROM pipeline_steps WHERE pipeline_run_id = ?1",
+        [&run.id],
+        |r| r.get(0),
+    )?;
+    for c in &copies {
+        position += 1;
+        tx.execute(
+            "INSERT OR IGNORE INTO pipeline_steps (pipeline_run_id, step_id, position, status) VALUES (?1, ?2, ?3, 'pending')",
+            params![run.id, c.id, position],
+        )?;
+    }
+    def.steps.extend(copies);
+    tx.execute(
+        "UPDATE pipeline_runs SET definition = ?2 WHERE id = ?1",
+        params![run.id, serde_json::to_string(&def).unwrap_or_default()],
+    )?;
+    set_step(&tx, &run.id, box_id, StepStatus::Running, None, None)?;
+    tx.commit()?;
+    Ok(def)
+}
+
+/// The list a box runs over: its `items` filled in and split, or why it
+/// can't run.
+pub fn box_items(
+    b: &ForEach,
+    inputs: &BTreeMap<String, String>,
+    fields: &BTreeMap<String, Fields>,
+) -> Result<Vec<String>, String> {
+    let items = lane_values(&render(&b.items, inputs, fields)?);
+    if let Some(bad) = items.iter().find(|i| i.contains(['{', '}'])) {
+        return Err(format!("The item {bad} has {{ or }} in it."));
+    }
+    if items.len() as u32 > b.max {
+        return Err(format!(
+            "The list has {} items, more than the box's most of {}.",
+            items.len(),
+            b.max
+        ));
+    }
+    Ok(items)
+}
+
+/// How each item of a started box went: `(value, outcome)` in item order,
+/// with `None` while it's still going. An item failed if one of its steps
+/// failed, was skipped if one was skipped or didn't run, and succeeded if
+/// every one did.
+pub fn box_outcomes(run: &PipelineRun, box_id: &str) -> Vec<(String, Option<StepStatus>)> {
+    let mut items: BTreeMap<u32, (String, Vec<StepStatus>)> = BTreeMap::new();
+    for s in &run.def.steps {
+        let Some(c) = &s.copy else { continue };
+        if s.in_box.as_deref() != Some(box_id) {
+            continue;
+        }
+        let status = run
+            .steps
+            .iter()
+            .find(|r| r.step_id == s.id)
+            .map_or(StepStatus::Pending, |r| r.status);
+        items
+            .entry(c.item)
+            .or_insert_with(|| (c.value.clone(), Vec::new()))
+            .1
+            .push(status);
+    }
+    items
+        .into_values()
+        .map(|(value, statuses)| {
+            let outcome = if statuses.iter().any(|s| s.is_active()) {
+                None
+            } else if statuses.contains(&StepStatus::Failed) {
+                Some(StepStatus::Failed)
+            } else if statuses
+                .iter()
+                .any(|s| matches!(s, StepStatus::Skipped | StepStatus::NotRun))
+            {
+                Some(StepStatus::Skipped)
+            } else {
+                Some(StepStatus::Succeeded)
+            };
+            (value, outcome)
+        })
+        .collect()
+}
+
+/// The fields a finished box gives the steps after it.
+pub fn box_fields(run: &PipelineRun, box_id: &str) -> Fields {
+    let outcomes = box_outcomes(run, box_id);
+    let count = |want: StepStatus| outcomes.iter().filter(|(_, o)| *o == Some(want)).count();
+    let status = run
+        .steps
+        .iter()
+        .find(|s| s.step_id == box_id)
+        .map_or("pending", |s| s.status.as_str());
+    Fields::from([
+        ("count".into(), outcomes.len().to_string()),
+        ("succeeded".into(), count(StepStatus::Succeeded).to_string()),
+        ("failed".into(), count(StepStatus::Failed).to_string()),
+        ("skipped".into(), count(StepStatus::Skipped).to_string()),
+        (
+            "items".into(),
+            outcomes
+                .iter()
+                .map(|(v, _)| v.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        ("status".into(), status.to_string()),
+    ])
+}
+
+/// What every succeeded step and box of a pipeline run offers later steps.
+pub fn run_fields(
+    run: &PipelineRun,
+    get: &mut dyn FnMut(&str) -> Option<crate::runs::Run>,
+) -> BTreeMap<String, Fields> {
+    let mut fields = BTreeMap::new();
+    for s in &run.steps {
+        if s.status != StepStatus::Succeeded {
+            continue;
+        }
+        if run.def.for_each.iter().any(|b| b.id == s.step_id) {
+            fields.insert(s.step_id.clone(), box_fields(run, &s.step_id));
+        } else if let Some(r) = s.run_id.as_deref().and_then(&mut *get) {
+            fields.insert(s.step_id.clone(), fields_of(&r));
+        }
+    }
+    fields
 }
 
 fn steps_of(conn: &Connection, run_id: &str) -> rusqlite::Result<Vec<StepState>> {
@@ -920,11 +1445,17 @@ pub fn reopen_step(
     step_id: &str,
     skip: bool,
 ) -> rusqlite::Result<bool> {
+    // Steps only: a box moves on once its items' steps do.
+    let is_step = run
+        .def
+        .steps
+        .iter()
+        .any(|s| s.id == step_id && !s.is_template());
     let failed = run
         .steps
         .iter()
         .any(|s| s.step_id == step_id && s.status == StepStatus::Failed);
-    if !failed || run.status == PipelineStatus::Stopped {
+    if !is_step || !failed || run.status == PipelineStatus::Stopped {
         return Ok(false);
     }
     let tx = conn.unchecked_transaction()?;
@@ -1003,6 +1534,8 @@ pub(crate) mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             gate: Gate::default(),
+            in_box: None,
+            copy: None,
         }
     }
 
@@ -1015,6 +1548,7 @@ pub(crate) mod tests {
                 label: "Ticket".into(),
                 required: true,
             }],
+            for_each: vec![],
             steps,
         }
     }
@@ -1067,6 +1601,146 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn checks_for_each_boxes_and_their_steps() {
+        let tools = |_: &str, id: &str| Some(tool(id, vec![param("target", false)]));
+        let boxed = |mut d: PipelineDef, inner: &[usize]| {
+            for i in inner {
+                d.steps[*i].in_box = Some("each".into());
+            }
+            d.for_each = vec![ForEach {
+                id: "each".into(),
+                after: vec!["find".into()],
+                items: "{find.prs}".into(),
+                one_at_a_time: false,
+                carry_on: false,
+                max: 20,
+            }];
+            d
+        };
+        let good = boxed(
+            def(vec![
+                step("find", &[], &[]),
+                step(
+                    "review",
+                    &[],
+                    &[("target", "{each.item} {inputs.ticket} {find.repo}")],
+                ),
+                step("check", &["review"], &[("target", "{review.verdict}")]),
+                step("summary", &["each"], &[("target", "{each.failed}")]),
+            ]),
+            &[1, 2],
+        );
+        assert_eq!(validate(&good, &tools), Vec::<String>::new());
+
+        let mut bad = boxed(
+            def(vec![
+                step("find", &[], &[]),
+                step("review", &["find"], &[("target", "{each.count}")]),
+                step("check", &["review"], &[]),
+                step(
+                    "summary",
+                    &["review"],
+                    &[("target", "{each.item} {check.x}")],
+                ),
+            ]),
+            &[1, 2],
+        );
+        bad.for_each[0].max = 30;
+        bad.for_each[0].carry_on = true;
+        bad.for_each[0].items = "{summary.prs}".into();
+        bad.for_each.push(ForEach {
+            id: "empty".into(),
+            after: vec![],
+            items: " ".into(),
+            one_at_a_time: false,
+            carry_on: false,
+            max: 20,
+        });
+        let problems = validate(&bad, &tools);
+        for want in [
+            "forEach.each.max: between 1 and 20.",
+            "forEach.each.carryOn: only items run one at a time stop after a failure.",
+            "forEach.each.items: {summary…} needs summary to be among the steps this box comes after.",
+            "forEach.empty: put a step in the box.",
+            "forEach.empty.items: say what the list is, e.g. {find.prs}.",
+            "steps.review.after: a step in a box comes after steps in the same box only; wire the box after find instead.",
+            "steps.review.inputs.target: inside the box, {each.item} is the item; its other fields are for the steps after it.",
+            "steps.summary.after: review is in the box each; wire this after each instead.",
+            "steps.summary.inputs.target: {each…} needs each to be among the steps this one comes after.",
+            "steps.summary.inputs.target: {check…} needs check to be among the steps this one comes after.",
+        ] {
+            assert!(problems.iter().any(|p| p == want), "{want}\n{problems:#?}");
+        }
+
+        // Copies are DevSpace's, never a file's; a box's fields are its own.
+        let mut d = good.clone();
+        d.steps[3]
+            .inputs
+            .insert("target".into(), "{each.verdict}".into());
+        d.steps[1].copy = Some(StepCopy {
+            item: 1,
+            value: "41".into(),
+            of: "review".into(),
+            after_ended: vec![],
+        });
+        let problems = validate(&d, &tools);
+        assert!(problems.contains(&"steps.review: copy is written by DevSpace while a box runs, never in a pipeline file.".to_string()));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.starts_with("steps.summary.inputs.target: the box each gives count"))
+        );
+    }
+
+    #[test]
+    fn copies_a_boxs_steps_for_each_item() {
+        let mut d = def(vec![
+            step("find", &[], &[]),
+            step("review", &[], &[("target", "{each.item}/{find.repo}")]),
+            step("check", &["review"], &[("target", "{review.verdict}")]),
+        ]);
+        d.steps[1].in_box = Some("each".into());
+        d.steps[2].in_box = Some("each".into());
+        d.steps[2].gate.condition = Some(Condition {
+            step: "review".into(),
+            field: "verdict".into(),
+            op: ConditionOp::Is,
+            value: "ok".into(),
+        });
+        let b = ForEach {
+            id: "each".into(),
+            after: vec!["find".into()],
+            items: "{find.prs}".into(),
+            one_at_a_time: true,
+            carry_on: false,
+            max: 20,
+        };
+        d.for_each = vec![b.clone()];
+        let copies = box_copies(&d, &b, &["41".into(), "44".into()]);
+        let second = &copies[2];
+        assert_eq!(second.id, "review#2");
+        assert_eq!(second.inputs["target"], "44/{find.repo}");
+        // One at a time: after every step of the item before.
+        assert_eq!(second.after, ["review#1", "check#1"]);
+        assert_eq!(copies[3].after, ["review#2"]);
+        assert_eq!(copies[3].inputs["target"], "{review#2.verdict}");
+        assert_eq!(copies[3].gate.condition.as_ref().unwrap().step, "review#2");
+        assert_eq!(copies[3].copy.as_ref().unwrap().of, "check");
+
+        // Carrying on, it waits only for the item before to have ended.
+        let carry = ForEach {
+            carry_on: true,
+            ..b
+        };
+        let copies = box_copies(&d, &carry, &["41".into(), "44".into()]);
+        assert!(copies[2].after.is_empty());
+        assert_eq!(
+            copies[2].copy.as_ref().unwrap().after_ended,
+            ["review#1", "check#1"]
+        );
+    }
+
+    #[test]
     fn fills_in_inputs_and_earlier_fields() {
         let inputs = BTreeMap::from([("ticket".to_string(), "DE-1".to_string())]);
         let fields = BTreeMap::from([(
@@ -1115,7 +1789,7 @@ pub(crate) mod tests {
             step("c", &["a"], &[]),
             step("d", &["b", "c"], &[]),
         ]);
-        let ids: Vec<&str> = order(&d).unwrap().iter().map(|s| s.id.as_str()).collect();
+        let ids: Vec<&str> = order(&d).unwrap().iter().map(|s| s.id()).collect();
         assert_eq!(ids, ["a", "b", "c", "d"]);
         assert_eq!(ancestors(&d, "d"), BTreeSet::from(["a", "b", "c"]));
         assert_eq!(descendants(&d, "b"), BTreeSet::from(["d"]));

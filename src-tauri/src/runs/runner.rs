@@ -184,6 +184,7 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
     secrets.extend(redact::secrets_from_files(&spec.redact_files));
     secrets.extend(redact::secrets_from_files(&store.files()));
     secrets.extend(redact::secrets_from_env(client_env.clone()));
+    let report_redactor = Redactor::new(secrets.clone());
     let redactor = Redactor::new(secrets);
 
     let fifo_path = run_dir.join("input.fifo");
@@ -217,10 +218,10 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
     for (k, v) in client_env.iter().chain(&env) {
         cmd.env(k, v);
     }
-    // DevSpace's own agents keep a copy of their report with the run.
-    if spec.argv.get(1).map(String::as_str) == Some(crate::agents::AGENT_ARG) {
-        cmd.env(crate::agents::run::RUN_DIR_ENV, &run_dir);
-    }
+    // Every run can leave a report in its folder: a runner agent keeps a copy
+    // of its own there, and a script's `report.md` gives its pipeline step's
+    // fields.
+    cmd.env(crate::agents::run::RUN_DIR_ENV, &run_dir);
 
     let program = spec.argv.first().cloned().unwrap_or_default();
     let mut child = match pty.slave.spawn_command(cmd) {
@@ -316,8 +317,41 @@ pub fn execute(db_path: &Path, id: &str) -> Result<RunStatus, String> {
         Some(signal) => (None, Some(format!("Ended by {signal}"))),
         None => (Some(status.exit_code() as i32), None),
     };
+    mask_report(&run_dir, &report_redactor);
     super::slots::after_run(&conn, id, &run_dir);
     super::mark_ended(&conn, id, code, error.as_deref()).map_err(|e| e.to_string())
+}
+
+/// The most of a run's `report.md` that's kept: what the run page shows.
+const MAX_REPORT: u64 = 2 * 1024 * 1024;
+
+/// Masks the secrets in the report the run left in its folder, as its output
+/// is, so neither the run page nor a pipeline's fields show one. Anything there
+/// that isn't a plain file (a symbolic link to somewhere else) is removed, and a
+/// report past 2 MB is cut there.
+fn mask_report(run_dir: &Path, redactor: &Redactor) {
+    use std::io::Read;
+    let path = run_dir.join(crate::agents::run::RUN_REPORT);
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return;
+    };
+    if !meta.is_file() {
+        let _ = if meta.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        return;
+    }
+    let mut bytes = Vec::new();
+    let read = fs::File::open(&path).and_then(|f| f.take(MAX_REPORT).read_to_end(&mut bytes));
+    let masked = match read {
+        Ok(_) => redactor.mask_text(&String::from_utf8_lossy(&bytes)),
+        Err(_) => String::new(),
+    };
+    if crate::envfile::write_atomic(&path, &masked, 0o600).is_err() {
+        let _ = fs::remove_file(&path);
+    }
 }
 
 /// Sends `signal` to every process in the group.
@@ -527,20 +561,67 @@ mod tests {
     }
 
     #[test]
-    fn tells_only_devspace_agents_where_the_run_folder_is() {
+    fn tells_every_run_where_its_folder_is() {
         let f = fixture();
         script(&f, "show.sh", "echo \"dir=[$DEVSPACE_RUN_DIR]\"");
         let agent = create(&f, "r1", &["./show.sh", crate::agents::AGENT_ARG], &[], &[]);
         let tool = create(&f, "r2", &["./show.sh", "other"], &[], &[]);
         execute(&f.db_path, "r1").unwrap();
         execute(&f.db_path, "r2").unwrap();
-        let dir = f.root.join("runs/r1");
-        assert!(
-            fs::read_to_string(agent)
-                .unwrap()
-                .contains(&format!("dir=[{}]", dir.display()))
+        for (log, id) in [(agent, "r1"), (tool, "r2")] {
+            let dir = f.root.join("runs").join(id);
+            assert!(
+                fs::read_to_string(log)
+                    .unwrap()
+                    .contains(&format!("dir=[{}]", dir.display()))
+            );
+        }
+    }
+
+    #[test]
+    fn masks_secrets_in_a_scripts_report() {
+        let f = fixture();
+        script(
+            &f,
+            "report.sh",
+            "printf 'prs: 41 44\\ntoken: %s\\n' \"$MY_TOKEN\" > \"$DEVSPACE_RUN_DIR/report.md\"",
         );
-        assert!(fs::read_to_string(tool).unwrap().contains("dir=[]"));
+        let secrets = f.root.join("tool.env");
+        fs::write(&secrets, "MY_TOKEN=tok-0123456789abc\n").unwrap();
+        create(
+            &f,
+            "r1",
+            &["./report.sh"],
+            &[("MY_TOKEN", "tok-0123456789abc")],
+            &[secrets],
+        );
+        execute(&f.db_path, "r1").unwrap();
+        let path = f.root.join("runs/r1/report.md");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("prs: 41 44"), "{text}");
+        assert!(!text.contains("tok-0123456789abc"), "{text}");
+        let mode =
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn removes_a_report_that_links_elsewhere() {
+        let f = fixture();
+        let elsewhere = f.root.join("elsewhere.md");
+        fs::write(&elsewhere, "status: done\n").unwrap();
+        script(
+            &f,
+            "link.sh",
+            &format!(
+                "ln -s '{}' \"$DEVSPACE_RUN_DIR/report.md\"",
+                elsewhere.display()
+            ),
+        );
+        create(&f, "r1", &["./link.sh"], &[], &[]);
+        execute(&f.db_path, "r1").unwrap();
+        assert!(fs::symlink_metadata(f.root.join("runs/r1/report.md")).is_err());
+        assert_eq!(fs::read_to_string(elsewhere).unwrap(), "status: done\n");
     }
 
     #[test]

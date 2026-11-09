@@ -2163,6 +2163,67 @@ export type FieldCheck_Serialize = {
 	matches: boolean,
 };
 
+/**
+ *  A box of steps run once for each item of a list. Its steps name it with
+ *  `in`; inside, `{<box>.item}` is the item. Steps after it get its `count`,
+ *  `succeeded`, `failed`, `skipped`, `items` and `status`.
+ */
+export type ForEach = ForEach_Serialize | ForEach_Deserialize;
+
+/**
+ *  A box of steps run once for each item of a list. Its steps name it with
+ *  `in`; inside, `{<box>.item}` is the item. Steps after it get its `count`,
+ *  `succeeded`, `failed`, `skipped`, `items` and `status`.
+ */
+export type ForEach_Deserialize = {
+	/**  Lowercase letters, digits and `-`, like a step's. */
+	id: string,
+	/**  The steps (or boxes) that finish before the box starts. */
+	after?: string[],
+	/**
+	 *  The list, as text with placeholders (`{find.prs}`), split at commas,
+	 *  spaces and new lines.
+	 */
+	items: string,
+	/**
+	 *  Starts the next item only once the last one is done, for work on the
+	 *  same files. Otherwise every item starts at once (within the queue's
+	 *  limits).
+	 */
+	oneAtATime?: boolean,
+	/**  One at a time, a failed item doesn't stop the items after it. */
+	carryOn?: boolean,
+	/**  The most items it runs; more fails the box. 20 at most. */
+	max?: number,
+};
+
+/**
+ *  A box of steps run once for each item of a list. Its steps name it with
+ *  `in`; inside, `{<box>.item}` is the item. Steps after it get its `count`,
+ *  `succeeded`, `failed`, `skipped`, `items` and `status`.
+ */
+export type ForEach_Serialize = {
+	/**  Lowercase letters, digits and `-`, like a step's. */
+	id: string,
+	/**  The steps (or boxes) that finish before the box starts. */
+	after: string[],
+	/**
+	 *  The list, as text with placeholders (`{find.prs}`), split at commas,
+	 *  spaces and new lines.
+	 */
+	items: string,
+	/**
+	 *  Starts the next item only once the last one is done, for work on the
+	 *  same files. Otherwise every item starts at once (within the queue's
+	 *  limits).
+	 */
+	oneAtATime: boolean,
+	/**  One at a time, a failed item doesn't stop the items after it. */
+	carryOn: boolean,
+	/**  The most items it runs; more fails the box. 20 at most. */
+	max: number,
+};
+
 /**  The plugins a repository offers. */
 export type FoundPlugins = FoundPlugins_Serialize | FoundPlugins_Deserialize;
 
@@ -3028,6 +3089,8 @@ export type PipelineDef_Deserialize = {
 	description?: string | null,
 	/**  What the pipeline asks for when it starts, e.g. the client and ticket. */
 	inputs?: PipelineInput_Deserialize[],
+	/**  Boxes whose steps run once for each item of a list. */
+	forEach?: ForEach_Deserialize[],
 	steps?: Step_Deserialize[],
 };
 
@@ -3037,6 +3100,8 @@ export type PipelineDef_Serialize = {
 	description: string | null,
 	/**  What the pipeline asks for when it starts, e.g. the client and ticket. */
 	inputs: PipelineInput_Serialize[],
+	/**  Boxes whose steps run once for each item of a list. */
+	forEach?: ForEach_Serialize[],
 	steps: Step_Serialize[],
 };
 
@@ -4244,6 +4309,37 @@ export type SpottedRole_Serialize = {
 /**  One step: a run of one tool. */
 export type Step = Step_Serialize | Step_Deserialize;
 
+/**  Which item a copy of a box's step runs. */
+export type StepCopy = StepCopy_Serialize | StepCopy_Deserialize;
+
+/**  Which item a copy of a box's step runs. */
+export type StepCopy_Deserialize = {
+	/**  1 for the first item. */
+	item: number,
+	value: string,
+	/**  The step in the box it's a copy of. */
+	of: string,
+	/**
+	 *  Steps that must have ended, however they ended, before it starts: the
+	 *  item before's, when one at a time carries on after a failure.
+	 */
+	afterEnded?: string[],
+};
+
+/**  Which item a copy of a box's step runs. */
+export type StepCopy_Serialize = {
+	/**  1 for the first item. */
+	item: number,
+	value: string,
+	/**  The step in the box it's a copy of. */
+	of: string,
+	/**
+	 *  Steps that must have ended, however they ended, before it starts: the
+	 *  item before's, when one at a time carries on after a failure.
+	 */
+	afterEnded: string[],
+};
+
 /**  Where one step of a pipeline run is. */
 export type StepState = StepState_Serialize | StepState_Deserialize;
 
@@ -4338,6 +4434,13 @@ export type Step_Deserialize = {
 	/**  Each param's (or env input's) value, by name, as text with placeholders. */
 	inputs?: { [key in string]: string },
 	gate?: Gate_Deserialize,
+	/**  The for-each box it's in, if any. */
+	in?: string | null,
+	/**
+	 *  Set by DevSpace on the copies of a box's steps it adds when the box
+	 *  starts; never in a pipeline file.
+	 */
+	copy?: StepCopy_Deserialize | null,
 };
 
 /**  One step: a run of one tool. */
@@ -4351,6 +4454,13 @@ export type Step_Serialize = {
 	/**  Each param's (or env input's) value, by name, as text with placeholders. */
 	inputs: { [key in string]: string },
 	gate: Gate_Serialize,
+	/**  The for-each box it's in, if any. */
+	in?: string,
+	/**
+	 *  Set by DevSpace on the copies of a box's steps it adds when the box
+	 *  starts; never in a pipeline file.
+	 */
+	copy?: StepCopy_Serialize,
 };
 
 /**  One test ticket: what to run the agent on, and what a good answer says. */

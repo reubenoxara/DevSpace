@@ -408,7 +408,19 @@ fn gates(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
             } else {
                 format!("{} waits for Continue", run.def.name)
             },
-            detail: Some(format!("Step {step_id}")),
+            // A copy of a for-each box's step names its item.
+            detail: Some(
+                match run
+                    .def
+                    .steps
+                    .iter()
+                    .find(|s| s.id == step_id)
+                    .and_then(|s| s.copy.as_ref())
+                {
+                    Some(c) => format!("Step {} for {}", c.of, c.value),
+                    None => format!("Step {step_id}"),
+                },
+            ),
             ticket: crate::outputs::ticket_key(&inputs),
             since: Some(since),
             until: None,

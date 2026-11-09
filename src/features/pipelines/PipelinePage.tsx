@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Lock, Plus, Trash2 } from "lucide-react";
+import { Lock, Plus, Repeat, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -28,6 +28,7 @@ import { formatRelative } from "@/features/runs/format";
 import {
   ipc,
   type ConditionOp,
+  type ForEachBox,
   type PipelineDef,
   type PipelineStep,
   type PipelineView,
@@ -38,11 +39,15 @@ import { useProjects } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { PipelineCanvas } from "./PipelineCanvas";
 import {
+  addBox,
+  boxesOf,
   canResume,
   clientChoices,
+  moveStep,
   nextStepId,
   pipelineStatus,
   problemsFor,
+  removeBox,
   removeStep,
   renameStep,
   stepsBefore,
@@ -107,13 +112,24 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
   const tools = useStepTools();
   const dirty = JSON.stringify(def) !== JSON.stringify(saved.def);
   const problems = saved.problems;
+  const boxes = boxesOf(def);
   const step = def.steps.find((s) => s.id === selected) ?? null;
+  const box = boxes.find((b) => b.id === selected) ?? null;
+  const taken = [...def.steps, ...boxes];
 
   const setStep = (id: string, patch: Partial<PipelineStep>) =>
     setDef((d) => ({ ...d, steps: d.steps.map((s) => (s.id === id ? { ...s, ...patch } : s)) }));
+  const setBox = (id: string, patch: Partial<ForEachBox>) =>
+    setDef((d) => ({
+      ...d,
+      forEach: boxesOf(d).map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    }));
 
+  // A new step goes after the one picked, in its box; with a box picked, into it.
   const addStep = () => {
-    const id = nextStepId(def.steps, "step");
+    const id = nextStepId(taken, "step");
+    const into = box?.id ?? step?.in ?? null;
+    const after = box ? [] : selected ? [selected] : [];
     setDef((d) => ({
       ...d,
       steps: [
@@ -122,13 +138,21 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
           id,
           projectId: "",
           toolId: "",
-          after: selected ? [selected] : [],
+          after,
           inputs: {},
           gate: { manual: false, review: false, condition: null },
+          ...(into ? { in: into } : {}),
         },
       ],
     }));
     setSelected(id);
+  };
+  // A new box goes after the step or box picked, when it's outside a box.
+  const addForEach = () => {
+    const after = selected && !step?.in ? [selected] : [];
+    const added = addBox(def, after);
+    setDef(added.def);
+    setSelected(added.id);
   };
 
   return (
@@ -194,29 +218,57 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
         <section aria-label="Steps" className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-medium">Steps</h2>
-            <Button size="sm" onClick={addStep}>
-              <Plus className="size-4" strokeWidth={1.5} />
-              Add step
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="ghost" onClick={addForEach}>
+                <Repeat className="size-4" strokeWidth={1.5} />
+                Add for each
+              </Button>
+              <Button size="sm" onClick={addStep}>
+                <Plus className="size-4" strokeWidth={1.5} />
+                {box ? "Add step to box" : "Add step"}
+              </Button>
+            </div>
           </div>
           <div className="grid grid-cols-[minmax(0,1fr)_340px] gap-4">
             <PipelineCanvas
               steps={def.steps}
+              boxes={boxes}
               toolName={(s) => tools.find(s)?.tool.name ?? (s.toolId || "Choose a tool")}
               publishes={(s) => !!tools.find(s)?.tool.publishes}
               selected={selected}
               onSelect={setSelected}
               problems={(id) => (dirty ? 0 : problemsFor(problems, id).length)}
               onWire={(from, to) => {
-                const target = def.steps.find((s) => s.id === to);
-                // Never a loop: a step can't come after one that comes after it.
+                const source = def.steps.find((s) => s.id === from);
+                const step = def.steps.find((s) => s.id === to);
+                const target = step ?? boxes.find((b) => b.id === to);
+                // Never a loop: nothing comes after what comes after it.
                 if (!target || target.after.includes(from)) return;
-                if (stepsBefore(def.steps, from).includes(to)) return;
-                setStep(to, { after: [...target.after, from] });
+                if (stepsBefore(def, from).includes(to)) return;
+                // Only within one box, or between things outside boxes.
+                if ((source?.in ?? null) !== (step?.in ?? null)) return;
+                if (step) setStep(to, { after: [...step.after, from] });
+                else setBox(to, { after: [...target.after, from] });
                 setSelected(to);
               }}
             />
-            {step ? (
+            {box ? (
+              <BoxInspector
+                key={box.id}
+                def={def}
+                box={box}
+                problems={dirty ? [] : problemsFor(problems, box.id)}
+                onChange={(patch) => setBox(box.id, patch)}
+                onRename={(to) => {
+                  setDef((d) => renameStep(d, box.id, to));
+                  setSelected(to);
+                }}
+                onRemove={() => {
+                  setDef((d) => removeBox(d, box.id));
+                  setSelected(null);
+                }}
+              />
+            ) : step ? (
               <StepInspector
                 key={step.id}
                 def={def}
@@ -224,6 +276,7 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
                 tools={tools}
                 problems={dirty ? [] : problemsFor(problems, step.id)}
                 onChange={(patch) => setStep(step.id, patch)}
+                onMove={(into) => setDef((d) => moveStep(d, step.id, into))}
                 onRename={(to) => {
                   setDef((d) => renameStep(d, step.id, to));
                   setSelected(to);
@@ -233,11 +286,13 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
                   setSelected(null);
                 }}
                 onRunOnly={
-                  dirty || problems.length > 0 ? undefined : () => setRunningStep(step.id)
+                  dirty || problems.length > 0 || step.in
+                    ? undefined
+                    : () => setRunningStep(step.id)
                 }
               />
             ) : (
-              <p className="text-sm text-fg-muted">Pick a step to edit it.</p>
+              <p className="text-sm text-fg-muted">Pick a step or a box to edit it.</p>
             )}
           </div>
         </section>
@@ -393,6 +448,7 @@ function StepInspector({
   tools,
   problems,
   onChange,
+  onMove,
   onRename,
   onRemove,
   onRunOnly,
@@ -402,6 +458,8 @@ function StepInspector({
   tools: ReturnType<typeof useStepTools>;
   problems: string[];
   onChange: (patch: Partial<PipelineStep>) => void;
+  /** Puts it in a for-each box, or takes it out (`null`). */
+  onMove: (box: string | null) => void;
   onRename: (to: string) => void;
   onRemove: () => void;
   /** Runs this step alone; missing while it can't (unsaved, or problems). */
@@ -410,13 +468,20 @@ function StepInspector({
   // The inspector is keyed by the step's id, so a rename starts it afresh.
   const [name, setName] = useState(step.id);
   const chosen = tools.find(step);
-  const before = stepsBefore(def.steps, step.id);
-  const others = def.steps.filter((s) => s.id !== step.id);
+  const boxes = boxesOf(def);
+  const before = stepsBefore(def, step.id);
+  // It comes after steps in its own box, or outside boxes after steps and boxes outside.
+  const others = [
+    ...def.steps.filter((s) => s.id !== step.id && (s.in ?? null) === (step.in ?? null)),
+    ...(step.in ? [] : boxes),
+  ];
   const fields = chosen ? [...chosen.tool.params, ...chosen.tool.env] : [];
   const projects = [...new Set(tools.list.map((t) => t.project.id))];
+  const isBox = (id: string) => boxes.some((b) => b.id === id);
   const placeholders = [
+    ...(step.in ? [`{${step.in}.item}`] : []),
     ...def.inputs.filter((i) => i.name).map((i) => `{inputs.${i.name}}`),
-    ...before.map((b) => `{${b}.status}`),
+    ...before.map((b) => (isBox(b) ? `{${b}.count}` : `{${b}.status}`)),
   ];
   const condition = step.gate.condition;
 
@@ -434,11 +499,36 @@ function StepInspector({
           onChange={(e) => setName(e.target.value)}
           onBlur={() => {
             const to = name.trim();
-            if (to && to !== step.id && !def.steps.some((s) => s.id === to)) onRename(to);
-            else setName(step.id);
+            if (to && to !== step.id && !def.steps.some((s) => s.id === to) && !isBox(to)) {
+              onRename(to);
+            } else setName(step.id);
           }}
         />
       </div>
+      {boxes.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="step-box">In box</Label>
+          <Select value={step.in ?? NONE} onValueChange={(v) => onMove(v === NONE ? null : v)}>
+            <SelectTrigger id="step-box" aria-label="In box">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NONE}>Not in a box</SelectItem>
+              {boxes.map((b) => (
+                <SelectItem key={b.id} value={b.id}>
+                  <span className="font-mono">{b.id}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {step.in && (
+            <p className="text-xs text-fg-muted">
+              Runs once for each item; <code className="font-mono">{`{${step.in}.item}`}</code> is
+              the item.
+            </p>
+          )}
+        </div>
+      )}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="step-tool">Tool</Label>
         <Select
@@ -447,7 +537,7 @@ function StepInspector({
             const [projectId, toolId] = v.split("/");
             onChange({ projectId, toolId, inputs: {} });
             if (/^step(-\d+)?$/.test(step.id)) {
-              onRename(nextStepId(others, toolId));
+              onRename(nextStepId([...def.steps, ...boxes].filter((s) => s.id !== step.id), toolId));
             }
           }}
         >
@@ -523,7 +613,8 @@ function StepInspector({
           {fields.length === 0 && <p className="text-xs text-fg-muted">It takes no inputs.</p>}
           <p className="text-xs text-fg-muted">
             Use {placeholders.slice(0, 3).join(", ") || "{inputs.name}"}, or an earlier step&apos;s
-            report field such as <code className="font-mono">{"{triage.size}"}</code>.
+            report field such as <code className="font-mono">{"{triage.size}"}</code>. A box after
+            it gives count, succeeded, failed, skipped and items.
           </p>
         </fieldset>
       )}
@@ -664,13 +755,154 @@ function StepInspector({
         size="sm"
         className="self-start"
         disabled={!onRunOnly}
-        title={onRunOnly ? undefined : "Save the pipeline and fix its problems first."}
+        title={
+          onRunOnly
+            ? undefined
+            : step.in
+              ? "A step in a box runs only for the box's items."
+              : "Save the pipeline and fix its problems first."
+        }
         onClick={onRunOnly}
       >
         Run this step only
       </Button>
       <Button variant="destructive-ghost" size="sm" className="self-start" onClick={onRemove}>
         Remove step
+      </Button>
+    </aside>
+  );
+}
+
+/** A for-each box: its list, how its items run, and what it comes after. */
+function BoxInspector({
+  def,
+  box,
+  problems,
+  onChange,
+  onRename,
+  onRemove,
+}: {
+  def: PipelineDef;
+  box: ForEachBox;
+  problems: string[];
+  onChange: (patch: Partial<ForEachBox>) => void;
+  onRename: (to: string) => void;
+  onRemove: () => void;
+}) {
+  // Keyed by the box's id, so a rename starts it afresh.
+  const [name, setName] = useState(box.id);
+  const boxes = boxesOf(def);
+  const others = [...def.steps.filter((s) => !s.in), ...boxes.filter((b) => b.id !== box.id)];
+  const inside = def.steps.filter((s) => s.in === box.id);
+  return (
+    <aside
+      aria-label={`Box ${box.id}`}
+      className="flex flex-col gap-4 rounded-md border border-border bg-bg-subtle p-4"
+    >
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="box-name">Box name</Label>
+        <Input
+          id="box-name"
+          value={name}
+          className="font-mono"
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => {
+            const to = name.trim();
+            const taken = [...def.steps, ...boxes].some((s) => s.id === to);
+            if (to && to !== box.id && !taken) onRename(to);
+            else setName(box.id);
+          }}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="box-items">For each of</Label>
+        <Input
+          id="box-items"
+          value={box.items}
+          placeholder="{find.prs}"
+          className="font-mono"
+          onChange={(e) => onChange({ items: e.target.value })}
+        />
+        <p className="text-xs text-fg-muted">
+          An earlier step&apos;s report field or an input, split at commas, spaces and new lines.
+          Inside the box, <code className="font-mono">{`{${box.id}.item}`}</code> is the item.
+        </p>
+      </div>
+      {others.length > 0 && (
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1.5 text-sm text-fg-muted">Comes after</legend>
+          {others.map((o) => (
+            <label key={o.id} className="flex items-center gap-2 font-mono text-[13px]">
+              <Checkbox
+                checked={box.after.includes(o.id)}
+                onCheckedChange={(v) =>
+                  onChange({
+                    after: v === true ? [...box.after, o.id] : box.after.filter((a) => a !== o.id),
+                  })
+                }
+              />
+              {o.id}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1.5 text-sm text-fg-muted">Items</legend>
+        <label className="flex items-start gap-2 text-sm">
+          <Checkbox
+            className="mt-0.5"
+            checked={box.oneAtATime}
+            onCheckedChange={(v) =>
+              onChange({ oneAtATime: v === true, ...(v === true ? {} : { carryOn: false }) })
+            }
+          />
+          <span className="flex flex-col gap-0.5">
+            One at a time
+            <span className="text-xs text-fg-muted">
+              The next item starts once the last is done, for work on the same files. Otherwise
+              they all start at once, within your limits on agent runs.
+            </span>
+          </span>
+        </label>
+        {box.oneAtATime && (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={box.carryOn}
+              onCheckedChange={(v) => onChange({ carryOn: v === true })}
+            />
+            Carry on after an item fails
+          </label>
+        )}
+        <div className="flex items-center gap-2">
+          <Label htmlFor="box-max" className="text-sm">
+            At most
+          </Label>
+          <Input
+            id="box-max"
+            type="number"
+            min={1}
+            max={20}
+            value={box.max}
+            className="w-20 font-mono"
+            onChange={(e) => onChange({ max: Number(e.target.value) || 1 })}
+          />
+          <span className="text-sm text-fg-muted">items</span>
+        </div>
+      </fieldset>
+      <p className="text-xs text-fg-muted">
+        {inside.length
+          ? `Runs ${inside.map((s) => s.id).join(", ")} for each item. Steps after the box wait for every item.`
+          : "Add a step to the box to run it for each item."}
+      </p>
+      {problems.length > 0 && (
+        <ul className="flex flex-col gap-1 text-xs text-error">
+          {problems.map((p) => (
+            <li key={p}>{p.replace(/^forEach\.[^.:]+[.:]\s?/, "")}</li>
+          ))}
+        </ul>
+      )}
+      <Button variant="destructive-ghost" size="sm" className="self-start" onClick={onRemove}>
+        Remove box
       </Button>
     </aside>
   );

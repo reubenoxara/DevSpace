@@ -236,17 +236,8 @@ pub fn pipeline_run_view(app: AppHandle, id: String) -> AppResult<PipelineRunVie
     let conn = conn.lock()?;
     let run = pipelines::get_run(&conn, &id)?
         .ok_or_else(|| AppError::NotFound(format!("pipeline run {id}")))?;
-    let mut fields: BTreeMap<String, Fields> = BTreeMap::new();
-    for s in &run.steps {
-        if s.status == StepStatus::Succeeded
-            && let Some(r) = s
-                .run_id
-                .as_deref()
-                .and_then(|r| crate::runs::get(&conn, r).ok().flatten())
-        {
-            fields.insert(s.step_id.clone(), pipelines::fields_of(&r));
-        }
-    }
+    let fields: BTreeMap<String, Fields> =
+        pipelines::run_fields(&run, &mut |r| crate::runs::get(&conn, r).ok().flatten());
     let steps = run
         .def
         .steps

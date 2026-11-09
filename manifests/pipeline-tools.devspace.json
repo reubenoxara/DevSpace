@@ -1,0 +1,158 @@
+{
+  "$schema": "../schemas/devspace.schema.json",
+  "id": "pipeline-tools",
+  "root": "../../Workflows/pipeline-tools",
+  "name": "Pipeline tools",
+  "description": "Lists that a pipeline's for-each box runs its steps over: a repo's open pull requests, and Jira tickets made from a plan.",
+  "tools": [
+    {
+      "id": "list-prs",
+      "name": "List open PRs",
+      "kind": "script",
+      "description": "Lists the repo's open pull requests with your own gh login, reading only. Its prs field (pr41 pr44) is what code-review takes, for a for-each box to review each.",
+      "command": [
+        "node",
+        "list-prs.js",
+        ["--author", "{author}"],
+        ["--label", "{label}"],
+        "{drafts}",
+        ["--max", "{max}"]
+      ],
+      "envFromClients": ["REPO_DIR"],
+      "params": [
+        {
+          "name": "client",
+          "type": "client",
+          "label": "Repo",
+          "required": true,
+          "description": "Its clone (REPO_DIR in DevSpace's clients) is where gh looks."
+        },
+        {
+          "name": "author",
+          "type": "string",
+          "label": "Author",
+          "placeholder": "@me",
+          "description": "Only PRs by this GitHub login."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "label": "Label",
+          "description": "Only PRs with this label."
+        },
+        {
+          "name": "drafts",
+          "type": "boolean",
+          "label": "Include drafts",
+          "flag": "--drafts"
+        },
+        {
+          "name": "max",
+          "type": "number",
+          "label": "At most",
+          "placeholder": "20"
+        }
+      ]
+    },
+    {
+      "id": "preview-tickets",
+      "name": "Preview tickets",
+      "kind": "script",
+      "description": "What Create tickets would make from a tickets file, and which are already open in the project, written to its preview. Reads Jira; writes nothing to it.",
+      "command": [
+        "node",
+        "create-tickets.js",
+        "{file}",
+        "--preview",
+        ["--epic", "{epic}"],
+        ["--type", "{type}"]
+      ],
+      "envFromClients": ["JIRA_URL", "JIRA_PROJECT", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+      "params": [
+        {
+          "name": "client",
+          "type": "client",
+          "label": "Repo",
+          "required": true,
+          "description": "Its Jira site and project (JIRA_URL, JIRA_PROJECT) get the tickets."
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "label": "Tickets file",
+          "required": true,
+          "description": "The JSON list of tickets, e.g. an earlier step's ticketsFile field."
+        },
+        {
+          "name": "epic",
+          "type": "string",
+          "label": "Epic",
+          "placeholder": "ABC-100"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "label": "Issue type",
+          "placeholder": "Task"
+        }
+      ]
+    },
+    {
+      "id": "create-tickets",
+      "publishes": true,
+      "preview": "out/preview.json",
+      "name": "Create tickets",
+      "kind": "script",
+      "description": "Creates the tickets in a tickets file in Jira, only as Preview tickets showed them, reusing any already open. Its tickets field (ABC-1 ABC-2) is for a for-each box to pick each up.",
+      "command": [
+        "node",
+        "create-tickets.js",
+        "{file}",
+        ["--epic", "{epic}"],
+        ["--type", "{type}"]
+      ],
+      "envFromClients": ["JIRA_URL", "JIRA_PROJECT", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+      "params": [
+        {
+          "name": "client",
+          "type": "client",
+          "label": "Repo",
+          "required": true,
+          "description": "Its Jira site and project (JIRA_URL, JIRA_PROJECT) get the tickets."
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "label": "Tickets file",
+          "required": true
+        },
+        {
+          "name": "epic",
+          "type": "string",
+          "label": "Epic",
+          "placeholder": "ABC-100"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "label": "Issue type",
+          "placeholder": "Task"
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "name": "Tests",
+      "kind": "script",
+      "command": ["node", "--test", "test/pipeline-tools.test.js"]
+    }
+  ],
+  "configFiles": [
+    {
+      "path": "../.env",
+      "label": "Tokens (shared by every workflow)",
+      "format": "dotenv"
+    }
+  ],
+  "outputs": [{ "label": "Tickets preview", "glob": "out/preview.json" }]
+}

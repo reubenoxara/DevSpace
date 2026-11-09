@@ -160,7 +160,11 @@ function RunView({ run }: { run: Run }) {
     <div className="flex h-full flex-col">
       <RunHeader run={run} now={now} />
       <AgentSessions run={run} />
-      {isAgentRun(run) ? <AgentRunTabs run={run} output={output} /> : output}
+      {isAgentRun(run) ? (
+        <AgentRunTabs run={run} output={output} />
+      ) : (
+        <ScriptRunTabs run={run} output={output} />
+      )}
     </div>
   );
 }
@@ -246,6 +250,43 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
   );
 }
 
+/**
+ * A script's run: its output, and a Report tab once it has finished and left
+ * a `report.md` in its run folder (its fields for a pipeline's later steps).
+ */
+function ScriptRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
+  const finished = !isActive(run);
+  const report = useQuery({
+    queryKey: [...runKeys.report(run.id), finished],
+    queryFn: () => ipc.runReport(run.id),
+    enabled: finished,
+  });
+  const [picked, setPicked] = useState<string | null>(null);
+  if (!report.data) return <>{output}</>;
+  return (
+    <Tabs
+      value={picked ?? "output"}
+      onValueChange={setPicked}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <TabsList className="shrink-0 px-6">
+        <TabsTrigger value="output">Output</TabsTrigger>
+        <TabsTrigger value="report">Report</TabsTrigger>
+      </TabsList>
+      <TabsContent
+        value="output"
+        forceMount
+        className="flex min-h-0 flex-1 flex-col pt-0 data-[state=inactive]:hidden"
+      >
+        {output}
+      </TabsContent>
+      <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+        <RunReportView finished={finished} report={report} />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
 function RunReportView({
   finished,
   report,
@@ -258,7 +299,7 @@ function RunReportView({
       <EmptyState
         icon={FileText}
         title="No report yet"
-        description="The agent's report appears here when it finishes."
+        description="The report appears here when the run finishes."
       />
     );
   }

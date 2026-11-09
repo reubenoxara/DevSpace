@@ -127,6 +127,7 @@ pub fn record_failure(
         name: name.to_string(),
         description: None,
         inputs: vec![],
+        for_each: vec![],
         steps: vec![],
     };
     let id = super::create_run(conn, pipeline_id, &def, inputs, None)?;
@@ -255,6 +256,11 @@ pub fn start_step_only(
         .iter()
         .find(|s| s.id == step_id)
         .ok_or_else(|| AppError::NotFound(format!("step {step_id}")))?;
+    if let Some(b) = &step.in_box {
+        return Err(AppError::Invalid(format!(
+            "{step_id} is in the for-each box {b}, so it runs only for the box's items."
+        )));
+    }
     let mut fields = BTreeMap::new();
     for earlier in super::ancestors(&p.def, step_id) {
         if let Some(f) = last_fields(conn, id, earlier, inputs)? {
@@ -263,6 +269,7 @@ pub fn start_step_only(
     }
     let mut only = step.clone();
     only.after = Vec::new();
+    // A box it comes after gives no fields here: it has no run of its own.
     for v in only.inputs.values_mut() {
         *v = fill_earlier(v, &fields).map_err(AppError::Invalid)?;
     }
@@ -294,6 +301,7 @@ pub fn start_step_only(
         name: format!("{} · {step_id} only", p.def.name),
         description: p.def.description.clone(),
         inputs: p.def.inputs.clone(),
+        for_each: vec![],
         steps: vec![only],
     };
     let inputs: BTreeMap<String, String> = inputs
@@ -315,6 +323,7 @@ mod tests {
             name: "P".into(),
             description: None,
             inputs: vec![],
+            for_each: vec![],
             steps: vec![super::super::tests::step("pickup", &[], &[])],
         };
         for (ticket, wt) in [("DE-1", "/wt/one"), ("DE-2", "/wt/two")] {
@@ -326,8 +335,8 @@ mod tests {
             )
             .unwrap();
             conn.execute(
-                "INSERT INTO runs (id, tool_id, trigger, status, inputs_json, log_path)
-                 VALUES (?1, 't', 'manual', 'succeeded', '{}', ?2)",
+                "INSERT INTO runs (id, tool_id, trigger, status, inputs_json, log_path, argv_json)
+                 VALUES (?1, 't', 'manual', 'succeeded', '{}', ?2, '[\"/DevSpace\",\"__agent\",\"pickup\"]')",
                 params![
                     format!("run-{ticket}"),
                     run_dir.join("output.log").to_string_lossy()

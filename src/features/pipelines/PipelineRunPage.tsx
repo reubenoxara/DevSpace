@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
-import { Lock } from "lucide-react";
+import { Lock, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,8 +8,10 @@ import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusDot } from "@/components/ui/status-dot";
 import { formatRelative } from "@/features/runs/format";
+import { cn } from "@/lib/utils";
 import {
   ipc,
+  type ForEachBox,
   type PipelineDecision,
   type PipelineRunView,
   type PipelineStepView,
@@ -17,7 +19,7 @@ import {
 } from "@/lib/ipc";
 import { BeforeContinue } from "./BeforeContinue";
 import { PipelineCanvas } from "./PipelineCanvas";
-import { pipelineStatus, stepStatus } from "./model";
+import { boxItems, boxesOf, pipelineStatus, stepStatus } from "./model";
 import { usePipelineLanes, usePipelineRun } from "./queries";
 
 export function PipelineRunCrumb() {
@@ -67,6 +69,8 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
     .map(([k, v]) => `${k} ${v}`)
     .join(" · ");
   const step = run.def.steps.find((s) => s.id === selected);
+  const boxes = boxesOf(run.def);
+  const box = boxes.find((b) => b.id === selected);
   // The first gate that publishes: what to read before its Continue.
   const gate = run.def.steps.find(
     (s) => states[s.id]?.status === "waiting" && info[s.id]?.publishes,
@@ -111,13 +115,21 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
         <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-4">
           <PipelineCanvas
             steps={run.def.steps}
+            boxes={boxes}
             toolName={(s) => info[s.id]?.toolName ?? s.toolId}
             publishes={(s) => !!info[s.id]?.publishes}
             statuses={Object.fromEntries(run.steps.map((s) => [s.stepId, s.status]))}
             selected={selected}
             onSelect={setSelected}
           />
-          {step && states[step.id] ? (
+          {box && states[box.id] ? (
+            <BoxPanel box={box} state={states[box.id]} steps={run.def.steps} states={states} />
+          ) : step && step.in && !step.copy ? (
+            <p className="text-sm text-fg-muted">
+              {step.id} runs once for each item of the box {step.in}. Pick an item&apos;s step
+              below to see it.
+            </p>
+          ) : step && states[step.id] ? (
             <StepPanel
               decisions={view.decisions.filter((d) => d.stepId === step.id)}
               runId={run.id}
@@ -130,9 +142,164 @@ function RunBody({ view, onChange }: { view: PipelineRunView; onChange: () => vo
             <p className="text-sm text-fg-muted">Pick a step to see it.</p>
           )}
         </div>
+        {boxes.map((b) => (
+          <BoxItems
+            key={b.id}
+            box={b}
+            runId={run.id}
+            steps={run.def.steps}
+            states={states}
+            selected={selected}
+            onSelect={setSelected}
+            act={act}
+          />
+        ))}
         {gate && <BeforeContinue key={gate.id} run={run} step={gate} info={info[gate.id]} />}
       </div>
     </Page>
+  );
+}
+
+/** A for-each box: where it is, and how its items went. */
+function BoxPanel({
+  box,
+  state,
+  steps,
+  states,
+}: {
+  box: ForEachBox;
+  state: StepState;
+  steps: PipelineRunView["run"]["def"]["steps"];
+  states: Record<string, StepState>;
+}) {
+  const s = stepStatus(state.status);
+  const items = boxItems(steps, states, box.id);
+  const count = (o: string) => items.filter((i) => i.outcome === o).length;
+  return (
+    <aside
+      aria-label={`Box ${box.id}`}
+      className="flex flex-col gap-4 rounded-md border border-border bg-bg-subtle p-4"
+    >
+      <div className="flex items-center gap-2">
+        <Repeat className="size-4 text-fg-muted" strokeWidth={1.5} aria-hidden />
+        <span className="font-mono text-[13px]">{box.id}</span>
+        <StatusDot className="ml-auto" status={s.status} label={s.label} />
+      </div>
+      <p className="text-sm text-fg-muted">
+        For each of <span className="font-mono">{box.items}</span>
+        {box.oneAtATime ? ", one at a time" : ", all at once"}.
+      </p>
+      {state.reason && <p className="text-sm">{state.reason}</p>}
+      {items.length > 0 && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
+          {(
+            [
+              ["count", items.length],
+              ["succeeded", count("succeeded")],
+              ["failed", count("failed")],
+              ["skipped", count("skipped")],
+            ] as const
+          ).map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="font-mono text-fg-muted">{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </aside>
+  );
+}
+
+/**
+ * A for-each box's items once it has started: each item's steps with where
+ * each is (pick one to see it and act on it), and Continue all for the items
+ * waiting at a gate.
+ */
+function BoxItems({
+  box,
+  runId,
+  steps,
+  states,
+  selected,
+  onSelect,
+  act,
+}: {
+  box: ForEachBox;
+  runId: string;
+  steps: PipelineRunView["run"]["def"]["steps"];
+  states: Record<string, StepState>;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  act: (p: Promise<unknown>) => void;
+}) {
+  const items = boxItems(steps, states, box.id);
+  if (!items.length) return null;
+  const waiting = items.flatMap((i) =>
+    i.copies.filter((c) => c.status === "waiting" && !states[c.id]?.continuedAt),
+  );
+  return (
+    <section aria-label={`Items of ${box.id}`} className="flex flex-col gap-2">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-medium">
+          Items of <span className="font-mono">{box.id}</span>
+        </h2>
+        {waiting.length > 1 && (
+          <Button
+            size="sm"
+            variant="primary"
+            className="ml-auto"
+            onClick={() =>
+              act(
+                waiting.reduce<Promise<unknown>>(
+                  (p, c) => p.then(() => ipc.continuePipelineStep(runId, c.id)),
+                  Promise.resolve(),
+                ),
+              )
+            }
+          >
+            Continue all {waiting.length} waiting
+          </Button>
+        )}
+      </div>
+      <ul className="divide-y divide-border rounded-md border border-border text-[13px]">
+        {items.map((item) => {
+          const outcome = item.outcome ? stepStatus(item.outcome) : null;
+          return (
+            <li key={item.item} className="flex items-center gap-4 px-3 py-2">
+              <span className="w-32 truncate font-mono" title={item.value}>
+                {item.value}
+              </span>
+              <span className="flex flex-wrap items-center gap-2">
+                {item.copies.map((c) => {
+                  const st = stepStatus(c.status);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      aria-pressed={selected === c.id}
+                      aria-label={`${c.of} for ${item.value} (${st.label})`}
+                      onClick={() => onSelect(c.id)}
+                      className={cn(
+                        "focus-ring flex items-center gap-1.5 rounded-md border border-border px-2 py-1 transition-colors hover:bg-bg-hover",
+                        selected === c.id && "border-fg",
+                        c.status === "waiting" && "border-warning/60",
+                      )}
+                    >
+                      <span className="font-mono">{c.of}</span>
+                      <StatusDot status={st.status} label={st.label} />
+                    </button>
+                  );
+                })}
+              </span>
+              <span className="ml-auto text-xs text-fg-muted">
+                {outcome ? (item.outcome === "skipped" ? "Skipped" : outcome.label) : "Going"}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

@@ -1,0 +1,68 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Review open PRs",
+  "description": "Lists a repo's open pull requests (by an author or with a label, if you say), then runs code-review on each, all at once within your limits on agent runs. Each review's report is in the Code review App, where you go through its comments and post them.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Repo",
+      "required": true
+    },
+    {
+      "name": "author",
+      "label": "Author",
+      "required": false
+    },
+    {
+      "name": "label",
+      "label": "Label",
+      "required": false
+    }
+  ],
+  "forEach": [
+    {
+      "id": "each-pr",
+      "after": [
+        "find"
+      ],
+      "items": "{find.prs}",
+      "oneAtATime": false,
+      "carryOn": false,
+      "max": 20
+    }
+  ],
+  "steps": [
+    {
+      "id": "find",
+      "projectId": "pipeline-tools",
+      "toolId": "list-prs",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "author": "{inputs.author}",
+        "label": "{inputs.label}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "review",
+      "projectId": "agents",
+      "toolId": "code-review",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "target": "{each-pr.item}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      },
+      "in": "each-pr"
+    }
+  ]
+}

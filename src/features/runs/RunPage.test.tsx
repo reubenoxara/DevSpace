@@ -411,12 +411,30 @@ describe("A run of DevSpace's own agent", () => {
     expect(screen.getByText("This run didn't write one. Its output says why.")).toBeInTheDocument();
   });
 
-  it("isn't offered for other tools' runs", async () => {
+  it("isn't offered for a script's run that wrote no report", async () => {
     ipc.getRun.mockResolvedValue(makeRun(ended));
     renderApp(`/runs/${RUN_ID}`);
 
     expect(await screen.findByTestId("terminal")).toBeInTheDocument();
+    await waitFor(() => expect(ipc.runReport).toHaveBeenCalledWith(RUN_ID));
     expect(screen.queryByRole("tab", { name: "Report" })).not.toBeInTheDocument();
+  });
+
+  it("shows the report a script's run left, a tab away from its output", async () => {
+    const user = userEvent.setup();
+    ipc.getRun.mockResolvedValue(makeRun(ended));
+    ipc.runReport.mockResolvedValue({ text: "prs: 41 44 47\n", truncated: false });
+    renderApp(`/runs/${RUN_ID}`);
+
+    await user.click(await screen.findByRole("tab", { name: "Report" }));
+    expect(screen.getByText("prs: 41 44 47")).toBeInTheDocument();
+  });
+
+  it("doesn't look for a script's report while it runs", async () => {
+    ipc.getRun.mockResolvedValue(makeRun());
+    renderApp(`/runs/${RUN_ID}`);
+
+    expect(await screen.findByTestId("terminal")).toBeInTheDocument();
     expect(ipc.runReport).not.toHaveBeenCalled();
   });
 });

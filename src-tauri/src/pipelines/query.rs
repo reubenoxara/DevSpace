@@ -248,6 +248,7 @@ mod tests {
             name: "P".into(),
             description: None,
             inputs: vec![],
+            for_each: vec![],
             steps: vec![],
         };
         super::super::create_run(

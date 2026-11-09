@@ -11,6 +11,13 @@
       ],
       "default": null
     },
+    "forEach": {
+      "description": "Boxes whose steps run once for each item of a list.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ForEach"
+      }
+    },
     "inputs": {
       "description": "What the pipeline asks for when it starts, e.g. the client and ticket.",
       "type": "array",
@@ -63,6 +70,49 @@
         "is",
         "isNot",
         "contains"
+      ]
+    },
+    "ForEach": {
+      "description": "A box of steps run once for each item of a list. Its steps name it with\n`in`; inside, `{<box>.item}` is the item. Steps after it get its `count`,\n`succeeded`, `failed`, `skipped`, `items` and `status`.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "description": "The steps (or boxes) that finish before the box starts.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "carryOn": {
+          "description": "One at a time, a failed item doesn't stop the items after it.",
+          "type": "boolean",
+          "default": false
+        },
+        "id": {
+          "description": "Lowercase letters, digits and `-`, like a step's.",
+          "type": "string"
+        },
+        "items": {
+          "description": "The list, as text with placeholders (`{find.prs}`), split at commas,\nspaces and new lines.",
+          "type": "string"
+        },
+        "max": {
+          "description": "The most items it runs; more fails the box. 20 at most.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 20,
+          "minimum": 0
+        },
+        "oneAtATime": {
+          "description": "Starts the next item only once the last one is done, for work on the\nsame files. Otherwise every item starts at once (within the queue's\nlimits).",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "id",
+        "items"
       ]
     },
     "Gate": {
@@ -134,6 +184,13 @@
         "id": {
           "description": "Lowercase letters, digits and `-`; placeholders name it.",
           "type": "string"
+        },
+        "in": {
+          "description": "The for-each box it's in, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "inputs": {
           "description": "Each param's (or env input's) value, by name, as text with placeholders.",
