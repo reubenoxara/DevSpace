@@ -444,19 +444,15 @@ mod bundled {
             if !on_this_machine {
                 continue;
             }
-            let problems = super::super::validate(
-                &p.def,
-                &|project, tool| {
-                    let p = projects.iter().find(|p| p.id == project)?;
-                    p.manifest
-                        .as_ref()?
-                        .tools
-                        .iter()
-                        .find(|t| t.id == tool)
-                        .cloned()
-                },
-                &|project, agent| super::super::start::find_orchestrates(&projects, project, agent),
-            );
+            let problems = super::super::validate(&p.def, &|project, tool| {
+                let p = projects.iter().find(|p| p.id == project)?;
+                p.manifest
+                    .as_ref()?
+                    .tools
+                    .iter()
+                    .find(|t| t.id == tool)
+                    .cloned()
+            });
             assert!(problems.is_empty(), "{}: {problems:?}", p.id);
         }
     }

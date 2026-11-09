@@ -49,7 +49,7 @@ fn projects(app: &AppHandle) -> AppResult<Vec<Project>> {
     app.state::<Registry>().get_or_scan(&app.state::<Db>())
 }
 
-pub(crate) fn spawn(app: &AppHandle, run_id: &str) -> AppResult<()> {
+fn spawn(app: &AppHandle, run_id: &str) -> AppResult<()> {
     let exe = std::env::current_exe().map_err(|e| AppError::Io(e.to_string()))?;
     let env = app.state::<ShellEnv>().get();
     coordinator::spawn(&exe, &app.state::<AppPaths>().db_path(), run_id, &env)?;

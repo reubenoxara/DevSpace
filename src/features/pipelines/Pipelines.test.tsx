@@ -376,7 +376,6 @@ const runView = (): PipelineRunView => ({
         reason: null,
         waitingSince: null,
         continuedAt: null,
-        orchestration: null,
       },
       {
         stepId: "pickup",
@@ -385,7 +384,6 @@ const runView = (): PipelineRunView => ({
         reason: null,
         waitingSince: "2026-11-05T10:02:00.000Z",
         continuedAt: null,
-        orchestration: null,
       },
     ],
   },

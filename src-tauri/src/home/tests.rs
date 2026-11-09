@@ -111,32 +111,6 @@ fn kinds(list: &[NeedsYou]) -> Vec<(NeedKind, String)> {
     list.iter().map(|n| (n.kind, n.key.clone())).collect()
 }
 
-fn add_orchestration(conn: &Connection, id: &str, inputs: &RunInputs) {
-    conn.execute(
-        "INSERT INTO orchestrations (id, project_id, agent_id, inputs_json, status, max_spawns, max_cost,
-                                     pipeline_run_id, step_id)
-         VALUES (?1, 'agents', 'conductor', ?2, 'waiting', 5, 5.0, 'pr1', 'conduct')",
-        params![id, serde_json::to_string(inputs).unwrap()],
-    )
-    .unwrap();
-}
-
-fn add_item(conn: &Connection, id: &str, position: u32, status: &str, question: Option<&str>) {
-    conn.execute(
-        "INSERT INTO orchestration_items (orchestration_id, position, round, kind, tool, question, status)
-         VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6)",
-        params![
-            id,
-            position,
-            if question.is_some() { "ask" } else { "run" },
-            question.is_none().then_some("workflows/publish"),
-            question,
-            status
-        ],
-    )
-    .unwrap();
-}
-
 #[test]
 fn lists_each_kind_that_waits_with_paused_accounts_and_scheduled_failures_first() {
     let f = fixture();
@@ -154,13 +128,6 @@ fn lists_each_kind_that_waits_with_paused_accounts_and_scheduled_failures_first(
             [iso(now - 30 * 60)],
         )
         .unwrap();
-
-    // An orchestrator's question, an approval and a cap.
-    add_orchestration(&f.conn, "o1", &ticket("DE-77"));
-    add_item(&f.conn, "o1", 0, "question", Some("Is this in scope?"));
-    add_item(&f.conn, "o1", 1, "approval", None);
-    add_item(&f.conn, "o1", 2, "cap", None);
-    add_item(&f.conn, "o1", 3, "running", None);
 
     // Runs that failed, were lost, refused calls or wrote an incomplete report.
     add_run(
@@ -256,16 +223,10 @@ fn lists_each_kind_that_waits_with_paused_accounts_and_scheduled_failures_first(
     let rest: Vec<&str> = got[2..].iter().map(|(_, k)| k.as_str()).collect();
     assert_eq!(&rest[..2], ["run:manual-failed", "run:lost"]);
     assert!(rest.iter().any(|k| k.starts_with("gate:")));
-    for key in [
-        "orchestration:o1:0",
-        "orchestration:o1:1",
-        "orchestration:o1:2",
-        "refusals:refused",
-        "report:refused",
-    ] {
+    for key in ["refusals:refused", "report:refused"] {
         assert!(rest.contains(&key), "{key} in {rest:?}");
     }
-    assert_eq!(list.len(), 10, "{got:?}");
+    assert_eq!(list.len(), 7, "{got:?}");
     let mut sorted = list[2..].to_vec();
     sorted.sort_by(|a, b| a.since.cmp(&b.since));
     assert_eq!(sorted, list[2..], "oldest first after the first two");
@@ -277,19 +238,6 @@ fn lists_each_kind_that_waits_with_paused_accounts_and_scheduled_failures_first(
     assert_eq!(gate.ticket.as_deref(), Some("DE-3215"));
     assert_eq!(gate.link, format!("/pipelines/runs/{pr}"));
     assert_eq!(gate.since, Some(iso(now - 30 * 60)));
-
-    let question = by_key("orchestration:o1:0");
-    assert_eq!(question.kind, NeedKind::Question);
-    assert_eq!(question.title, "conductor asks: Is this in scope?");
-    assert_eq!(question.ticket.as_deref(), Some("DE-77"));
-    assert_eq!(question.link, "/pipelines/runs/pr1");
-    assert!(question.since.is_some(), "the trigger sets waiting_since");
-    assert_eq!(by_key("orchestration:o1:1").kind, NeedKind::Approval);
-    assert_eq!(
-        by_key("orchestration:o1:1").title,
-        "conductor asks to run publish"
-    );
-    assert_eq!(by_key("orchestration:o1:2").kind, NeedKind::Cap);
 
     let paused = by_key("paused:work");
     assert_eq!(
@@ -377,13 +325,6 @@ fn opening_a_run_or_its_refused_tab_takes_it_off() {
     assert_eq!(keys(&f), ["refusals:agent"]);
     assert!(mark_refusals_seen(&f.conn, "agent").unwrap());
     assert!(keys(&f).is_empty());
-
-    // Answering an orchestration's question takes it off too.
-    add_orchestration(&f.conn, "o", &RunInputs::default());
-    add_item(&f.conn, "o", 0, "question", Some("Which repo?"));
-    assert_eq!(keys(&f), ["orchestration:o:0"]);
-    assert!(crate::orchestrations::decide(&f.conn, "o", 0, true, Some("web")).unwrap());
-    assert!(keys(&f).is_empty());
 }
 
 #[test]
@@ -454,61 +395,6 @@ fn the_migration_counts_finished_runs_as_seen_and_times_waiting_requests() {
         )
     );
     assert_eq!(seen("going"), (None, None));
-
-    // Requests get `waiting_since` when they start waiting, and lose it after.
-    conn.execute(
-        "INSERT INTO orchestrations (id, project_id, agent_id, inputs_json, status, max_spawns, max_cost)
-         VALUES ('o', 'p', 'a', '{}', 'running', 5, 5)",
-        [],
-    )
-    .unwrap();
-    add_item(&conn, "o", 0, "pending", None);
-    let since = |conn: &Connection| -> Option<String> {
-        conn.query_row(
-            "SELECT waiting_since FROM orchestration_items WHERE position = 0",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    assert_eq!(since(&conn), None);
-    crate::orchestrations::set_item(
-        &conn,
-        "o",
-        0,
-        crate::orchestrations::ItemStatus::Cap,
-        None,
-        None,
-    )
-    .unwrap();
-    let waiting = since(&conn).expect("set when it waits");
-    // The same status again keeps the time it started waiting.
-    conn.execute(
-        "UPDATE orchestration_items SET waiting_since = '2026-01-01T00:00:00.000Z'",
-        [],
-    )
-    .unwrap();
-    crate::orchestrations::set_item(
-        &conn,
-        "o",
-        0,
-        crate::orchestrations::ItemStatus::Cap,
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(since(&conn).as_deref(), Some("2026-01-01T00:00:00.000Z"));
-    assert!(!waiting.is_empty());
-    crate::orchestrations::set_item(
-        &conn,
-        "o",
-        0,
-        crate::orchestrations::ItemStatus::Done,
-        None,
-        None,
-    )
-    .unwrap();
-    assert_eq!(since(&conn), None);
 }
 
 /// Seconds for a local date and time.

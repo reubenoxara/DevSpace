@@ -35,12 +35,6 @@ pub enum NeedKind {
     Paused,
     /// A pipeline step waiting for Continue.
     Gate,
-    /// An orchestration's request to run a tool that publishes.
-    Approval,
-    /// An orchestrator's question.
-    Question,
-    /// An orchestration past its caps, waiting for Allow more.
-    Cap,
     Failed,
     Lost,
     /// A runner agent's run with refused calls not yet looked at.
@@ -249,7 +243,6 @@ pub fn needs_you(conn: &Connection, runs_dir: &Path, now: i64) -> rusqlite::Resu
     expiring_tokens(&store, now, &mut out);
     expiring_sigrid(&store, now, &mut out);
     gates(conn, &mut out)?;
-    orchestration_requests(conn, &mut out)?;
     failed_runs(conn, &recent, &mut out)?;
     refusals(conn, runs_dir, &recent, &mut out)?;
     incomplete_reports(conn, &recent, &mut out)?;
@@ -422,85 +415,6 @@ fn gates(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
             link: format!("/pipelines/runs/{run_id}"),
             action: None,
             scheduled: run.schedule_id.is_some(),
-        });
-    }
-    Ok(())
-}
-
-/// What orchestrator steps' orchestrations wait for: each opens its
-/// pipeline run's page.
-fn orchestration_requests(conn: &Connection, out: &mut Vec<NeedsYou>) -> rusqlite::Result<()> {
-    let waiting: Vec<(String, u32, String)> = {
-        let mut stmt = conn.prepare(
-            "SELECT i.orchestration_id, i.position, COALESCE(i.waiting_since, o.created_at)
-             FROM orchestration_items i JOIN orchestrations o ON o.id = i.orchestration_id
-             WHERE i.status IN ('approval', 'question', 'cap')
-               AND o.status IN ('running', 'waiting')
-               AND o.pipeline_run_id IS NOT NULL",
-        )?;
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    let mut found = HashMap::new();
-    for (id, position, since) in waiting {
-        if !found.contains_key(&id) {
-            let o = crate::orchestrations::get(conn, &id)?;
-            found.insert(id.clone(), o);
-        }
-        let Some(Some(o)) = found.get(&id) else {
-            continue;
-        };
-        let Some(item) = o.items.iter().find(|i| i.position == position) else {
-            continue;
-        };
-        use crate::orchestrations::ItemStatus;
-        let tool = item
-            .tool
-            .as_deref()
-            .map(|t| t.rsplit('/').next().unwrap_or(t).to_string())
-            .unwrap_or_else(|| "a run".into());
-        let (kind, title, waits) = match item.status {
-            ItemStatus::Approval => (
-                NeedKind::Approval,
-                format!("{} asks to run {tool}", o.agent_id),
-                "Waits for Approve",
-            ),
-            ItemStatus::Question => (
-                NeedKind::Question,
-                format!(
-                    "{} asks: {}",
-                    o.agent_id,
-                    shorten(item.question.as_deref().unwrap_or("a question"))
-                ),
-                "Waits for an answer",
-            ),
-            _ => (
-                NeedKind::Cap,
-                format!("{} reached its caps", o.agent_id),
-                "Waits for Allow more",
-            ),
-        };
-        let ticket = inputs_text(&o.inputs);
-        let ticket = crate::outputs::ticket_key(&ticket)
-            .or_else(|| item.inputs.as_ref().and_then(first_ticket));
-        let detail = match kind {
-            NeedKind::Cap => format!("{tool} · {waits} · round {}", item.round),
-            _ => format!("{waits} · round {}", item.round),
-        };
-        out.push(NeedsYou {
-            key: format!("orchestration:{id}:{position}"),
-            kind,
-            title,
-            detail: Some(detail),
-            ticket,
-            since: Some(since),
-            until: None,
-            link: format!(
-                "/pipelines/runs/{}",
-                o.pipeline_run_id.as_deref().unwrap_or_default()
-            ),
-            action: None,
-            scheduled: false,
         });
     }
     Ok(())

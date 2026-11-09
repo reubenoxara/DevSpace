@@ -211,14 +211,6 @@ export const commands = {
 	 *  without one, the same client).
 	 */
 	compareWithLastAttempt: (runId: string) => typedError<AttemptComparison_Serialize | null, AppError>(__TAURI_INVOKE("compare_with_last_attempt", { runId })),
-	listOrchestrators: () => typedError<Orchestrator_Serialize[], AppError>(__TAURI_INVOKE("list_orchestrators")),
-	/**
-	 *  Approve or Decline a request that publishes, or answer or decline a
-	 *  question, in an orchestrator step. Only from the pipeline run's page.
-	 */
-	decideStepRequest: (runId: string, stepId: string, position: number, approve: boolean, answer: string | null) => typedError<null, AppError>(__TAURI_INVOKE("decide_step_request", { runId, stepId, position, approve, answer })),
-	/**  Raises an orchestrator step's caps by as much again as they started at. */
-	allowMoreStep: (runId: string, stepId: string) => typedError<null, AppError>(__TAURI_INVOKE("allow_more_step", { runId, stepId })),
 	/**  Agent runs going and waiting, with why each waits. */
 	runQueue: () => typedError<Queue, AppError>(__TAURI_INVOKE("run_queue")),
 	setRunLimits: (limits: RunLimits) => typedError<null, AppError>(__TAURI_INVOKE("set_run_limits", { limits })),
@@ -700,11 +692,6 @@ export type AgentDef_Deserialize = {
 	 */
 	reportFields?: string[],
 	/**
-	 *  Other tools it may have DevSpace run, and its limits, when it's
-	 *  it's an orchestrator step in a pipeline.
-	 */
-	orchestrates?: Orchestrates_Deserialize | null,
-	/**
 	 *  Runs that share a key never overlap (`runs::concurrency`), e.g.
 	 *  `{client}/{target}` so two runs on one ticket wait for each other,
 	 *  across agents and tools that name the same key.
@@ -782,11 +769,6 @@ export type AgentDef_Serialize = {
 	 *  `field: value` lines at the top of the report.
 	 */
 	reportFields: string[],
-	/**
-	 *  Other tools it may have DevSpace run, and its limits, when it's
-	 *  it's an orchestrator step in a pipeline.
-	 */
-	orchestrates?: Orchestrates_Serialize,
 	/**
 	 *  Runs that share a key never overlap (`runs::concurrency`), e.g.
 	 *  `{client}/{target}` so two runs on one ticket wait for each other,
@@ -1309,25 +1291,6 @@ export type CallView_Serialize = {
 	cacheCreation: number,
 	output: number,
 	breakdown: BreakdownView | null,
-};
-
-/**  An orchestrator step's caps, each lower than or equal to its agent's. */
-export type Caps = Caps_Serialize | Caps_Deserialize;
-
-/**  An orchestrator step's caps, each lower than or equal to its agent's. */
-export type Caps_Deserialize = {
-	/**  Most runs it may start before waiting for Allow more. */
-	maxSpawns?: number | null,
-	/**  Most it may spend before waiting for Allow more, in US dollars. */
-	maxCostUsd?: number | null,
-};
-
-/**  An orchestrator step's caps, each lower than or equal to its agent's. */
-export type Caps_Serialize = {
-	/**  Most runs it may start before waiting for Allow more. */
-	maxSpawns?: number,
-	/**  Most it may spend before waiting for Allow more, in US dollars. */
-	maxCostUsd?: number | null,
 };
 
 /**
@@ -2501,9 +2464,6 @@ export type ImportTarget_Serialize = {
 /**  One input value from the Run form. */
 export type InputValue = boolean | number | null | string | string[];
 
-/**  One thing in an orchestration: an orchestrator run, or a request. */
-export type Item = Item_Serialize | Item_Deserialize;
-
 /**  One file of a plugin's skill, sub-agent or command, as its page shows it. */
 export type ItemFile = ItemFile_Serialize | ItemFile_Deserialize;
 
@@ -2537,52 +2497,6 @@ export type ItemFile_Serialize = {
 	 */
 	text: string | null,
 	truncated: boolean,
-};
-
-export type ItemKind = 
-/**  One of the orchestrator's own runs: the first, then one per round. */
-"orchestrator" | "run" | "ask";
-
-export type ItemStatus = "pending" | 
-/**  A tool that publishes: waits for Approve. */
-"approval" | 
-/**  A question: waits for an answer. */
-"question" | 
-/**  Past the orchestration's caps: waits for Allow more. */
-"cap" | "running" | "done" | "failed" | 
-/**  Not on the orchestrator's list, or its inputs don't pass. */
-"refused" | "answered" | "declined";
-
-/**  One thing in an orchestration: an orchestrator run, or a request. */
-export type Item_Deserialize = {
-	position: number,
-	round: number,
-	kind: ItemKind,
-	/**  `project/tool`, for runs. */
-	tool?: string | null,
-	inputs?: RunInputs_Deserialize | null,
-	why?: string | null,
-	question?: string | null,
-	status: ItemStatus,
-	reason?: string | null,
-	runId?: string | null,
-	answer?: string | null,
-};
-
-/**  One thing in an orchestration: an orchestrator run, or a request. */
-export type Item_Serialize = {
-	position: number,
-	round: number,
-	kind: ItemKind,
-	/**  `project/tool`, for runs. */
-	tool: string | null,
-	inputs: RunInputs_Serialize | null,
-	why: string | null,
-	question: string | null,
-	status: ItemStatus,
-	reason: string | null,
-	runId: string | null,
-	answer: string | null,
 };
 
 export type JsonView = JsonView_Serialize | JsonView_Deserialize;
@@ -2850,13 +2764,7 @@ export type NeedKind =
 /**  An account paused after a rate-limit rejection. */
 "paused" | 
 /**  A pipeline step waiting for Continue. */
-"gate" | 
-/**  An orchestration's request to run a tool that publishes. */
-"approval" | 
-/**  An orchestrator's question. */
-"question" | 
-/**  An orchestration past its caps, waiting for Allow more. */
-"cap" | "failed" | "lost" | 
+"gate" | "failed" | "lost" | 
 /**  A runner agent's run with refused calls not yet looked at. */
 "refusals" | 
 /**  A run that succeeded with a report that says it couldn't finish. */
@@ -2929,100 +2837,6 @@ export type Offer_Serialize = {
 	allowed: boolean,
 	/**  Something to know before allowing it. */
 	caution: string | null,
-};
-
-/**  What an orchestrator may ask for. */
-export type Orchestrates = Orchestrates_Serialize | Orchestrates_Deserialize;
-
-/**  What an orchestrator may ask for. */
-export type Orchestrates_Deserialize = {
-	/**  The tools it may ask DevSpace to run, as `project/tool`. */
-	tools?: string[],
-	/**  Most runs it may start in one orchestration before waiting for you. */
-	maxSpawns?: number,
-	/**
-	 *  Most it may spend (its own sessions and the runner agents it starts)
-	 *  before waiting for you, in US dollars.
-	 */
-	maxCostUsd?: number | null,
-};
-
-/**  What an orchestrator may ask for. */
-export type Orchestrates_Serialize = {
-	/**  The tools it may ask DevSpace to run, as `project/tool`. */
-	tools: string[],
-	/**  Most runs it may start in one orchestration before waiting for you. */
-	maxSpawns: number,
-	/**
-	 *  Most it may spend (its own sessions and the runner agents it starts)
-	 *  before waiting for you, in US dollars.
-	 */
-	maxCostUsd: number | null,
-};
-
-export type Orchestration = Orchestration_Serialize | Orchestration_Deserialize;
-
-export type OrchestrationStatus = "running" | 
-/**  Something waits for the user: an approval, an answer, or the caps. */
-"waiting" | "finished" | "failed" | "stopped";
-
-export type Orchestration_Deserialize = {
-	id: string,
-	projectId: string,
-	agentId: string,
-	inputs: RunInputs_Deserialize,
-	/**  The tools it may ask for, as `project/tool`. */
-	tools: string[],
-	status: OrchestrationStatus,
-	reason?: string | null,
-	sessionId?: string | null,
-	maxSpawns: number,
-	maxCostUsd: number | null,
-	createdAt: string,
-	endedAt?: string | null,
-	/**  The pipeline run and step it belongs to. */
-	pipelineRunId?: string | null,
-	stepId?: string | null,
-	items: Item_Deserialize[],
-};
-
-export type Orchestration_Serialize = {
-	id: string,
-	projectId: string,
-	agentId: string,
-	inputs: RunInputs_Serialize,
-	/**  The tools it may ask for, as `project/tool`. */
-	tools: string[],
-	status: OrchestrationStatus,
-	reason: string | null,
-	sessionId: string | null,
-	maxSpawns: number,
-	maxCostUsd: number | null,
-	createdAt: string,
-	endedAt: string | null,
-	/**  The pipeline run and step it belongs to. */
-	pipelineRunId: string | null,
-	stepId: string | null,
-	items: Item_Serialize[],
-};
-
-/**  A runner agent that can be an orchestrator step. */
-export type Orchestrator = Orchestrator_Serialize | Orchestrator_Deserialize;
-
-/**  A runner agent that can be an orchestrator step. */
-export type Orchestrator_Deserialize = {
-	projectId: string,
-	agentId: string,
-	name: string,
-	orchestrates: Orchestrates_Deserialize,
-};
-
-/**  A runner agent that can be an orchestrator step. */
-export type Orchestrator_Serialize = {
-	projectId: string,
-	agentId: string,
-	name: string,
-	orchestrates: Orchestrates_Serialize,
 };
 
 export type Output = {
@@ -4443,8 +4257,6 @@ export type StepState_Deserialize = {
 	waitingSince?: string | null,
 	/**  When the user pressed Continue. */
 	continuedAt?: string | null,
-	/**  An orchestrator step's orchestration: its rounds and requests. */
-	orchestration?: Orchestration_Deserialize | null,
 };
 
 /**  Where one step of a pipeline run is. */
@@ -4457,8 +4269,6 @@ export type StepState_Serialize = {
 	waitingSince: string | null,
 	/**  When the user pressed Continue. */
 	continuedAt: string | null,
-	/**  An orchestrator step's orchestration: its rounds and requests. */
-	orchestration: Orchestration_Serialize | null,
 };
 
 export type StepStatus = "pending" | 
@@ -4474,12 +4284,7 @@ export type StepStatus = "pending" |
 /**  It succeeded and waits for Approve or Request changes. */
 "review" | 
 /**  The user asked for changes; its session is resumed with them next. */
-"revise" | 
-/**
- *  An orchestrator step waits for the user: a request that publishes,
- *  a question, or its caps.
- */
-"asking";
+"revise";
 
 /**  One step on a pipeline run's page. */
 export type StepView = StepView_Serialize | StepView_Deserialize;
@@ -4533,11 +4338,6 @@ export type Step_Deserialize = {
 	/**  Each param's (or env input's) value, by name, as text with placeholders. */
 	inputs?: { [key in string]: string },
 	gate?: Gate_Deserialize,
-	/**
-	 *  For an orchestrator: lower caps than its `agent.json` has, for this
-	 *  pipeline. Never higher.
-	 */
-	caps?: Caps_Deserialize | null,
 };
 
 /**  One step: a run of one tool. */
@@ -4551,11 +4351,6 @@ export type Step_Serialize = {
 	/**  Each param's (or env input's) value, by name, as text with placeholders. */
 	inputs: { [key in string]: string },
 	gate: Gate_Serialize,
-	/**
-	 *  For an orchestrator: lower caps than its `agent.json` has, for this
-	 *  pipeline. Never higher.
-	 */
-	caps?: Caps_Serialize,
 };
 
 /**  One test ticket: what to run the agent on, and what a good answer says. */

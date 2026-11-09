@@ -56,15 +56,6 @@ describe("Home", () => {
         needsYou: [
           makeNeedsYou({ since: minutesAgo(125) }),
           makeNeedsYou({
-            key: "orchestration:o1:0",
-            kind: "question",
-            title: "conductor asks: Is this in scope?",
-            detail: "Waits for an answer · round 2",
-            ticket: "DE-77",
-            since: minutesAgo(30),
-            link: "/pipelines/runs/pr1",
-          }),
-          makeNeedsYou({
             key: "run:r1",
             kind: "failed",
             title: "Pickup failed",
@@ -90,7 +81,7 @@ describe("Home", () => {
 
     const needs = await screen.findByRole("region", { name: "Needs you" });
     const rows = within(needs).getAllByRole("listitem");
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(3);
 
     const gate = within(needs).getByRole("listitem", {
       name: "Bug to draft PR waits for Continue",
@@ -105,20 +96,13 @@ describe("Home", () => {
     // Home never continues a gate itself.
     expect(within(gate).queryByRole("button", { name: /Continue/ })).not.toBeInTheDocument();
 
-    const question = rows[1];
-    expect(within(question).getByRole("link", { name: "Answer" })).toHaveAttribute(
-      "href",
-      "/pipelines/runs/pr1",
-    );
-    expect(question).toHaveTextContent("round 2");
-
-    expect(rows[2]).toHaveTextContent("Scheduled · ACME · exit code 1");
-    expect(rows[2]).toHaveTextContent("waiting 3d 1h");
-    expect(within(rows[2]).getByRole("link", { name: "Open run" })).toHaveAttribute(
+    expect(rows[1]).toHaveTextContent("Scheduled · ACME · exit code 1");
+    expect(rows[1]).toHaveTextContent("waiting 3d 1h");
+    expect(within(rows[1]).getByRole("link", { name: "Open run" })).toHaveAttribute(
       "href",
       "/runs/r1",
     );
-    expect(within(rows[3]).getByRole("link", { name: "Review" })).toHaveAttribute(
+    expect(within(rows[2]).getByRole("link", { name: "Review" })).toHaveAttribute(
       "href",
       "/runs/r2?tab=refused",
     );

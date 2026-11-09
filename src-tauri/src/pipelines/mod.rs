@@ -10,11 +10,6 @@
 //! always waits for Continue, whatever the pipeline says, and Continue is
 //! only offered on the pipeline run's page.
 //!
-//! A step whose tool is an orchestrator (a runner agent with `orchestrates`)
-//! decides at run time what else to run: while it runs, the coordinator
-//! drives its orchestration (`crate::orchestrations`), checking and running
-//! what it asks for within its caps, and the step ends when it does.
-//!
 //! Definitions are files in the repo, `<id>.json` in the folder a manifest's
 //! `pipelines` names (`files`), so they can be shared like agents; pipeline
 //! runs live in SQLite with the definition they ran. Each pipeline run is driven
@@ -75,44 +70,6 @@ pub struct Step {
     pub inputs: BTreeMap<String, String>,
     #[serde(default)]
     pub gate: Gate,
-    /// For an orchestrator: lower caps than its `agent.json` has, for this
-    /// pipeline. Never higher.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caps: Option<Caps>,
-}
-
-/// An orchestrator step's caps, each lower than or equal to its agent's.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Caps {
-    /// Most runs it may start before waiting for Allow more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_spawns: Option<u32>,
-    /// Most it may spend before waiting for Allow more, in US dollars.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_cost_usd: Option<f64>,
-}
-
-/// Whether a tool is an orchestrator: a runner agent with `orchestrates`,
-/// which takes the orchestration's id as a hidden env input.
-pub fn is_orchestrator(tool: &Tool) -> bool {
-    tool.env
-        .iter()
-        .any(|p| p.name == crate::agents::ORCHESTRATION_ENV)
-}
-
-/// The caps an orchestrator step runs with: its agent's, lowered by the step.
-pub fn step_caps(step: &Step, agent: &crate::agents::Orchestrates) -> crate::agents::Orchestrates {
-    let mut out = agent.clone();
-    if let Some(c) = &step.caps {
-        if let Some(n) = c.max_spawns {
-            out.max_spawns = out.max_spawns.min(n);
-        }
-        if let Some(n) = c.max_cost_usd {
-            out.max_cost_usd = out.max_cost_usd.min(n);
-        }
-    }
-    out
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
@@ -256,13 +213,8 @@ pub fn placeholders(text: &str) -> Vec<(String, String)> {
 }
 
 /// What's wrong with a pipeline, as `steps.<id>: message` lines. `tool`
-/// finds a step's tool among the scanned projects, and `orchestrates` an
-/// orchestrator's list and caps.
-pub fn validate(
-    def: &PipelineDef,
-    tool: &dyn Fn(&str, &str) -> Option<Tool>,
-    orchestrates: &dyn Fn(&str, &str) -> Option<crate::agents::Orchestrates>,
-) -> Vec<String> {
+/// finds a step's tool among the scanned projects.
+pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) -> Vec<String> {
     let mut problems = Vec::new();
     if def.name.trim().is_empty() {
         problems.push("name: give the pipeline a name.".to_string());
@@ -345,43 +297,6 @@ pub fn validate(
         if t.interactive {
             problems.push(format!(
                 "{at}: {} asks questions while it runs, so it can't be a step.",
-                t.name
-            ));
-        }
-        if is_orchestrator(&t) {
-            if let Some(o) = orchestrates(&s.project_id, &s.tool_id) {
-                if let Some(c) = &s.caps {
-                    if c.max_spawns.is_some_and(|n| n > o.max_spawns) {
-                        problems.push(format!(
-                            "{at}.caps.maxSpawns: {} may start at most {} runs; a step can only lower that.",
-                            t.name, o.max_spawns
-                        ));
-                    }
-                    if c.max_cost_usd
-                        .is_some_and(|n| n > o.max_cost_usd || n < 0.0)
-                    {
-                        problems.push(format!(
-                            "{at}.caps.maxCostUsd: {} may spend at most ${:.2}; a step can only lower that.",
-                            t.name, o.max_cost_usd
-                        ));
-                    }
-                }
-                for key in &o.tools {
-                    let found = key
-                        .split_once('/')
-                        .and_then(|(p, id)| tool(p, id))
-                        .is_some();
-                    if !found {
-                        problems.push(format!(
-                            "{at}: {} may ask for {key}, which isn't a tool now.",
-                            t.name
-                        ));
-                    }
-                }
-            }
-        } else if s.caps.is_some() {
-            problems.push(format!(
-                "{at}.caps: only an orchestrator has caps, and {} isn't one.",
                 t.name
             ));
         }
@@ -597,9 +512,6 @@ pub enum StepStatus {
     Review,
     /// The user asked for changes; its session is resumed with them next.
     Revise,
-    /// An orchestrator step waits for the user: a request that publishes,
-    /// a question, or its caps.
-    Asking,
 }
 
 impl StepStatus {
@@ -614,7 +526,6 @@ impl StepStatus {
             Self::NotRun => "notRun",
             Self::Review => "review",
             Self::Revise => "revise",
-            Self::Asking => "asking",
         }
     }
     fn parse(s: &str) -> Self {
@@ -627,7 +538,6 @@ impl StepStatus {
             "notRun" => Self::NotRun,
             "review" => Self::Review,
             "revise" => Self::Revise,
-            "asking" => Self::Asking,
             _ => Self::Failed,
         }
     }
@@ -649,8 +559,6 @@ pub struct StepState {
     pub waiting_since: Option<String>,
     /// When the user pressed Continue.
     pub continued_at: Option<String>,
-    /// An orchestrator step's orchestration: its rounds and requests.
-    pub orchestration: Option<crate::orchestrations::Orchestration>,
 }
 
 /// A pipeline run, with the definition as it was when it started.
@@ -705,47 +613,20 @@ pub fn create_run(
 
 fn steps_of(conn: &Connection, run_id: &str) -> rusqlite::Result<Vec<StepState>> {
     let mut stmt = conn.prepare(
-        "SELECT step_id, status, run_id, reason, waiting_since, continued_at, orchestration_id
+        "SELECT step_id, status, run_id, reason, waiting_since, continued_at
          FROM pipeline_steps WHERE pipeline_run_id = ?1 ORDER BY position",
     )?;
-    let rows: Vec<(StepState, Option<String>)> = stmt
-        .query_map([run_id], |r| {
-            Ok((
-                StepState {
-                    step_id: r.get(0)?,
-                    status: StepStatus::parse(&r.get::<_, String>(1)?),
-                    run_id: r.get(2)?,
-                    reason: r.get(3)?,
-                    waiting_since: r.get(4)?,
-                    continued_at: r.get(5)?,
-                    orchestration: None,
-                },
-                r.get(6)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut out = Vec::new();
-    for (mut state, orchestration) in rows {
-        if let Some(o) = orchestration {
-            state.orchestration = crate::orchestrations::get(conn, &o)?;
-        }
-        out.push(state);
-    }
-    Ok(out)
-}
-
-/// Links a step to the orchestration it runs.
-pub fn set_step_orchestration(
-    conn: &Connection,
-    run_id: &str,
-    step_id: &str,
-    orchestration_id: &str,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "UPDATE pipeline_steps SET orchestration_id = ?3 WHERE pipeline_run_id = ?1 AND step_id = ?2",
-        params![run_id, step_id, orchestration_id],
-    )?;
-    Ok(())
+    stmt.query_map([run_id], |r| {
+        Ok(StepState {
+            step_id: r.get(0)?,
+            status: StepStatus::parse(&r.get::<_, String>(1)?),
+            run_id: r.get(2)?,
+            reason: r.get(3)?,
+            waiting_since: r.get(4)?,
+            continued_at: r.get(5)?,
+        })
+    })?
+    .collect()
 }
 
 pub fn get_run(conn: &Connection, id: &str) -> rusqlite::Result<Option<PipelineRun>> {
@@ -880,7 +761,7 @@ pub fn set_step(
 ) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE pipeline_steps SET status = ?3, run_id = ?4, reason = ?5,
-           waiting_since = CASE WHEN ?3 IN ('waiting', 'asking') THEN COALESCE(waiting_since, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+           waiting_since = CASE WHEN ?3 = 'waiting' THEN COALESCE(waiting_since, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
                                 WHEN ?3 = 'review' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                                 ELSE waiting_since END
          WHERE pipeline_run_id = ?1 AND step_id = ?2",
@@ -1059,7 +940,7 @@ pub fn reopen_step(
     } else {
         tx.execute(
             "UPDATE pipeline_steps SET status = 'pending', run_id = NULL, reason = NULL,
-               waiting_since = NULL, continued_at = NULL, orchestration_id = NULL
+               waiting_since = NULL, continued_at = NULL
              WHERE pipeline_run_id = ?1 AND step_id = ?2",
             params![run.id, step_id],
         )?;
@@ -1122,7 +1003,6 @@ pub(crate) mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             gate: Gate::default(),
-            caps: None,
         }
     }
 
@@ -1150,7 +1030,7 @@ pub(crate) mod tests {
             step("triage", &[], &[("target", "{inputs.ticket}")]),
             step("pickup", &["triage"], &[("tickets", "{triage.ticket}")]),
         ]);
-        assert_eq!(validate(&good, &tools, &|_, _| None), Vec::<String>::new());
+        assert_eq!(validate(&good, &tools), Vec::<String>::new());
 
         let bad = def(vec![
             step("triage", &["pickup"], &[("target", "{inputs.nope}")]),
@@ -1161,7 +1041,7 @@ pub(crate) mod tests {
             ),
             step("Review", &["gone"], &[]),
         ]);
-        let p = validate(&bad, &tools, &|_, _| None);
+        let p = validate(&bad, &tools);
         let has = |s: &str| p.iter().any(|x| x.contains(s));
         assert!(
             has("steps.triage.inputs.target: the pipeline has no input nope."),
@@ -1181,7 +1061,7 @@ pub(crate) mod tests {
 
         let missing = def(vec![step("triage", &[], &[])]);
         assert!(
-            validate(&missing, &tools, &|_, _| None)[0]
+            validate(&missing, &tools)[0]
                 .contains("steps.triage.inputs.target: TRIAGE needs this.")
         );
     }
@@ -1239,49 +1119,5 @@ pub(crate) mod tests {
         assert_eq!(ids, ["a", "b", "c", "d"]);
         assert_eq!(ancestors(&d, "d"), BTreeSet::from(["a", "b", "c"]));
         assert_eq!(descendants(&d, "b"), BTreeSet::from(["d"]));
-    }
-
-    #[test]
-    fn caps_are_only_for_orchestrators_and_only_lower() {
-        let mut conduct = tool("conduct", vec![]);
-        conduct.env = vec![param(crate::agents::ORCHESTRATION_ENV, false)];
-        let plain = tool("plain", vec![]);
-        let tools = move |_: &str, id: &str| match id {
-            "conduct" => Some(conduct.clone()),
-            "plain" => Some(plain.clone()),
-            _ => None,
-        };
-        let orchestrates = |_: &str, id: &str| {
-            (id == "conduct").then(|| crate::agents::Orchestrates {
-                tools: vec!["p/plain".into(), "p/gone".into()],
-                max_spawns: 3,
-                max_cost_usd: 2.0,
-            })
-        };
-        let mut d = def(vec![step("conduct", &[], &[]), step("plain", &[], &[])]);
-        d.steps[0].caps = Some(Caps {
-            max_spawns: Some(4),
-            max_cost_usd: Some(1.0),
-        });
-        d.steps[1].caps = Some(Caps::default());
-        let p = validate(&d, &tools, &orchestrates);
-        assert!(
-            p.iter()
-                .any(|x| x.starts_with("steps.conduct.caps.maxSpawns: CONDUCT may start at most 3")),
-            "{p:?}"
-        );
-        assert!(!p.iter().any(|x| x.contains("maxCostUsd")), "{p:?}");
-        assert!(
-            p.contains(
-                &"steps.conduct: CONDUCT may ask for p/gone, which isn't a tool now.".into()
-            ),
-            "{p:?}"
-        );
-        assert!(
-            p.contains(
-                &"steps.plain.caps: only an orchestrator has caps, and PLAIN isn't one.".into()
-            ),
-            "{p:?}"
-        );
     }
 }

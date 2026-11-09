@@ -509,6 +509,8 @@ Built (2026-11-05, on the `phase-14-parallel` branch, while the user was away; n
 
 ### Phase 15: Orchestrators that spawn runs
 
+> **Removed (2026-11-08)**, with Phase 23, by the user's decision: see Phase 23's note. Kept below as the record of what was built.
+
 Sub-agents inside one session (Phase 10's sub-agents) cover most orchestration: they share the orchestrator's sandbox, worktree and account. This phase is for an orchestrator that needs other tools, other workspaces or the user, and decides at runtime which.
 
 - [x] The orchestrator asks through files, never a tool call out of its sandbox (no MCP, no network): it writes requests such as `requests/1.json` ("run bug-triage on DE-3215", "ask the user: is this in scope?") and ends its session
@@ -1074,6 +1076,8 @@ Built (2026-11-07, on the `phases-13-22` branch, while the user was away; not ye
 
 ### Phase 23: Orchestrators as pipeline steps
 
+> **Removed (2026-11-08).** Built, then taken out the same day. Talking it through, the user wasn't convinced an orchestrator earns its place: every example of one (triage then pick up, review the open PRs, refactor then implement) is a plan that can be drawn in advance, which a pipeline does visibly and predictably, and no agent ever had `orchestrates`; no orchestration ever ran. Orchestrators were a draft (Phase 15) built without being agreed. What the examples actually needed is a pipeline step that runs once for each item of a list an earlier step produced: Phase 25. Removed: `orchestrates` in `agent.json` (an `agent.json` that still has it is refused as an unknown field), `DEVSPACE_ORCHESTRATION` and agent mode's requests folder, `src-tauri/src/orchestrations/`, its commands, the `asking` step status, step `caps`, Home's orchestration rows (approval, question, caps) and the run page's rounds. Kept: `DEVSPACE_RESUME_SESSION`/`DEVSPACE_RESUME_MESSAGE` and `session.json`, which review gates' Request changes use. Migration 14 fails any step left `asking` (and its pipeline run, when nothing else in it is going), drops `pipeline_steps.orchestration_id` and drops `orchestrations` and `orchestration_items` with migration 10's triggers on them. The pipeline files were restored to their state before Phase 23, as nothing else had changed them since.
+
 Asked for by the user (2026-11-07). Pipelines (Phase 13) and orchestrations (Phase 15) are two engines for one idea: chaining runs. They have two coordinators (`__pipeline` and `__orchestrate`), two sets of tables, two run pages and two waiting models (Continue and review against Approve, Answer and Allow more). Today an agent in a pipeline step can't orchestrate: agent mode makes the requests folder only when `DEVSPACE_ORCHESTRATION` is set, which only `__orchestrate` sets. This phase makes an orchestrator a kind of pipeline step. Fixed steps and agent-chosen runs then live in one pipeline, on one page, with one set of gates, and orchestrations stop being a separate feature.
 
 Shape:
@@ -1190,6 +1194,56 @@ Built (2026-11-08), the flat client files:
 - **Stray files**: `Store::stray_files` names every `*.env` in the store's own folder other than `logins.env` (so `shared.env` too; hidden files aside), by file name only, as `ClientList.strayFiles`; they're never opened, moved or deleted. Settings › Clients shows a warning above the clients naming them and saying to move each repo's file into its client's folder by hand (and `shared.env`'s logins into Settings › Connectors), or open them in an older DevSpace to group them; it offers no button. Decided: they're not masked in runs' output either, since nothing reads them, so no run gets their values; the folder stays on every agent's deny list.
 - `shared` stays reserved. `AGENTS.md`'s Config and secrets and Layout say so; its other Phase 24 items are left for those tasks.
 - Tests: Rust for a store with only grouped clients (no stray files), flat files reported without being read (not repos, not in any view, the run environment, the connector settings or the masked files, byte for byte the same after listing, connecting and a repo of the same name made in a client), Import working beside them and leaving them alone, `Client::load` not finding a flat file's repo and `shared.env` giving it nothing, and the pickers not offering them; the other tests moved off the flat layout. Vitest for the warning and the list without it.
+
+### Phase 25: A "for each" box in pipelines
+
+> **Agreed with the user (2026-11-09); not started.**
+
+Asked for by the user (2026-11-08), in place of orchestrators. Lanes (Phase 14) already run a pipeline once per value, but only for values typed when it starts. What's missing is running work once **for each item of a list an earlier step produced**: each open PR an earlier step found, each ticket an earlier step created. Then "review every open PR" and "refactor, make tickets, implement each" are pipelines you can see on the canvas, with every decision yours.
+
+Decided with the user (2026-11-09): the steps run per item sit **in a box inside the same pipeline**, not in a second pipeline the step points at. That keeps one file and one canvas, and the steps inside can use earlier steps' results directly instead of having them passed in. Reusing the same per-item steps in another pipeline means copying them for now; a box that points at another pipeline can be added later if that becomes a real need.
+
+```
+find bug tickets
+      │
+┌─ for each ticket in {find.tickets} ───────────────────────────┐
+│  triage ──► small? ──► jira-pickup ──► review gate ──► publish │
+└────────────────────────────────────────────────────────────────┘
+      │
+summary (once every ticket is done)
+```
+
+Proposal:
+
+- **A "for each" box.** The pipeline file lists its boxes (`forEach: [{ id: "each-ticket", items: "{find.tickets}", as: "ticket", oneAtATime: false, max: 20 }]`) and each step inside one names it (`in: "each-ticket"`). The steps inside run once per item, with the item as `{ticket}`; they can also use any field of a step before the box. Within one item, `{triage.size}` means that item's triage.
+- **Where the list comes from**: an earlier step's report field, split as lanes are (commas, spaces, new lines), or a pipeline input. A report field is one `field: value` line, which is enough for keys and PR numbers.
+- **All at once or one at a time.** All at once uses the queue and account limits as lanes do. One at a time starts the next item only when the last one has finished, for work that touches the same files (refactors on one area). A failed item stops the rest when one at a time, unless the box says carry on.
+- **Per item, gates work as anywhere else**: Continue, review with Request changes (resuming that item's agent session), and conditions. A condition that's false stops that item only, and it counts as skipped, not failed.
+- **The box's result**: steps wired after the box wait until every item is done, and get `{each-ticket.count}`, `succeeded`, `failed`, `skipped` and the list of items. A step outside the box can't be wired from a step inside it.
+- **In the database**: each item's steps are rows of the same pipeline run, marked with their box and item (a new migration), so one pipeline run holds everything. Lanes stay as they are; later they could become a box around the whole pipeline.
+- **On the pages**: the canvas draws the box as a frame that steps are dragged into and out of, with a port into it and one out of it, and its list and settings in the inspector. The run page shows the box as one row per item with where each item's steps are, and Continue all for items waiting at the same gate.
+- **Limits**: `max` items (20 at most, as lanes); no box inside a box in the first cut.
+
+Answered by the user (2026-11-09):
+
+- **The list of open PRs comes from a tool**: a small script that lists a client repo's open PRs with the user's `gh` (read only) and writes them as a report field (`prs: 41 44 47`). A box then reviews each with code-review.
+- **A tool that creates Jira tickets: yes.** It reads a list of proposed tickets (a file an earlier step wrote, such as a refactor-planning agent's report folder), creates them with `lib/jira.js`, and writes their keys as a report field (`tickets: ABC-1 ABC-2`) for a box to pick up each. It's marked `publishes`, so it waits for Continue, and its dry run writes the `preview` listing each ticket, so **Before you continue** shows them first.
+
+Both tools go in the Workflows repo (`../Workflows/scripts/`), built there following its own README and conventions, with their manifests here in `manifests/`. DevSpace still never writes to Jira itself.
+
+**Scripts need a way to give fields.** Today only runner agents get `DEVSPACE_RUN_DIR`, so a script step offers just `status` and `exitCode`. Every run should get it, and a script's `report.md` there gives its fields as an agent's does (the same `report_fields`).
+
+Tasks:
+
+- [ ] `DEVSPACE_RUN_DIR` for every run, and a script's `report.md` giving its step's fields (shown in the run page's Report tab as an agent's is)
+- [ ] `forEach` boxes and steps' `in` in the pipeline types and schema, with validation (the list's placeholder, wiring across the box's edge, `max`, no nesting) and the committed-pipelines test
+- [ ] Migration: box and item on `pipeline_steps`
+- [ ] The coordinator: splitting the list when the box's earlier steps are done, starting each item's steps (all at once or one at a time), per-item gates and Request changes, stopping on failure, and the box's result fields
+- [ ] Canvas: the box frame, dragging steps in and out, its inspector
+- [ ] Run page: the box's items and their steps, Continue all
+- [ ] In `../Workflows`: a script listing a client repo's open PRs (read only, `gh`) and one creating Jira tickets from a file (dry run with a preview, then for real), each with a manifest here, `envFromClients` for the Jira login, and `publishes` and `preview` on the second
+- [ ] Two pipelines to try it: review every open PR in a repo, and plan a refactor → create its tickets → for each ticket, pick it up
+- [ ] Tests, and `AGENTS.md`'s Pipelines section
 
 ### Later, maybe: running target code in a container sandbox
 

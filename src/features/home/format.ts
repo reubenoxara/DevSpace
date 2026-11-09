@@ -20,9 +20,6 @@ export function formatClock(iso: string): string {
 export const OPEN_LABEL: Record<NeedKind, string> = {
   paused: "Runs",
   gate: "Review",
-  approval: "Review",
-  question: "Answer",
-  cap: "Review",
   failed: "Open run",
   lost: "Open run",
   refusals: "Review",
@@ -34,9 +31,6 @@ export const OPEN_LABEL: Record<NeedKind, string> = {
 export const KIND_LABEL: Record<NeedKind, string> = {
   paused: "Paused",
   gate: "Gate",
-  approval: "Approval",
-  question: "Question",
-  cap: "Caps",
   failed: "Failed",
   lost: "Lost",
   refusals: "Refused",

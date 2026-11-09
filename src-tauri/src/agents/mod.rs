@@ -120,10 +120,6 @@ pub struct AgentDef {
     /// `field: value` lines at the top of the report.
     #[serde(default)]
     pub report_fields: Vec<String>,
-    /// Other tools it may have DevSpace run, and its limits, when it's
-    /// it's an orchestrator step in a pipeline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orchestrates: Option<Orchestrates>,
     /// Runs that share a key never overlap (`runs::concurrency`), e.g.
     /// `{client}/{target}` so two runs on one ticket wait for each other,
     /// across agents and tools that name the same key.
@@ -135,32 +131,7 @@ fn default_max_turns() -> u32 {
     40
 }
 
-/// What an orchestrator may ask for.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Orchestrates {
-    /// The tools it may ask DevSpace to run, as `project/tool`.
-    #[serde(default)]
-    pub tools: Vec<String>,
-    /// Most runs it may start in one orchestration before waiting for you.
-    #[serde(default = "default_max_spawns")]
-    pub max_spawns: u32,
-    /// Most it may spend (its own sessions and the runner agents it starts)
-    /// before waiting for you, in US dollars.
-    #[serde(default = "default_max_cost")]
-    pub max_cost_usd: f64,
-}
-
-fn default_max_spawns() -> u32 {
-    5
-}
-
-fn default_max_cost() -> f64 {
-    5.0
-}
-
-/// Variables a pipeline's coordinator sets on an orchestrator step's runs.
-pub const ORCHESTRATION_ENV: &str = "DEVSPACE_ORCHESTRATION";
+/// Variables a pipeline's coordinator sets to resume a step's session.
 pub const RESUME_SESSION_ENV: &str = "DEVSPACE_RESUME_SESSION";
 pub const RESUME_MESSAGE_ENV: &str = "DEVSPACE_RESUME_MESSAGE";
 
@@ -788,18 +759,10 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         &crate::clients::Store::user().account_names(),
     ));
     // The session to resume and the message to resume it with: set by a
-    // pipeline's coordinator, for an orchestrator step's next round or when
-    // the user asks for changes. The Run form hides `DEVSPACE_` inputs.
+    // pipeline's coordinator when the user asks for changes. The Run form
+    // hides `DEVSPACE_` inputs.
     for name in [RESUME_SESSION_ENV, RESUME_MESSAGE_ENV] {
         env.push(param(name, ParamType::String, name, false));
-    }
-    if agent.def.orchestrates.is_some() {
-        env.push(param(
-            ORCHESTRATION_ENV,
-            ParamType::String,
-            ORCHESTRATION_ENV,
-            false,
-        ));
     }
     Tool {
         id: agent.id.clone(),

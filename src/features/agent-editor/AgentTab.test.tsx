@@ -101,25 +101,6 @@ describe("Agent tab", () => {
     expect(JSON.parse(ipc.saveAgentFiles.mock.calls[0][2][0].text!).harness).toBe("pi");
   });
 
-  it("makes the agent an orchestrator with its tools and caps", async () => {
-    const user = userEvent.setup();
-    renderApp(PAGE);
-    await openSettings(user);
-    await user.type(await screen.findByLabelText("Orchestrates"), "agents/qa{Enter}");
-    const runs = screen.getByLabelText("Most runs it starts");
-    await user.clear(runs);
-    await user.type(runs, "3");
-    await user.click(screen.getByRole("button", { name: "Review and save" }));
-    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(ipc.saveAgentFiles).toHaveBeenCalled());
-    expect(JSON.parse(ipc.saveAgentFiles.mock.calls[0][2][0].text!).orchestrates).toEqual({
-      tools: ["agents/qa"],
-      maxSpawns: 3,
-      maxCostUsd: 5,
-    });
-  });
-
   it("opens on the canvas, edits a box in its panel, and gives a sub-agent a tool", async () => {
     const user = userEvent.setup();
     const files = makeAgentFiles();

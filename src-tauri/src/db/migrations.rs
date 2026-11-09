@@ -267,4 +267,22 @@ pub const MIGRATIONS: &[&str] = &[
            ended_at = COALESCE(ended_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
      WHERE status IN ('running', 'waiting');
     "#,
+    // 14: orchestrations are removed: their tables (and migration 10's
+    // triggers on them) go, and a step left asking for the user fails.
+    r#"
+    UPDATE pipeline_steps
+       SET status = 'failed', reason = 'Orchestrator steps were removed.', waiting_since = NULL
+     WHERE status = 'asking';
+    UPDATE pipeline_runs
+       SET status = 'failed', reason = 'Orchestrator steps were removed.',
+           ended_at = COALESCE(ended_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+     WHERE status IN ('running', 'waiting')
+       AND id IN (SELECT pipeline_run_id FROM pipeline_steps
+                   WHERE reason = 'Orchestrator steps were removed.')
+       AND id NOT IN (SELECT pipeline_run_id FROM pipeline_steps
+                       WHERE status IN ('running', 'waiting', 'review'));
+    ALTER TABLE pipeline_steps DROP COLUMN orchestration_id;
+    DROP TABLE orchestration_items;
+    DROP TABLE orchestrations;
+    "#,
 ];

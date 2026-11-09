@@ -4,12 +4,6 @@
 //! nothing is running: when the pipeline is over, or every remaining step
 //! waits for Continue, which starts it again. A lock file keeps it to one
 //! coordinator per pipeline run.
-//!
-//! An orchestrator step runs an orchestration (`crate::orchestrations`):
-//! while the step runs, each pass ticks it, so what the orchestrator asks for
-//! is checked and run, and its session resumed with the results. When it
-//! waits for the user (Approve, an answer, Allow more) the step is `asking`
-//! and the coordinator exits until the user decides on the run's page.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,13 +14,11 @@ use std::time::Duration;
 use rusqlite::Connection;
 
 use super::{
-    Fields, PipelineRun, PipelineStatus, Step, StepStatus, get_run, is_orchestrator, run_inputs,
-    set_status, set_step,
+    Fields, PipelineRun, PipelineStatus, Step, StepStatus, get_run, run_inputs, set_status,
+    set_step,
 };
-use crate::agents::Orchestrates;
 use crate::manifest::command::RunInputs;
 use crate::manifest::types::Tool;
-use crate::orchestrations::{self, Orchestration, OrchestrationStatus};
 use crate::runs::{Run, RunStatus};
 
 pub const PIPELINE_ARG: &str = "__pipeline";
@@ -35,29 +27,13 @@ pub const PIPELINE_ARG: &str = "__pipeline";
 pub trait Ops {
     /// A step's tool, as its project's manifest has it now.
     fn tool(&mut self, project_id: &str, tool_id: &str) -> Option<Tool>;
-    /// The client names a project's `client` params take.
-    fn clients(&mut self, project_id: &str) -> Vec<String>;
-    /// An orchestrator's list of tools and caps, from its `agent.json`.
-    fn orchestrates(&mut self, project_id: &str, tool_id: &str) -> Option<Orchestrates>;
-    /// Starts a run of a project's tool (a step's, or one an orchestrator
-    /// step asked for), returning its id.
-    fn start(&mut self, project_id: &str, tool: &Tool, inputs: RunInputs)
-    -> Result<String, String>;
+    /// Starts a step's run, returning its id.
+    fn start(&mut self, step: &Step, tool: &Tool, inputs: RunInputs) -> Result<String, String>;
     fn run(&mut self, run_id: &str) -> Option<Run>;
     /// Says a step is waiting for Continue.
     fn notify_waiting(&mut self, pipeline: &PipelineRun, step: &Step, tool: &Tool);
     /// Says a step finished and waits for Approve or Request changes.
     fn notify_review(&mut self, pipeline: &PipelineRun, step: &Step);
-    /// Says an orchestrator step waits for the user.
-    fn notify_asking(&mut self, pipeline: &PipelineRun, step_id: &str, what: &str);
-    /// Where an orchestrator step's results for its next round are written.
-    fn round_file(
-        &mut self,
-        pipeline_id: &str,
-        step_id: &str,
-        orchestration_id: &str,
-        round: u32,
-    ) -> PathBuf;
     /// Writes the message a revised step's session is resumed with,
     /// returning its path.
     fn resume_message(
@@ -121,179 +97,7 @@ fn revise(
         crate::agents::RESUME_MESSAGE_ENV.into(),
         InputValue::Text(file.to_string_lossy().into_owned()),
     );
-    ops.start(&step.project_id, &tool, inputs)
-}
-
-/// The orchestration side of `Ops`, for one orchestrator step.
-struct StepOps<'a> {
-    ops: &'a mut dyn Ops,
-    pipeline: &'a PipelineRun,
-    step_id: &'a str,
-}
-
-impl orchestrations::Ops for StepOps<'_> {
-    fn tool(&mut self, key: &str) -> Option<(Tool, Vec<String>)> {
-        let (project, tool) = key.split_once('/')?;
-        let t = self.ops.tool(project, tool)?;
-        Some((t, self.ops.clients(project)))
-    }
-    fn start(&mut self, key: &str, inputs: RunInputs) -> Result<String, String> {
-        let (project, tool) = key
-            .split_once('/')
-            .ok_or_else(|| format!("{key} isn't a project/tool."))?;
-        let t = self
-            .ops
-            .tool(project, tool)
-            .ok_or_else(|| format!("There's no tool {key} now."))?;
-        self.ops.start(project, &t, inputs)
-    }
-    fn run(&mut self, run_id: &str) -> Option<Run> {
-        self.ops.run(run_id)
-    }
-    fn message_file(&mut self, id: &str, round: u32) -> PathBuf {
-        self.ops
-            .round_file(&self.pipeline.id, self.step_id, id, round)
-    }
-    fn notify_waiting(&mut self, _: &Orchestration, what: &str) {
-        self.ops.notify_asking(self.pipeline, self.step_id, what);
-    }
-}
-
-/// Where an orchestrator step is, from its orchestration: its status, its
-/// latest orchestrator run and why.
-fn orchestrator_state(
-    o: Option<&Orchestration>,
-    review: bool,
-) -> (StepStatus, Option<String>, Option<String>) {
-    let Some(o) = o else {
-        return (
-            StepStatus::Failed,
-            None,
-            Some("Its orchestration is gone.".into()),
-        );
-    };
-    let run = o.latest_run().map(str::to_string);
-    match o.status {
-        OrchestrationStatus::Running => (StepStatus::Running, run, None),
-        OrchestrationStatus::Waiting => (StepStatus::Asking, run, o.reason.clone()),
-        OrchestrationStatus::Finished if review => (StepStatus::Review, run, None),
-        OrchestrationStatus::Finished => (StepStatus::Succeeded, run, None),
-        OrchestrationStatus::Failed => (
-            StepStatus::Failed,
-            run,
-            Some(
-                o.reason
-                    .clone()
-                    .unwrap_or_else(|| "Its orchestration failed.".into()),
-            ),
-        ),
-        OrchestrationStatus::Stopped => (StepStatus::Failed, run, Some("It was stopped.".into())),
-    }
-}
-
-/// Ticks an orchestrator step's orchestration once and records where the
-/// step is. Returns its new status.
-fn drive_orchestrator(
-    conn: &Connection,
-    run: &PipelineRun,
-    step_id: &str,
-    orchestration_id: &str,
-    ops: &mut dyn Ops,
-) -> rusqlite::Result<StepStatus> {
-    let mut step_ops = StepOps {
-        ops,
-        pipeline: run,
-        step_id,
-    };
-    orchestrations::tick(conn, orchestration_id, &mut step_ops)?;
-    settle_orchestrator(conn, run, step_id, orchestration_id, ops)
-}
-
-fn settle_orchestrator(
-    conn: &Connection,
-    run: &PipelineRun,
-    step_id: &str,
-    orchestration_id: &str,
-    ops: &mut dyn Ops,
-) -> rusqlite::Result<StepStatus> {
-    let review = run
-        .def
-        .steps
-        .iter()
-        .find(|d| d.id == step_id)
-        .is_some_and(|d| d.gate.review);
-    let o = orchestrations::get(conn, orchestration_id)?;
-    let (status, step_run, reason) = orchestrator_state(o.as_ref(), review);
-    let before = run
-        .steps
-        .iter()
-        .find(|s| s.step_id == step_id)
-        .map(|s| s.status);
-    set_step(
-        conn,
-        &run.id,
-        step_id,
-        status,
-        step_run.as_deref(),
-        reason.as_deref(),
-    )?;
-    if status == StepStatus::Review
-        && before != Some(StepStatus::Review)
-        && let Some(step) = run.def.steps.iter().find(|d| d.id == step_id)
-    {
-        ops.notify_review(run, step);
-    }
-    Ok(status)
-}
-
-/// Starts an orchestrator step: its orchestration, with the agent's caps
-/// lowered by the step's, then its first round.
-fn start_orchestrator(
-    conn: &Connection,
-    run: &PipelineRun,
-    step: &Step,
-    tool: &Tool,
-    inputs: &RunInputs,
-    ops: &mut dyn Ops,
-) -> Result<StepStatus, String> {
-    let agent = ops
-        .orchestrates(&step.project_id, &step.tool_id)
-        .ok_or_else(|| format!("{} isn't an orchestrator now.", tool.name))?;
-    let caps = super::step_caps(step, &agent);
-    let id = orchestrations::create(
-        conn,
-        &step.project_id,
-        &step.tool_id,
-        inputs,
-        &caps,
-        Some((&run.id, &step.id)),
-    )
-    .map_err(|e| e.to_string())?;
-    super::set_step_orchestration(conn, &run.id, &step.id, &id).map_err(|e| e.to_string())?;
-    drive_orchestrator(conn, run, &step.id, &id, ops).map_err(|e| e.to_string())
-}
-
-/// Resumes an orchestrator step the user asked to change: its session,
-/// told the feedback, as a new round of the same orchestration.
-fn revise_orchestrator(
-    conn: &Connection,
-    run: &PipelineRun,
-    step_id: &str,
-    orchestration_id: &str,
-    ops: &mut dyn Ops,
-) -> Result<StepStatus, String> {
-    let (feedback, n) = super::last_feedback(conn, &run.id, step_id)
-        .map_err(|e| e.to_string())?
-        .ok_or("There's no feedback to resume it with.")?;
-    let file = ops.resume_message(&run.id, step_id, n, &changes_message(&feedback))?;
-    let mut step_ops = StepOps {
-        ops,
-        pipeline: run,
-        step_id,
-    };
-    orchestrations::resume(conn, orchestration_id, &file, &mut step_ops)
-        .map_err(|e| e.to_string())?;
-    settle_orchestrator(conn, run, step_id, orchestration_id, ops).map_err(|e| e.to_string())
+    ops.start(step, &tool, inputs)
 }
 
 /// One pass over a pipeline run. Returns whether the coordinator can stop.
@@ -303,26 +107,6 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
     };
     if run.status.is_over() {
         return Ok(true);
-    }
-
-    // Orchestrator steps under way: each orchestration goes round once.
-    let driving: Vec<(String, String)> = run
-        .steps
-        .iter()
-        .filter(|s| matches!(s.status, StepStatus::Running | StepStatus::Asking))
-        .filter_map(|s| {
-            let o = s.orchestration.as_ref()?;
-            Some((s.step_id.clone(), o.id.clone()))
-        })
-        .collect();
-    for (step_id, orchestration_id) in driving {
-        let snapshot = run.clone();
-        let status = drive_orchestrator(conn, &snapshot, &step_id, &orchestration_id, ops)?;
-        if let Some(s) = run.steps.iter_mut().find(|s| s.step_id == step_id) {
-            s.status = status;
-            s.run_id = orchestrations::get(conn, &orchestration_id)?
-                .and_then(|o| o.latest_run().map(str::to_string));
-        }
     }
 
     // Steps whose runs ended, and what every finished step offers.
@@ -338,8 +122,7 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
         match ops.run(&run_id) {
             Some(r) if matches!(r.status, RunStatus::Queued | RunStatus::Running) => {}
             Some(r) => {
-                // An orchestrator step ends with its orchestration, above.
-                if s.status == StepStatus::Running && s.orchestration.is_none() {
+                if s.status == StepStatus::Running {
                     let review = run
                         .def
                         .steps
@@ -363,7 +146,7 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
                     fields.insert(s.step_id.clone(), super::fields_of(&r));
                 }
             }
-            None if s.status == StepStatus::Running && s.orchestration.is_none() => {
+            None if s.status == StepStatus::Running => {
                 set_step(
                     conn,
                     id,
@@ -386,44 +169,16 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
 
     // Steps the user asked to change: their sessions resumed with the
     // feedback.
-    let revising: Vec<(String, Option<String>, Option<String>)> = run
+    let revising: Vec<(String, Option<String>)> = run
         .steps
         .iter()
         .filter(|s| s.status == StepStatus::Revise)
-        .map(|s| {
-            (
-                s.step_id.clone(),
-                s.run_id.clone(),
-                s.orchestration.as_ref().map(|o| o.id.clone()),
-            )
-        })
+        .map(|s| (s.step_id.clone(), s.run_id.clone()))
         .collect();
-    for (step_id, last_run, orchestration) in revising {
+    for (step_id, last_run) in revising {
         let Some(step) = run.def.steps.iter().find(|d| d.id == step_id).cloned() else {
             continue;
         };
-        if let Some(orchestration_id) = orchestration {
-            let snapshot = run.clone();
-            let status =
-                match revise_orchestrator(conn, &snapshot, &step_id, &orchestration_id, ops) {
-                    Ok(st) => st,
-                    Err(e) => {
-                        set_step(
-                            conn,
-                            id,
-                            &step_id,
-                            StepStatus::Failed,
-                            last_run.as_deref(),
-                            Some(&e),
-                        )?;
-                        StepStatus::Failed
-                    }
-                };
-            if let Some(s) = run.steps.iter_mut().find(|s| s.step_id == step_id) {
-                s.status = status;
-            }
-            continue;
-        }
         let (status, step_run, reason) = match revise(conn, &run, &step, last_run.as_deref(), ops) {
             Ok(r) => (StepStatus::Running, Some(r), None),
             Err(e) => (StepStatus::Failed, last_run, Some(e)),
@@ -541,19 +296,7 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
             }
             continue;
         }
-        if is_orchestrator(&tool) {
-            let snapshot = run.clone();
-            match start_orchestrator(conn, &snapshot, step, &tool, &inputs, ops) {
-                Ok(status) => {
-                    if let Some(s) = run.steps.iter_mut().find(|s| s.step_id == step.id) {
-                        s.status = status;
-                    }
-                }
-                Err(e) => set(&mut run, StepStatus::Failed, None, Some(&e))?,
-            }
-            continue;
-        }
-        match ops.start(&step.project_id, &tool, inputs) {
+        match ops.start(step, &tool, inputs) {
             Ok(r) => set(&mut run, StepStatus::Running, Some(&r), None)?,
             Err(e) => set(&mut run, StepStatus::Failed, None, Some(&e))?,
         }
@@ -564,7 +307,7 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
     // order, every other pending step was settled above.
     let status = if has(StepStatus::Running) {
         PipelineStatus::Running
-    } else if has(StepStatus::Waiting) || has(StepStatus::Review) || has(StepStatus::Asking) {
+    } else if has(StepStatus::Waiting) || has(StepStatus::Review) {
         PipelineStatus::Waiting
     } else if has(StepStatus::Failed) {
         PipelineStatus::Failed
@@ -580,13 +323,8 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
 pub fn stop(conn: &Connection, run: &PipelineRun) -> Result<(), String> {
     set_status(conn, &run.id, PipelineStatus::Stopped).map_err(|e| e.to_string())?;
     for s in &run.steps {
-        if let Some(o) = &s.orchestration
-            && !o.status.is_over()
-        {
-            orchestrations::stop(conn, o)?;
-        }
         match s.status {
-            StepStatus::Running | StepStatus::Asking => {
+            StepStatus::Running => {
                 if let Some(r) = &s.run_id {
                     let _ = crate::runs::launch::stop(conn, r);
                 }
@@ -719,26 +457,10 @@ impl Ops for Live {
         p.manifest?.tools.into_iter().find(|t| t.id == tool_id)
     }
 
-    fn clients(&mut self, project_id: &str) -> Vec<String> {
-        self.project(project_id)
-            .map(|p| p.clients)
-            .unwrap_or_default()
-    }
-
-    fn orchestrates(&mut self, project_id: &str, tool_id: &str) -> Option<Orchestrates> {
-        let p = self.project(project_id)?;
-        super::start::find_orchestrates(std::slice::from_ref(&p), project_id, tool_id)
-    }
-
-    fn start(
-        &mut self,
-        project_id: &str,
-        tool: &Tool,
-        inputs: RunInputs,
-    ) -> Result<String, String> {
+    fn start(&mut self, step: &Step, tool: &Tool, inputs: RunInputs) -> Result<String, String> {
         let project = self
-            .project(project_id)
-            .ok_or_else(|| format!("There's no project {project_id} now."))?;
+            .project(&step.project_id)
+            .ok_or_else(|| format!("There's no project {} now.", step.project_id))?;
         let setup = crate::runs::launch::RunnerSetup {
             exe: &self.exe,
             db_path: &self.db_path,
@@ -793,31 +515,6 @@ impl Ops for Live {
         if let Err(e) = crate::notify::send(&message) {
             eprintln!("couldn't send the notification: {e}");
         }
-    }
-
-    fn notify_asking(&mut self, pipeline: &PipelineRun, step_id: &str, what: &str) {
-        let message = crate::notify::Message {
-            run_id: format!("{}{}", crate::notify::PIPELINE_PREFIX, pipeline.id),
-            title: format!("{} is waiting for you", pipeline.def.name),
-            subtitle: Some(format!("Step {step_id}")),
-            body: what.to_string(),
-            thread: "pipelines".into(),
-        };
-        if let Err(e) = crate::notify::send(&message) {
-            eprintln!("couldn't send the notification: {e}");
-        }
-    }
-
-    fn round_file(
-        &mut self,
-        pipeline_id: &str,
-        step_id: &str,
-        orchestration_id: &str,
-        round: u32,
-    ) -> PathBuf {
-        data_dir(&self.db_path)
-            .join(pipeline_id)
-            .join(format!("{step_id}-{orchestration_id}-round-{round}.md"))
     }
 
     fn resume_message(
@@ -913,31 +610,15 @@ mod tests {
         waiting: Vec<String>,
         reviews: Vec<String>,
         messages: Vec<String>,
-        orchestrators: BTreeMap<String, Orchestrates>,
-        asking: Vec<String>,
-        dir: PathBuf,
-        n: u32,
     }
 
     impl Ops for Fake {
         fn tool(&mut self, _: &str, tool_id: &str) -> Option<Tool> {
             self.tools.get(tool_id).cloned()
         }
-        fn clients(&mut self, _: &str) -> Vec<String> {
-            vec![]
-        }
-        fn orchestrates(&mut self, _: &str, tool_id: &str) -> Option<Orchestrates> {
-            self.orchestrators.get(tool_id).cloned()
-        }
-        fn start(&mut self, _: &str, tool: &Tool, inputs: RunInputs) -> Result<String, String> {
-            self.n += 1;
-            // An orchestrator's rounds each get their own run.
-            let id = if self.orchestrators.contains_key(&tool.id) {
-                format!("run-{}-{}", tool.id, self.n)
-            } else {
-                format!("run-{}", tool.id)
-            };
-            self.started.push((tool.id.clone(), inputs));
+        fn start(&mut self, step: &Step, _: &Tool, inputs: RunInputs) -> Result<String, String> {
+            let id = format!("run-{}", step.id);
+            self.started.push((step.id.clone(), inputs));
             self.runs
                 .insert(id.clone(), (RunStatus::Running, String::new()));
             Ok(id)
@@ -972,12 +653,6 @@ mod tests {
         }
         fn notify_review(&mut self, _: &PipelineRun, step: &Step) {
             self.reviews.push(step.id.clone());
-        }
-        fn notify_asking(&mut self, _: &PipelineRun, step_id: &str, what: &str) {
-            self.asking.push(format!("{step_id}: {what}"));
-        }
-        fn round_file(&mut self, _: &str, step_id: &str, _: &str, round: u32) -> PathBuf {
-            self.dir.join(format!("{step_id}-round-{round}.md"))
         }
         fn resume_message(
             &mut self,
@@ -1295,248 +970,5 @@ mod tests {
         assert_eq!(status(&conn, &id, "b"), StepStatus::Pending);
         assert!(!tick(&conn, &id, &mut fake).unwrap());
         assert_eq!(status(&conn, &id, "b"), StepStatus::Running);
-    }
-
-    /// Ends a run, leaving files in its folder (`<dir>/<run id>/`).
-    fn end_with(fake: &mut Fake, run_id: &str, ok: bool, files: &[(&str, &str)]) {
-        let folder = fake.dir.join(run_id);
-        for (name, text) in files {
-            let path = folder.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        }
-        let status = if ok {
-            RunStatus::Succeeded
-        } else {
-            RunStatus::Failed
-        };
-        fake.runs.insert(
-            run_id.into(),
-            (
-                status,
-                folder.join("output.log").to_string_lossy().into_owned(),
-            ),
-        );
-    }
-
-    /// An orchestrator `conduct` that may ask for `triage` and `qa`, then a
-    /// `ship` step taking its report's verdict.
-    fn orchestrated(tmp: &Path, max_spawns: u32) -> (Fake, PipelineDef) {
-        let mut fake = Fake {
-            dir: tmp.to_path_buf(),
-            ..Fake::default()
-        };
-        let mut conduct = tool("conduct", vec![param("target", false)]);
-        conduct.env = vec![
-            param(crate::agents::ORCHESTRATION_ENV, false),
-            param(crate::agents::RESUME_SESSION_ENV, false),
-            param(crate::agents::RESUME_MESSAGE_ENV, false),
-        ];
-        fake.tools.insert("conduct".into(), conduct);
-        for t in ["triage", "qa", "ship"] {
-            fake.tools
-                .insert(t.into(), tool(t, vec![param("target", false)]));
-        }
-        fake.orchestrators.insert(
-            "conduct".into(),
-            Orchestrates {
-                tools: vec!["p/triage".into(), "p/qa".into()],
-                max_spawns,
-                max_cost_usd: 5.0,
-            },
-        );
-        let d = def(vec![
-            step("conduct", &[], &[("target", "DE-1")]),
-            step("ship", &["conduct"], &[("target", "{conduct.verdict}")]),
-        ]);
-        (fake, d)
-    }
-
-    fn orchestration_of(conn: &Connection, id: &str, step: &str) -> Orchestration {
-        get_run(conn, id)
-            .unwrap()
-            .unwrap()
-            .steps
-            .into_iter()
-            .find(|s| s.step_id == step)
-            .unwrap()
-            .orchestration
-            .unwrap()
-    }
-
-    fn env_of(inputs: &RunInputs, name: &str) -> Option<String> {
-        match inputs.env.get(name) {
-            Some(crate::manifest::command::InputValue::Text(t)) => Some(t.clone()),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn an_orchestrator_step_runs_its_requests_asks_and_hands_its_fields_on() {
-        use crate::orchestrations::{ItemKind, ItemStatus};
-        let tmp = tempfile::tempdir().unwrap();
-        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
-        let (mut fake, d) = orchestrated(tmp.path(), 5);
-        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
-
-        // The step starts its orchestration's first round.
-        assert!(!tick(&conn, &id, &mut fake).unwrap());
-        assert_eq!(status(&conn, &id, "conduct"), StepStatus::Running);
-        let o = orchestration_of(&conn, &id, "conduct");
-        assert_eq!(o.pipeline_run_id.as_deref(), Some(id.as_str()));
-        assert_eq!(fake.started.len(), 1);
-        assert_eq!(
-            env_of(&fake.started[0].1, crate::agents::ORCHESTRATION_ENV),
-            Some(o.id.clone())
-        );
-
-        // It asks for triage and QA notes, and asks the user something.
-        let first = o.latest_run().unwrap().to_string();
-        end_with(
-            &mut fake,
-            &first,
-            true,
-            &[
-                (
-                    "requests/1.json",
-                    r#"{"kind":"run","tool":"p/triage","inputs":{"target":"DE-1"}}"#,
-                ),
-                (
-                    "requests/2.json",
-                    r#"{"kind":"run","tool":"p/qa","inputs":{"target":"DE-1"}}"#,
-                ),
-                (
-                    "requests/3.json",
-                    r#"{"kind":"ask","question":"Is the old API in scope?"}"#,
-                ),
-                ("session.json", r#"{"sessionId":"s1","costUsd":0.1}"#),
-            ],
-        );
-        assert!(!tick(&conn, &id, &mut fake).unwrap());
-        let started: Vec<&str> = fake.started.iter().map(|(t, _)| t.as_str()).collect();
-        assert_eq!(started, ["conduct", "triage", "qa"]);
-        // Runs it asked for can't orchestrate.
-        assert!(
-            fake.started[1..]
-                .iter()
-                .all(|(_, i)| env_of(i, crate::agents::ORCHESTRATION_ENV).is_none())
-        );
-
-        // Both finish; the question waits, so the step asks and the
-        // coordinator can stop.
-        end_with(&mut fake, "run-triage", true, &[("report.md", "triaged")]);
-        end_with(&mut fake, "run-qa", true, &[("report.md", "qa notes")]);
-        assert!(tick(&conn, &id, &mut fake).unwrap());
-        assert_eq!(status(&conn, &id, "conduct"), StepStatus::Asking);
-        assert_eq!(status(&conn, &id, "ship"), StepStatus::Pending);
-        assert_eq!(
-            get_run(&conn, &id).unwrap().unwrap().status,
-            PipelineStatus::Waiting
-        );
-        assert_eq!(fake.asking, ["conduct: It asks you something."]);
-
-        // The user answers on the run's page: the next round resumes the
-        // orchestrator's session with the results.
-        let o = orchestration_of(&conn, &id, "conduct");
-        let question = o.items.iter().find(|i| i.kind == ItemKind::Ask).unwrap();
-        assert_eq!(question.status, ItemStatus::Question);
-        assert!(
-            orchestrations::decide(&conn, &o.id, question.position, true, Some("yes")).unwrap()
-        );
-        set_step(&conn, &id, "conduct", StepStatus::Running, None, None).unwrap();
-        set_status(&conn, &id, PipelineStatus::Running).unwrap();
-        assert!(!tick(&conn, &id, &mut fake).unwrap());
-        let (tool_id, resumed) = fake.started.last().unwrap();
-        assert_eq!(tool_id, "conduct");
-        assert_eq!(
-            env_of(resumed, crate::agents::RESUME_SESSION_ENV).as_deref(),
-            Some("s1")
-        );
-        let message = env_of(resumed, crate::agents::RESUME_MESSAGE_ENV).unwrap();
-        let text = fs::read_to_string(&message).unwrap();
-        assert!(text.contains("triaged") && text.contains("The user answered: yes"));
-
-        // It finishes without asking for more: the step succeeds, and ship
-        // takes its verdict.
-        let last = orchestration_of(&conn, &id, "conduct")
-            .latest_run()
-            .unwrap()
-            .to_string();
-        end_with(
-            &mut fake,
-            &last,
-            true,
-            &[
-                ("report.md", "verdict: ship-it\n\nDone."),
-                ("session.json", r#"{"sessionId":"s1","costUsd":0.1}"#),
-            ],
-        );
-        assert!(!tick(&conn, &id, &mut fake).unwrap());
-        assert_eq!(status(&conn, &id, "conduct"), StepStatus::Succeeded);
-        let run = get_run(&conn, &id).unwrap().unwrap();
-        assert_eq!(run.steps[0].run_id.as_deref(), Some(last.as_str()));
-        let (tool_id, ship) = fake.started.last().unwrap();
-        assert_eq!(tool_id, "ship");
-        assert_eq!(
-            ship.params.get("target"),
-            Some(&crate::manifest::command::InputValue::Text(
-                "ship-it".into()
-            ))
-        );
-    }
-
-    #[test]
-    fn a_step_lowers_its_orchestrators_caps() {
-        use crate::orchestrations::ItemStatus;
-        let tmp = tempfile::tempdir().unwrap();
-        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
-        let (mut fake, mut d) = orchestrated(tmp.path(), 5);
-        d.steps[0].caps = Some(super::super::Caps {
-            max_spawns: Some(1),
-            max_cost_usd: Some(9.0),
-        });
-        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
-        tick(&conn, &id, &mut fake).unwrap();
-        let o = orchestration_of(&conn, &id, "conduct");
-        // Lowered by the step; never raised past the agent's.
-        assert_eq!((o.max_spawns, o.max_cost_usd), (1, 5.0));
-
-        let first = o.latest_run().unwrap().to_string();
-        end_with(
-            &mut fake,
-            &first,
-            true,
-            &[
-                (
-                    "requests/1.json",
-                    r#"{"kind":"run","tool":"p/triage","inputs":{"target":"DE-1"}}"#,
-                ),
-                (
-                    "requests/2.json",
-                    r#"{"kind":"run","tool":"p/qa","inputs":{"target":"DE-1"}}"#,
-                ),
-            ],
-        );
-        tick(&conn, &id, &mut fake).unwrap();
-        let o = orchestration_of(&conn, &id, "conduct");
-        let statuses: Vec<ItemStatus> = o.items[1..].iter().map(|i| i.status).collect();
-        assert_eq!(statuses, [ItemStatus::Running, ItemStatus::Cap]);
-    }
-
-    #[test]
-    fn stopping_the_pipeline_stops_its_orchestration() {
-        let tmp = tempfile::tempdir().unwrap();
-        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
-        let (mut fake, d) = orchestrated(tmp.path(), 5);
-        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
-        tick(&conn, &id, &mut fake).unwrap();
-        let run = get_run(&conn, &id).unwrap().unwrap();
-        stop(&conn, &run).unwrap();
-        assert_eq!(status(&conn, &id, "conduct"), StepStatus::Failed);
-        assert_eq!(
-            orchestration_of(&conn, &id, "conduct").status,
-            OrchestrationStatus::Stopped
-        );
-        assert!(tick(&conn, &id, &mut fake).unwrap());
     }
 }

@@ -12,7 +12,6 @@ mod home;
 mod login;
 mod manifest;
 mod notify;
-mod orchestrations;
 mod outputs;
 mod paths;
 mod pipelines;
@@ -105,9 +104,6 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::evaluate::rate_run,
             commands::evaluate::evaluation_view,
             commands::evaluate::compare_with_last_attempt,
-            commands::orchestrations::list_orchestrators,
-            commands::orchestrations::decide_step_request,
-            commands::orchestrations::allow_more_step,
             commands::runs::run_queue,
             commands::runs::set_run_limits,
             commands::runs::resume_account,

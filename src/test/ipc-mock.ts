@@ -26,7 +26,6 @@ import type {
   EvaluationView,
   PipelineView,
   Queue,
-  Orchestrator,
   RunLimits,
   PipelineDef,
   PipelineRun,
@@ -186,18 +185,6 @@ export const ipc = {
   continueLanes: vi.fn<(batchId: string) => Promise<number>>(),
   pipelineLanes: vi.fn<(batchId: string) => Promise<PipelineRun[]>>(),
   runQueue: vi.fn<() => Promise<Queue>>(),
-  listOrchestrators: vi.fn<() => Promise<Orchestrator[]>>(),
-  decideStepRequest:
-    vi.fn<
-      (
-        runId: string,
-        stepId: string,
-        position: number,
-        approve: boolean,
-        answer: string | null,
-      ) => Promise<null>
-    >(),
-  allowMoreStep: vi.fn<(runId: string, stepId: string) => Promise<null>>(),
   setRunLimits: vi.fn<(limits: RunLimits) => Promise<null>>(),
   resumeAccount: vi.fn<(account: string) => Promise<null>>(),
   listPipelineRuns: vi.fn<(pipelineId: string | null) => Promise<PipelineRun[]>>(),
@@ -465,9 +452,6 @@ export function resetIpc() {
     paused: {},
   });
   ipc.setRunLimits.mockReset().mockResolvedValue(null);
-  ipc.listOrchestrators.mockReset().mockResolvedValue([]);
-  ipc.decideStepRequest.mockReset().mockResolvedValue(null);
-  ipc.allowMoreStep.mockReset().mockResolvedValue(null);
   ipc.resumeAccount.mockReset().mockResolvedValue(null);
   ipc.listPipelineRuns.mockReset().mockResolvedValue([]);
   ipc.pipelineRunView.mockReset();

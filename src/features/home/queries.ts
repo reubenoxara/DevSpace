@@ -7,8 +7,8 @@ export const homeKeys = {
 };
 
 /**
- * Everything Home shows, shared with the sidebar's count. Runs, pipelines and
- * orchestrations change in their own processes and send no event, so it's
+ * Everything Home shows, shared with the sidebar's count. Runs and pipelines
+ * change in their own processes and send no event, so it's
  * re-read every five seconds, as the Runs page's queue is.
  */
 export function useHomeSummary() {

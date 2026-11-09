@@ -1,13 +1,5 @@
 import type { Status } from "@/components/ui/status-dot";
-import type {
-  Orchestrates,
-  PipelineDef,
-  PipelineStatus,
-  PipelineStep,
-  Project,
-  StepCaps,
-  StepStatus,
-} from "@/lib/ipc";
+import type { PipelineDef, PipelineStatus, PipelineStep, Project, StepStatus } from "@/lib/ipc";
 
 export const BOX_W = 200;
 export const BOX_H = 64;
@@ -143,32 +135,11 @@ const STEP_STATUS: Record<StepStatus, { status: Status; label: string }> = {
   notRun: { status: "cancelled", label: "Not run" },
   review: { status: "queued", label: "Waiting for your review" },
   revise: { status: "running", label: "Making changes" },
-  asking: { status: "queued", label: "Waiting for you" },
 };
 
 /** Whether a step's tool is a runner agent, whose session can be resumed with changes. */
 export function canResume(tool: { env: { name: string }[] }): boolean {
   return tool.env.some((p) => p.name === "DEVSPACE_RESUME_SESSION");
-}
-
-/** Whether a tool is an orchestrator: a runner agent with `orchestrates`. */
-export function isOrchestrator(tool: { env: { name: string }[] }): boolean {
-  return tool.env.some((p) => p.name === "DEVSPACE_ORCHESTRATION");
-}
-
-/** An orchestrator step's caps: its agent's, lowered by the step's. */
-export function stepCaps(o: Orchestrates, caps?: StepCaps | null) {
-  return {
-    runs: Math.min(o.maxSpawns, caps?.maxSpawns ?? Infinity),
-    spend: Math.min(o.maxCostUsd ?? 5, caps?.maxCostUsd ?? Infinity),
-  };
-}
-
-/** What an orchestrator step may ask for, and its caps, in a sentence. */
-export function orchestratorSummary(o: Orchestrates, caps?: StepCaps | null): string {
-  const c = stepCaps(o, caps);
-  const tools = o.tools.join(", ") || "nothing";
-  return `May ask for ${tools}; at most ${c.runs} runs and $${c.spend.toFixed(2)} before it waits for you.`;
 }
 
 export function stepStatus(s: StepStatus) {

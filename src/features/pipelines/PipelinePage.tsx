@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
 import { Lock, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -29,7 +28,6 @@ import { formatRelative } from "@/features/runs/format";
 import {
   ipc,
   type ConditionOp,
-  type Orchestrates,
   type PipelineDef,
   type PipelineStep,
   type PipelineView,
@@ -42,8 +40,6 @@ import { PipelineCanvas } from "./PipelineCanvas";
 import {
   canResume,
   clientChoices,
-  isOrchestrator,
-  orchestratorSummary,
   nextStepId,
   pipelineStatus,
   problemsFor,
@@ -68,10 +64,6 @@ export function PipelineCrumb() {
 /** The tools a step can run: every non-interactive tool of a project without errors. */
 function useStepTools() {
   const projects = useProjects();
-  const orchestrators = useQuery({
-    queryKey: ["orchestrators"],
-    queryFn: ipc.listOrchestrators,
-  }).data;
   return useMemo(() => {
     const list: { project: Project; tool: Tool }[] = [];
     for (const project of projects.data ?? []) {
@@ -80,12 +72,8 @@ function useStepTools() {
     }
     const find = (s: PipelineStep) =>
       list.find((t) => t.project.id === s.projectId && t.tool.id === s.toolId);
-    /** An orchestrator step's list and caps, from its agent. */
-    const orchestrates = (s: PipelineStep): Orchestrates | undefined =>
-      orchestrators?.find((o) => o.projectId === s.projectId && o.agentId === s.toolId)
-        ?.orchestrates;
-    return { list, find, orchestrates, loaded: !projects.isPending };
-  }, [projects.data, projects.isPending, orchestrators]);
+    return { list, find, loaded: !projects.isPending };
+  }, [projects.data, projects.isPending]);
 }
 
 export function PipelinePage() {
@@ -216,10 +204,6 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
               steps={def.steps}
               toolName={(s) => tools.find(s)?.tool.name ?? (s.toolId || "Choose a tool")}
               publishes={(s) => !!tools.find(s)?.tool.publishes}
-              orchestrates={(s) => {
-                const o = tools.orchestrates(s);
-                return o && orchestratorSummary(o, s.caps);
-              }}
               selected={selected}
               onSelect={setSelected}
               problems={(id) => (dirty ? 0 : problemsFor(problems, id).length)}
@@ -397,71 +381,6 @@ function PipelineInputs({
   );
 }
 
-/**
- * An orchestrator step: what it may ask for, and its caps for this pipeline,
- * which can only be lower than its agent's.
- */
-function OrchestratorCaps({
-  orchestrates,
-  step,
-  onChange,
-}: {
-  orchestrates: Orchestrates;
-  step: PipelineStep;
-  onChange: (caps: PipelineStep["caps"]) => void;
-}) {
-  const caps = step.caps ?? {};
-  const set = (patch: { maxSpawns?: number | null; maxCostUsd?: number | null }) => {
-    const next = { ...caps, ...patch };
-    const clean: NonNullable<PipelineStep["caps"]> = {};
-    if (next.maxSpawns != null) clean.maxSpawns = next.maxSpawns;
-    if (next.maxCostUsd != null) clean.maxCostUsd = next.maxCostUsd;
-    onChange(Object.keys(clean).length ? clean : undefined);
-  };
-  const number = (v: string) => (v.trim() === "" ? null : Number(v));
-  return (
-    <fieldset className="flex flex-col gap-2">
-      <legend className="mb-1.5 text-sm text-fg-muted">Orchestrator</legend>
-      <p className="text-xs text-fg-muted">{orchestratorSummary(orchestrates, step.caps)}</p>
-      <div className="grid grid-cols-2 gap-2">
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="cap-runs" className="text-xs">
-            Most runs
-          </Label>
-          <Input
-            id="cap-runs"
-            type="number"
-            min={1}
-            max={orchestrates.maxSpawns}
-            placeholder={String(orchestrates.maxSpawns)}
-            value={caps.maxSpawns ?? ""}
-            onChange={(e) => set({ maxSpawns: number(e.target.value) })}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="cap-spend" className="text-xs">
-            Most spend ($)
-          </Label>
-          <Input
-            id="cap-spend"
-            type="number"
-            min={0}
-            step={0.5}
-            max={orchestrates.maxCostUsd ?? undefined}
-            placeholder={(orchestrates.maxCostUsd ?? 5).toFixed(2)}
-            value={caps.maxCostUsd ?? ""}
-            onChange={(e) => set({ maxCostUsd: number(e.target.value) })}
-          />
-        </div>
-      </div>
-      <p className="text-xs text-fg-muted">
-        Leave empty for the agent&apos;s own caps. A step can only lower them; past them it waits
-        for Allow more on the pipeline run&apos;s page.
-      </p>
-    </fieldset>
-  );
-}
-
 const OPS: { value: ConditionOp; label: string }[] = [
   { value: "is", label: "is" },
   { value: "isNot", label: "is not" },
@@ -493,11 +412,7 @@ function StepInspector({
   const chosen = tools.find(step);
   const before = stepsBefore(def.steps, step.id);
   const others = def.steps.filter((s) => s.id !== step.id);
-  // DevSpace sets its own `DEVSPACE_` inputs (sessions, orchestrations).
-  const fields = chosen
-    ? [...chosen.tool.params, ...chosen.tool.env].filter((p) => !p.name.startsWith("DEVSPACE_"))
-    : [];
-  const orchestrates = chosen && isOrchestrator(chosen.tool) ? tools.orchestrates(step) : undefined;
+  const fields = chosen ? [...chosen.tool.params, ...chosen.tool.env] : [];
   const projects = [...new Set(tools.list.map((t) => t.project.id))];
   const placeholders = [
     ...def.inputs.filter((i) => i.name).map((i) => `{inputs.${i.name}}`),
@@ -611,14 +526,6 @@ function StepInspector({
             report field such as <code className="font-mono">{"{triage.size}"}</code>.
           </p>
         </fieldset>
-      )}
-
-      {orchestrates && (
-        <OrchestratorCaps
-          orchestrates={orchestrates}
-          step={step}
-          onChange={(caps) => onChange({ caps })}
-        />
       )}
 
       <fieldset className="flex flex-col gap-2">

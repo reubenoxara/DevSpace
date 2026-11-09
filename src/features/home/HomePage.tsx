@@ -8,12 +8,9 @@ import {
   CircleX,
   FileWarning,
   FolderPlus,
-  Gauge,
   Hand,
-  MessageCircleQuestion,
   SearchX,
   ShieldAlert,
-  ShieldCheck,
   type LucideIcon,
   KeyRound,
 } from "lucide-react";
@@ -175,9 +172,6 @@ function Section({
 const KIND_ICON: Record<NeedKind, LucideIcon> = {
   paused: CirclePause,
   gate: Hand,
-  approval: ShieldCheck,
-  question: MessageCircleQuestion,
-  cap: Gauge,
   failed: CircleX,
   lost: CircleDashed,
   refusals: ShieldAlert,
@@ -188,9 +182,6 @@ const KIND_ICON: Record<NeedKind, LucideIcon> = {
 const KIND_TONE: Record<NeedKind, "warning" | "error" | "accent"> = {
   paused: "warning",
   gate: "accent",
-  approval: "accent",
-  question: "accent",
-  cap: "warning",
   failed: "error",
   lost: "error",
   refusals: "warning",
@@ -206,7 +197,7 @@ function NeedsYouSection({ items, now }: { items: NeedsYou[]; now: number }) {
       {items.length === 0 ? (
         <Card className="flex items-center gap-3 px-4 py-4 text-sm text-fg-muted">
           <CircleCheck className="size-4 text-success" strokeWidth={1.5} />
-          Nothing needs you. Gates, questions, failed runs and refused calls will show here.
+          Nothing needs you. Gates, reviews, failed runs and refused calls will show here.
         </Card>
       ) : (
         <Card>

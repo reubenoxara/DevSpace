@@ -29,32 +29,12 @@ pub fn find_tool(projects: &[Project], project_id: &str, tool_id: &str) -> Optio
         .cloned()
 }
 
-/// A runner agent's `orchestrates`, when it's an orchestrator in a valid
-/// project.
-pub fn find_orchestrates(
-    projects: &[Project],
-    project_id: &str,
-    agent_id: &str,
-) -> Option<crate::agents::Orchestrates> {
-    let p = projects
-        .iter()
-        .find(|p| p.id == project_id && p.errors.is_empty())?;
-    let pattern = p.manifest.as_ref()?.agents.as_deref()?;
-    let (found, _) = crate::agents::find(std::path::Path::new(&p.dir), pattern);
-    found
-        .into_iter()
-        .find(|a| a.id == agent_id)
-        .and_then(|a| a.def.orchestrates)
-}
-
 /// A pipeline's file problems, then its definition's.
 pub fn problems(projects: &[Project], p: &Pipeline) -> Vec<String> {
     let mut problems = p.file_problems.clone();
-    problems.extend(super::validate(
-        &p.def,
-        &|project, tool| find_tool(projects, project, tool),
-        &|project, agent| find_orchestrates(projects, project, agent),
-    ));
+    problems.extend(super::validate(&p.def, &|project, tool| {
+        find_tool(projects, project, tool)
+    }));
     problems
 }
 
