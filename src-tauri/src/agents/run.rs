@@ -765,7 +765,21 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
         None
     } else {
         let slug = connector_repo(setup, def, &client, repo.as_ref())?;
-        let config = mcp_config(setup, def, &args.manifest, &args.client, slug.as_deref());
+        // The Google files the ticket links, which the connector may open.
+        let google_files: Vec<String> = ticket_file
+            .as_ref()
+            .and_then(|f| fs::read_to_string(f).ok())
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .map(|t| super::connect::ticket_google_files(&t))
+            .unwrap_or_default();
+        let config = mcp_config(
+            setup,
+            def,
+            &args.manifest,
+            &args.client,
+            slug.as_deref(),
+            &google_files,
+        );
         crate::envfile::write_atomic(&mcp_file, &config.to_string(), 0o600)
             .map_err(|e| e.to_string())?;
         say(
@@ -2040,6 +2054,13 @@ fn connector_repo(
             .var("FIGMA_TOKEN")
             .map_err(|_| "Set FIGMA_TOKEN in the client's settings for the Figma reads.")?;
     }
+    if uses(Service::Google) {
+        for key in super::google::LOGIN {
+            client.var(key).map_err(|_| {
+                format!("Set {key} in Settings › Connectors › Google for the Google reads.")
+            })?;
+        }
+    }
     if !uses(Service::Github) {
         return Ok(None);
     }
@@ -2057,6 +2078,7 @@ pub fn mcp_config(
     manifest: &Path,
     client: &str,
     repo: Option<&str>,
+    google_files: &[String],
 ) -> Value {
     let reads: Vec<String> = def.during().iter().map(|c| c.id()).collect();
     let mut args = vec![
@@ -2070,6 +2092,9 @@ pub fn mcp_config(
     ];
     if let Some(r) = repo {
         args.extend(["--repo".into(), r.into()]);
+    }
+    if !google_files.is_empty() && def.during().iter().any(|c| c.service() == Service::Google) {
+        args.extend(["--google-files".into(), google_files.join(",")]);
     }
     // Only what curl and gh need to start; never a token.
     let mut env = serde_json::Map::new();

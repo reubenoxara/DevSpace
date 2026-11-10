@@ -547,7 +547,7 @@ fn guardrails(def: Option<&AgentDef>, manifest: &Manifest, root: &Path) -> Vec<G
         g("Never allowed", DENIED_TOOLS.join(", ")),
         g(
             "Connectors only",
-            "No MCP servers but DevSpace's own read-only Jira, GitHub and Figma reads, and only those ticked in Settings. DevSpace makes each read with the client's logins; nothing can write, and secret values are masked in what comes back.".into(),
+            "No MCP servers but DevSpace's own read-only connector reads (Jira, GitHub, Figma, Google and the rest), and only those ticked in Settings. DevSpace makes each read with the client's logins; nothing can write, and secret values are masked in what comes back.".into(),
         ),
         g(
             "Custom tools",

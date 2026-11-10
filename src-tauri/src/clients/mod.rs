@@ -71,6 +71,9 @@ pub const LOGIN_KEYS: &[&str] = &[
     "FIGMA_TOKEN",
     "SLACK_TOKEN",
     "SIGRID_TOKEN",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "GOOGLE_REFRESH_TOKEN",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -140,6 +143,21 @@ pub const LOGIN_GROUPS: &[Group] = &[
             "Your Sigrid token, from Sigrid's user settings (it lasts a year)",
         )],
     ),
+    (
+        "google",
+        "Google",
+        &[
+            (
+                "GOOGLE_CLIENT_ID",
+                "Your OAuth client's id (an Internal Desktop app, …apps.googleusercontent.com)",
+            ),
+            ("GOOGLE_CLIENT_SECRET", "Its client secret"),
+            (
+                "GOOGLE_REFRESH_TOKEN",
+                "A read-only refresh token, from scripts/google-login.js in ../Workflows",
+            ),
+        ],
+    ),
 ];
 
 /// The known keys of a client's `client.env`.
@@ -171,6 +189,14 @@ pub const CLIENT_GROUPS: &[Group] = &[
         &[(
             "SIGRID_CUSTOMER",
             "Sigrid's name for the client, e.g. chillinsurance",
+        )],
+    ),
+    (
+        "google",
+        "Google",
+        &[(
+            "GOOGLE_FILES",
+            "Google Sheets and Docs its agents may read besides those a ticket links: links or ids, comma-separated",
         )],
     ),
 ];

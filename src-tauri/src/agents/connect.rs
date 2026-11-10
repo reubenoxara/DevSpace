@@ -12,6 +12,9 @@
 //! - Figma through curl with the client's `FIGMA_TOKEN` on stdin.
 //! - Sigrid through curl with the user's `SIGRID_TOKEN` on stdin, `GET` only,
 //!   only the repo's own customer and system (`sigrid`).
+//! - Google Sheets and Docs through curl with the user's read-only OAuth
+//!   login, `GET` only, and only files the ticket links or the client lists
+//!   (`google`).
 //!
 //! The agent gets results, never a token, and the client's secret values are
 //! masked in every result.
@@ -85,6 +88,10 @@ pub trait Fetch {
     ) -> Result<Vec<u8>, String>;
     /// The repo's Sigrid subsystem, if it's one part of a system.
     fn sigrid_subsystem(&self) -> Option<String>;
+    /// A GET on Google's Sheets or Docs API (`google::SHEETS_API/…`).
+    fn google(&self, url: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String>;
+    /// The files the client lists in `GOOGLE_FILES`, by id.
+    fn google_files(&self) -> Vec<String>;
 }
 
 /// Entry point for `DevSpace __connector …`; returns the exit status.
@@ -104,13 +111,16 @@ struct Args {
     client: String,
     reads: Vec<Connector>,
     repo: Option<String>,
+    /// The Google files the ticket links, by id.
+    google_files: Vec<String>,
 }
 
 impl Args {
     fn parse(args: &[String]) -> Result<Args, String> {
-        let usage = "usage: DevSpace __connector --manifest <path> --client <name> --reads <ids> [--repo <owner/name>]";
+        let usage = "usage: DevSpace __connector --manifest <path> --client <name> --reads <ids> [--repo <owner/name>] [--google-files <ids>]";
         let mut it = args.iter();
         let (mut manifest, mut client, mut reads, mut repo) = (None, None, None, None);
+        let mut google_files = Vec::new();
         while let Some(flag) = it.next() {
             let value = it.next().ok_or(usage)?.clone();
             match flag.as_str() {
@@ -130,6 +140,17 @@ impl Args {
                     }
                     repo = Some(value);
                 }
+                "--google-files" => {
+                    google_files = value
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(|id| {
+                            super::google::parse_file(id)
+                                .map(|f| f.id)
+                                .map_err(|_| format!("`{id}` isn't a Google file id."))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                }
                 _ => return Err(usage.into()),
             }
         }
@@ -138,6 +159,7 @@ impl Args {
             client: client.ok_or(usage)?,
             reads: reads.ok_or(usage)?,
             repo,
+            google_files,
         })
     }
 }
@@ -156,7 +178,8 @@ fn start(args: &[String]) -> Result<(), String> {
         setup: &setup,
         client: &client,
     };
-    let server = Connectors::new(args.reads, args.repo, &live, secrets);
+    let server =
+        Connectors::new(args.reads, args.repo, &live, secrets).with_google_files(args.google_files);
     let stdin = std::io::stdin();
     server.serve(stdin.lock(), &mut std::io::stdout());
     Ok(())
@@ -515,6 +538,14 @@ impl Fetch for Live<'_> {
     fn sigrid_subsystem(&self) -> Option<String> {
         super::sigrid::scope(self.client).ok().and_then(|s| s.2)
     }
+
+    fn google(&self, url: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+        super::google::get(self.setup, self.client, url, query)
+    }
+
+    fn google_files(&self) -> Vec<String> {
+        super::google::listed_files(self.client)
+    }
 }
 
 /// What a read returns.
@@ -533,6 +564,9 @@ pub struct Connectors<'a> {
     repo: Option<String>,
     fetch: &'a dyn Fetch,
     redactor: Redactor,
+    /// The Google files the ticket links: readable beside the client's own
+    /// list.
+    google_files: Vec<String>,
 }
 
 impl<'a> Connectors<'a> {
@@ -547,7 +581,14 @@ impl<'a> Connectors<'a> {
             repo,
             fetch,
             redactor: Redactor::new(secrets),
+            google_files: Vec::new(),
         }
+    }
+
+    /// Lets the reads open the Google files the ticket links, by id.
+    pub fn with_google_files(mut self, ids: Vec<String>) -> Self {
+        self.google_files = ids;
+        self
     }
 
     /// Answers JSON-RPC requests, one per line, until stdin closes.
@@ -579,7 +620,7 @@ impl<'a> Connectors<'a> {
                     .unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Read-only reads of the client's Jira, GitHub repository and Figma, made by DevSpace with the client's logins. Nothing here can write.",
+                "instructions": "Read-only reads of the client's services (Jira, GitHub, Figma, Confluence, Slack, its database, Sigrid, Google Sheets and Docs), made by DevSpace with the client's logins. Nothing here can write.",
             }),
             "ping" => json!({}),
             "tools/list" => json!({ "tools": self.tools() }),
@@ -649,7 +690,98 @@ impl<'a> Connectors<'a> {
             Connector::SigridReliability => self.sigrid_findings("reliability", args),
             Connector::SigridDependencies => self.sigrid_dependencies(),
             Connector::SigridRefactoring => self.sigrid_refactoring(args),
+            Connector::GoogleSheet => self.google_sheet(args),
+            Connector::GoogleDoc => self.google_doc(args),
         }
+    }
+
+    /// The Google file `args` names, if this run may read it: the ticket
+    /// links it or the client lists it.
+    fn google_target(
+        &self,
+        args: &Value,
+        want: super::google::Kind,
+    ) -> Result<super::google::FileRef, String> {
+        let f = super::google::parse_file(text_arg(args, "file", 2_000)?)?;
+        if f.kind.is_some_and(|k| k != want) {
+            return Err(match want {
+                super::google::Kind::Sheet => "That's a Google Doc: read it with google_doc.",
+                super::google::Kind::Doc => "That's a Google Sheet: read it with google_sheet.",
+            }
+            .into());
+        }
+        if !self.google_files.contains(&f.id) && !self.fetch.google_files().contains(&f.id) {
+            return Err(
+                "That file isn't linked from the ticket or listed in the client's GOOGLE_FILES, so it can't be read here."
+                    .into(),
+            );
+        }
+        Ok(f)
+    }
+
+    fn google_sheet(&self, args: &Value) -> Result<Out, String> {
+        let f = self.google_target(args, super::google::Kind::Sheet)?;
+        let range = args["range"]
+            .as_str()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(String::from);
+        if range
+            .as_ref()
+            .is_some_and(|r| r.len() > 200 || r.contains('\n'))
+        {
+            return Err("`range` should be A1 notation like Chill!A1:H50.".into());
+        }
+        Ok(Out::Text(self.sheet_text(&f, range)?))
+    }
+
+    /// A sheet's tabs and the values of `range`, else of the tab its link
+    /// names, else of the first tab.
+    fn sheet_text(
+        &self,
+        f: &super::google::FileRef,
+        range: Option<String>,
+    ) -> Result<String, String> {
+        use super::google::{SHEETS_API, quote_tab, sheet_summary, tabs};
+        let meta = parse(self.fetch.google(
+            &format!("{SHEETS_API}/{}", f.id),
+            &[(
+                "fields",
+                "properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))"
+                    .into(),
+            )],
+        )?)?;
+        let range = match range {
+            Some(r) => r,
+            None => {
+                let all = tabs(&meta);
+                let tab = f
+                    .gid
+                    .as_ref()
+                    .and_then(|g| all.iter().find(|t| &t.0 == g))
+                    .or_else(|| all.first())
+                    .ok_or("That spreadsheet has no tabs.")?;
+                quote_tab(&tab.1)
+            }
+        };
+        let values = parse(self.fetch.google(
+            &format!("{SHEETS_API}/{}/values/{}", f.id, encode(&range)),
+            &[("valueRenderOption", "FORMATTED_VALUE".into())],
+        )?)?;
+        Ok(pretty(&sheet_summary(&meta, &values)))
+    }
+
+    fn google_doc(&self, args: &Value) -> Result<Out, String> {
+        let f = self.google_target(args, super::google::Kind::Doc)?;
+        Ok(Out::Text(self.doc_text(&f)?))
+    }
+
+    fn doc_text(&self, f: &super::google::FileRef) -> Result<String, String> {
+        let doc = parse(self.fetch.google(
+            &format!("{}/{}", super::google::DOCS_API, f.id),
+            &[("fields", "title,body".into())],
+        )?)?;
+        Ok(super::google::doc_text(&doc))
     }
 
     fn sigrid_ratings(&self) -> Result<Out, String> {
@@ -1366,7 +1498,18 @@ fn ticket_links(ticket: &Value, repo: Option<&str>) -> TicketLinks {
         frames,
         pages,
         threads,
+        google: super::google::links_in(&text),
     }
+}
+
+/// The Google files a ticket links, by id: the connector may read them
+/// during the run.
+pub fn ticket_google_files(ticket: &Value) -> Vec<String> {
+    ticket_links(ticket, None)
+        .google
+        .into_iter()
+        .map(|f| f.id)
+        .collect()
 }
 
 struct TicketLinks {
@@ -1378,6 +1521,8 @@ struct TicketLinks {
     pages: Vec<(String, String)>,
     /// Slack threads, as their links.
     threads: Vec<String>,
+    /// Google Sheets and Docs.
+    google: Vec<super::google::FileRef>,
 }
 
 /// One file fetched before the run, beside the ticket.
@@ -1508,6 +1653,56 @@ impl Connectors<'_> {
                     }
                 }
                 _ => {}
+            }
+        }
+        // Google's after the others: they write their own files, from text.
+        for c in self
+            .reads
+            .iter()
+            .copied()
+            .filter(|c| matches!(c, Connector::GoogleSheet | Connector::GoogleDoc))
+        {
+            use super::google::Kind;
+            let kind = if c == Connector::GoogleSheet {
+                Kind::Sheet
+            } else {
+                Kind::Doc
+            };
+            // A bare id can't be told apart, so only links say which.
+            for f in links
+                .google
+                .iter()
+                .filter(|f| f.kind == Some(kind))
+                .take(MAX_BEFORE)
+            {
+                let (file, what, text) = if kind == Kind::Sheet {
+                    (
+                        format!("google-sheet-{}.json", f.id),
+                        format!("Google Sheet {}", f.id),
+                        self.sheet_text(f, None),
+                    )
+                } else {
+                    (
+                        format!("google-doc-{}.md", f.id),
+                        format!("Google Doc {}", f.id),
+                        self.doc_text(f),
+                    )
+                };
+                match text {
+                    Ok(t) => {
+                        let path = dir.join(file);
+                        let masked = self.redactor.mask_text(&cap(&t, MAX_TEXT));
+                        match crate::envfile::write_atomic(&path, &masked, 0o600) {
+                            Ok(()) => fetched.push(Fetched {
+                                path,
+                                what,
+                                read: c,
+                            }),
+                            Err(e) => notes.push(format!("{what}: {e}")),
+                        }
+                    }
+                    Err(e) => notes.push(format!("{what}: {}", self.redactor.mask_text(&e))),
+                }
             }
         }
         (fetched, notes)
@@ -1746,6 +1941,21 @@ fn tool_definition(c: Connector) -> Value {
                 "limit": { "type": "integer", "minimum": 1, "maximum": 30, "description": "At most this many pages (15 when left out)." },
             }),
             &["query"],
+        ),
+        Connector::GoogleSheet => (
+            "Read a Google Sheet the ticket links or the client lists: its title, its tabs (rows × columns) and the values of a range. With no range, the tab the link names (#gid=…), else the first tab. At most 500 rows; read a narrower range for more.",
+            json!({
+                "file": s("A docs.google.com/spreadsheets/d/… link, or the file's id."),
+                "range": s("A1 notation, e.g. Chill!A1:H50 or 'Status map'!A:B. Leave out for the whole tab."),
+            }),
+            &["file"],
+        ),
+        Connector::GoogleDoc => (
+            "Read a Google Doc the ticket links or the client lists, as text: headings as #, list items as -, tables as rows of |.",
+            json!({
+                "file": s("A docs.google.com/document/d/… link, or the file's id."),
+            }),
+            &["file"],
         ),
         Connector::FigmaImage => (
             "See a Figma frame drawn as a PNG.",
@@ -2150,6 +2360,7 @@ fn figma_target(args: &Value) -> Result<(String, Option<String>), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::google;
     use super::*;
     use std::cell::RefCell;
 
@@ -2235,7 +2446,18 @@ mod tests {
         fn sigrid_subsystem(&self) -> Option<String> {
             Some("backend".into())
         }
+        fn google(&self, url: &str, query: &[(&str, String)]) -> Result<Vec<u8>, String> {
+            self.answer(format!("google {url}?{}", q(query)))
+        }
+        fn google_files(&self) -> Vec<String> {
+            vec![LISTED_DOC.into()]
+        }
     }
+
+    /// A Doc the client lists in GOOGLE_FILES.
+    const LISTED_DOC: &str = "1ListedDocListedDocListedDoc";
+    /// A Sheet a ticket links.
+    const LINKED_SHEET: &str = "1oGj31KQfUDWmwVzOzCvrwylui2rEq-OmVamCFUDS6GM";
 
     fn server<'a>(reads: &[Connector], fake: &'a Fake) -> Connectors<'a> {
         Connectors::new(
@@ -2649,6 +2871,186 @@ mod tests {
     }
 
     #[test]
+    fn reads_only_the_google_files_the_ticket_links_or_the_client_lists() {
+        let meta = json!({
+            "properties": { "title": "Design List" },
+            "sheets": [
+                { "properties": { "sheetId": 0, "title": "Chill", "gridProperties": { "rowCount": 182, "columnCount": 8 } } },
+                { "properties": { "sheetId": 42, "title": "Status map", "gridProperties": { "rowCount": 12, "columnCount": 2 } } },
+            ],
+        });
+        let sheets = google::SHEETS_API;
+        let fake = Fake::default()
+            .with(&format!("google {sheets}/{LINKED_SHEET}?fields="), meta)
+            .with(
+                &format!("google {sheets}/{LINKED_SHEET}/values/%27Status%20map%27?"),
+                json!({ "range": "'Status map'!A1:B12", "values": [["Jira status", "Dev Status"], ["QA", "Wireframe Build in QA s3cret-token-value"]] }),
+            )
+            .with(
+                &format!("google {sheets}/{LINKED_SHEET}/values/Chill%21A1%3AB2?"),
+                json!({ "range": "Chill!A1:B2", "values": [["Page Template", "Existing Page"]] }),
+            )
+            .with(
+                &format!("google {}/{LISTED_DOC}?", google::DOCS_API),
+                json!({ "title": "Brief", "body": { "content": [
+                    { "paragraph": { "elements": [{ "textRun": { "content": "Hello\n" } }] } },
+                ] } }),
+            );
+        let s = server(&[Connector::GoogleSheet, Connector::GoogleDoc], &fake)
+            .with_google_files(vec![LINKED_SHEET.into()]);
+
+        // The tab the link names.
+        let link = format!("https://docs.google.com/spreadsheets/d/{LINKED_SHEET}/edit#gid=42");
+        let r = call(&s, "google_sheet", json!({ "file": link }));
+        assert_eq!(r["isError"], false, "{r}");
+        let t = text(&r);
+        assert!(t.contains("Wireframe Build in QA"), "{t}");
+        assert!(!t.contains("s3cret-token-value"), "secrets are masked");
+        // A range.
+        let r = call(
+            &s,
+            "google_sheet",
+            json!({ "file": LINKED_SHEET, "range": "Chill!A1:B2" }),
+        );
+        assert!(text(&r).contains("Existing Page"), "{r}");
+        // The client's own list.
+        let r = call(&s, "google_doc", json!({ "file": LISTED_DOC }));
+        assert_eq!(text(&r), "# Brief\n\nHello\n");
+        // Anything else is refused before Google is asked.
+        let before = fake.calls.borrow().len();
+        let r = call(
+            &s,
+            "google_sheet",
+            json!({ "file": "https://docs.google.com/spreadsheets/d/1SomeoneElsesSheetSomeoneElses/edit" }),
+        );
+        assert_eq!(r["isError"], true);
+        assert!(text(&r).contains("GOOGLE_FILES"), "{r}");
+        let r = call(
+            &s,
+            "google_doc",
+            json!({ "file": format!("https://docs.google.com/spreadsheets/d/{LINKED_SHEET}/edit") }),
+        );
+        assert!(text(&r).contains("google_sheet"), "{r}");
+        assert_eq!(fake.calls.borrow().len(), before);
+        assert!(
+            fake.calls
+                .borrow()
+                .iter()
+                .all(|c| c.starts_with("google https://"))
+        );
+    }
+
+    #[test]
+    fn fetches_the_google_files_a_ticket_links_before_the_run() {
+        let ticket = json!({
+            "key": "CDC-56",
+            "fields": {
+                "summary": "Page - Homepage",
+                "description": format!("Status in https://docs.google.com/spreadsheets/d/{LINKED_SHEET}/edit?gid=0#gid=0 and the brief https://docs.google.com/document/d/{LISTED_DOC}/edit"),
+            }
+        });
+        assert_eq!(
+            ticket_google_files(&ticket),
+            [LINKED_SHEET.to_string(), LISTED_DOC.to_string()]
+        );
+        let fake = Fake::default()
+            .with(
+                &format!("google {}/{LINKED_SHEET}?", google::SHEETS_API),
+                json!({ "properties": { "title": "Design List" }, "sheets": [{ "properties": { "sheetId": 0, "title": "Chill" } }] }),
+            )
+            .with(
+                &format!("google {}/{LINKED_SHEET}/values/%27Chill%27?", google::SHEETS_API),
+                json!({ "values": [["Homepage", "QA"]] }),
+            );
+        // Only Sheets ticked: the Doc is left alone.
+        let s = server(&[Connector::GoogleSheet], &fake);
+        let tmp = tempfile::tempdir().unwrap();
+        let (fetched, notes) = s.fetch_before(&ticket, tmp.path());
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched[0].read, Connector::GoogleSheet);
+        let saved = fs::read_to_string(&fetched[0].path).unwrap();
+        assert!(saved.contains("Homepage"), "{saved}");
+    }
+
+    #[test]
+    fn the_live_google_read_swaps_the_token_on_stdin_then_only_gets() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let fake_curl = tmp.path().join("curl");
+        let log = tmp.path().join("log");
+        fs::write(
+            &fake_curl,
+            format!(
+                "#!/bin/sh\n{{ printf '%s\\n' \"$@\"; echo '-- stdin'; cat; echo '-- end'; }} >> '{log}'\ncase \"$*\" in *oauth2.googleapis.com*) echo '{{\"access_token\":\"ya29.access-abc\",\"expires_in\":3599,\"scope\":\"https://www.googleapis.com/auth/spreadsheets.readonly\"}}' ;; *) echo '{{\"properties\":{{\"title\":\"Design List\"}}}}' ;; esac\n",
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_curl, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut setup = Setup::from_env();
+        setup.curl = fake_curl.clone();
+        let client = Client::from_vars(
+            [
+                ("GOOGLE_CLIENT_ID", "123.apps.googleusercontent.com"),
+                ("GOOGLE_CLIENT_SECRET", "GOCSPX-client-secret-9876"),
+                ("GOOGLE_REFRESH_TOKEN", "1//refresh-only-in-this-test-5555"),
+                (
+                    "GOOGLE_FILES",
+                    &format!("https://docs.google.com/spreadsheets/d/{LINKED_SHEET}/edit, junk"),
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            tmp.path().into(),
+            "test".into(),
+        );
+        let live = Live {
+            setup: &setup,
+            client: &client,
+        };
+        assert_eq!(live.google_files(), [LINKED_SHEET]);
+        let url = format!("{}/{LINKED_SHEET}", google::SHEETS_API);
+        live.google(&url, &[("fields", "properties.title".into())])
+            .unwrap();
+        // The access token is kept: a second read doesn't swap again.
+        live.google(&url, &[]).unwrap();
+        let log = fs::read_to_string(&log).unwrap();
+        assert_eq!(log.matches("oauth2.googleapis.com").count(), 1, "{log}");
+        for secret in [
+            "GOCSPX-client-secret-9876",
+            "1//refresh-only-in-this-test-5555",
+            "ya29.access-abc",
+        ] {
+            for call in log.split("-- end") {
+                let (argv, stdin) = call.split_once("-- stdin").unwrap_or((call, ""));
+                assert!(!argv.contains(secret), "{secret} is never in argv");
+                let _ = stdin;
+            }
+            assert!(log.contains(secret), "{secret} goes on stdin");
+        }
+        let gets: Vec<&str> = log
+            .split("-- end")
+            .filter(|c| c.contains("sheets.googleapis.com"))
+            .collect();
+        assert_eq!(gets.len(), 2);
+        for g in gets {
+            assert!(g.contains("\n-G\n"), "{g}");
+            assert!(!g.contains("data-urlencode = "), "no body on a read: {g}");
+        }
+        // Any other host is refused before curl runs.
+        assert!(
+            live.google("https://www.googleapis.com/drive/v3/files", &[])
+                .is_err()
+        );
+        assert!(
+            google::write_scopes("https://www.googleapis.com/auth/spreadsheets.readonly")
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn fetches_sigrid_before_the_run_for_a_pull_requests_files() {
         let tmp = tempfile::tempdir().unwrap();
         let fake = Fake::default()
@@ -2723,6 +3125,35 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(ok.reads, [Connector::JiraIssue, Connector::GithubPr]);
+        assert!(ok.google_files.is_empty());
+        let g = a(&[
+            "--manifest",
+            "m",
+            "--client",
+            "c",
+            "--reads",
+            "googleSheet",
+            "--google-files",
+            "1oGj31KQfUDWmwVzOzCvrwylui2rEq-OmVamCFUDS6GM",
+        ])
+        .unwrap();
+        assert_eq!(
+            g.google_files,
+            ["1oGj31KQfUDWmwVzOzCvrwylui2rEq-OmVamCFUDS6GM"]
+        );
+        assert!(
+            a(&[
+                "--manifest",
+                "m",
+                "--client",
+                "c",
+                "--reads",
+                "",
+                "--google-files",
+                "../x"
+            ])
+            .is_err()
+        );
         assert!(a(&["--manifest", "m", "--client", "c", "--reads", "jiraWrite"]).is_err());
         assert!(
             a(&[

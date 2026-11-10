@@ -13,6 +13,7 @@ pub mod connect;
 pub mod connectors;
 pub mod edit;
 pub mod evaluate;
+pub mod google;
 pub mod guard;
 pub mod lastrun;
 pub mod pi;
@@ -438,10 +439,14 @@ pub enum Connector {
     SigridDependencies,
     /// Sigrid's refactoring candidates for one property.
     SigridRefactoring,
+    /// A Google Sheet's tabs and cell values.
+    GoogleSheet,
+    /// A Google Doc's text.
+    GoogleDoc,
 }
 
 impl Connector {
-    pub const ALL: [Connector; 22] = [
+    pub const ALL: [Connector; 24] = [
         Connector::JiraIssue,
         Connector::JiraSearch,
         Connector::JiraAttachment,
@@ -464,6 +469,8 @@ impl Connector {
         Connector::SigridReliability,
         Connector::SigridDependencies,
         Connector::SigridRefactoring,
+        Connector::GoogleSheet,
+        Connector::GoogleDoc,
     ];
 
     /// The tool's name in the connector server, e.g. `jira_issue`.
@@ -491,6 +498,8 @@ impl Connector {
             Connector::SigridReliability => "sigrid_reliability",
             Connector::SigridDependencies => "sigrid_dependencies",
             Connector::SigridRefactoring => "sigrid_refactoring",
+            Connector::GoogleSheet => "google_sheet",
+            Connector::GoogleDoc => "google_doc",
         }
     }
 
@@ -512,7 +521,8 @@ impl Connector {
     }
 
     /// Whether it can be fetched before the run, from what the ticket links:
-    /// linked issues, text attachments, pull requests and Figma frames.
+    /// linked issues, text attachments, pull requests, Figma frames and
+    /// Google files.
     pub fn can_be_before(self) -> bool {
         matches!(
             self,
@@ -527,6 +537,8 @@ impl Connector {
                 | Connector::SigridSecurity
                 | Connector::SigridReliability
                 | Connector::SigridDependencies
+                | Connector::GoogleSheet
+                | Connector::GoogleDoc
         )
     }
 
@@ -556,6 +568,7 @@ impl Connector {
             | Connector::SigridReliability
             | Connector::SigridDependencies
             | Connector::SigridRefactoring => Service::Sigrid,
+            Connector::GoogleSheet | Connector::GoogleDoc => Service::Google,
         }
     }
 }
@@ -571,10 +584,11 @@ pub enum Service {
     Slack,
     Database,
     Sigrid,
+    Google,
 }
 
 impl Service {
-    pub const ALL: [Service; 7] = [
+    pub const ALL: [Service; 8] = [
         Service::Jira,
         Service::Github,
         Service::Figma,
@@ -582,6 +596,7 @@ impl Service {
         Service::Slack,
         Service::Database,
         Service::Sigrid,
+        Service::Google,
     ];
 }
 

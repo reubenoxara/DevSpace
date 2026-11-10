@@ -30,6 +30,7 @@ pub fn id(service: Service) -> &'static str {
         Service::Slack => "slack",
         Service::Database => "database",
         Service::Sigrid => "sigrid",
+        Service::Google => "google",
     }
 }
 
@@ -64,7 +65,11 @@ pub fn repo_keys(service: Service) -> &'static [&'static str] {
         Service::Sigrid => &["SIGRID_SYSTEM", "SIGRID_SUBSYSTEM"],
         // GitHub reads REPO_DIR, which every agent needs and lives under
         // Repository; Figma, Slack and Confluence need only a login.
-        Service::Github | Service::Figma | Service::Slack | Service::Confluence => &[],
+        Service::Github
+        | Service::Figma
+        | Service::Slack
+        | Service::Confluence
+        | Service::Google => &[],
     }
 }
 
@@ -74,6 +79,7 @@ pub fn client_keys(service: Service) -> &'static [&'static str] {
         Service::Jira => &["JIRA_URL"],
         Service::Confluence => &["CONFLUENCE_URL"],
         Service::Sigrid => &["SIGRID_CUSTOMER"],
+        Service::Google => &["GOOGLE_FILES"],
         Service::Github | Service::Figma | Service::Slack | Service::Database => &[],
     }
 }
@@ -86,6 +92,7 @@ pub fn service_of_group(id: &str) -> Option<Service> {
         "database" => Some(Service::Database),
         "sigrid" => Some(Service::Sigrid),
         "confluence" => Some(Service::Confluence),
+        "google" => Some(Service::Google),
         _ => None,
     }
 }

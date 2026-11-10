@@ -161,6 +161,45 @@
           "description": "Refuse to run unless the last pull is this batch (the review's batch field)."
         }
       ]
+    },
+    {
+      "id": "sheet-status",
+      "name": "Sheet status",
+      "kind": "script",
+      "description": "Keeps the Design List's Dev Status column in step with the page epics on the CDC board, through the sheet's Status map tab. Only rows whose Jira epic column names an epic are written.",
+      "command": ["node", "sheet-status.js", "{mode}", "{dryRun}", "{write}"],
+      "envFromClients": [
+        "JIRA_EMAIL",
+        "JIRA_API_TOKEN",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET"
+      ],
+      "params": [
+        {
+          "name": "mode",
+          "type": "enum",
+          "label": "Mode",
+          "description": "Leave empty to update Dev Status (what the hourly schedule does).",
+          "options": [
+            { "value": "--suggest", "label": "Suggest an epic for page rows without one" },
+            { "value": "--setup", "label": "Add the Status map tab, if it's missing" }
+          ]
+        },
+        {
+          "name": "dryRun",
+          "type": "boolean",
+          "label": "Dry run",
+          "flag": "--dry-run",
+          "description": "List the Dev Status cells that would change, and write nothing."
+        },
+        {
+          "name": "write",
+          "type": "boolean",
+          "label": "Write suggestions",
+          "flag": "--write",
+          "description": "With Suggest: write the suggested epics into the Jira epic column."
+        }
+      ]
     }
   ],
   "configFiles": [

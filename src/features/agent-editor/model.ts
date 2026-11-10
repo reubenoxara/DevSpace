@@ -247,6 +247,15 @@ export const CONNECTOR_GROUPS: {
       { id: "sigridRefactoring", label: "Refactoring candidates" },
     ],
   },
+  {
+    id: "google",
+    service: "Google",
+    hint: "With your read-only Google login, only the Sheets and Docs the ticket links or the client lists (GOOGLE_FILES).",
+    reads: [
+      { id: "googleSheet", label: "Sheets" },
+      { id: "googleDoc", label: "Docs" },
+    ],
+  },
 ];
 
 const CONNECTOR_ORDER = CONNECTOR_GROUPS.flatMap((g) => g.reads.map((r) => r.id));
@@ -266,6 +275,8 @@ export const CAN_BE_BEFORE: AgentConnector[] = [
   "sigridSecurity",
   "sigridReliability",
   "sigridDependencies",
+  "googleSheet",
+  "googleDoc",
 ];
 
 /** Before reads that come from the repo, not the ticket, so they need no ticket. */

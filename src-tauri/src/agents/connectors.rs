@@ -1,5 +1,5 @@
 //! The connectors: each service DevSpace reads for runner agents (Jira,
-//! GitHub, Figma, Confluence, Slack, a database), what it reads, the user's
+//! GitHub, Figma, Confluence, Slack, a database, Sigrid, Google), what it reads, the user's
 //! login to it (set or missing, never the values), each repo with where its
 //! settings come from, which agents use it, and a test that makes one
 //! harmless read for a repo. Settings › Connectors shows it from DevSpace's
@@ -90,6 +90,8 @@ impl Connector {
             Connector::SigridReliability => "Reliability findings",
             Connector::SigridDependencies => "Vulnerable dependencies",
             Connector::SigridRefactoring => "Refactoring candidates",
+            Connector::GoogleSheet => "Sheets",
+            Connector::GoogleDoc => "Docs",
         }
     }
 
@@ -133,6 +135,10 @@ impl Connector {
             Connector::SigridRefactoring => {
                 "The worst code for one property (duplication, unit size, complexity…)."
             }
+            Connector::GoogleSheet => {
+                "A spreadsheet's tabs and the values of a range, 500 rows at most."
+            }
+            Connector::GoogleDoc => "A document's text, with its headings, lists and tables.",
         }
     }
 
@@ -154,6 +160,10 @@ impl Connector {
                 "Open findings in the files a pull request changes; every open finding otherwise.",
             ),
             Connector::SigridDependencies => Some("Every dependency with a known vulnerability."),
+            Connector::GoogleSheet => {
+                Some("Google Sheets the ticket links, the tab the link names.")
+            }
+            Connector::GoogleDoc => Some("Google Docs the ticket links."),
             _ => None,
         }
     }
@@ -196,6 +206,11 @@ fn about(service: Service) -> (&'static str, &'static str, &'static str) {
             "Sigrid's ratings and open findings for the repo: maintainability, security, reliability and vulnerable dependencies, read only.",
             "SIGRID_TOKEN in Settings › Connectors (your own Sigrid token, from Sigrid's user settings), SIGRID_CUSTOMER on the client and SIGRID_SYSTEM (and SIGRID_SUBSYSTEM) on the repo. A repo without SIGRID_SYSTEM skips Sigrid's reads.",
         ),
+        Service::Google => (
+            "Google",
+            "Google Sheets and Docs the ticket links or the client lists, read only. Never a search of your Drive.",
+            "Your Google login in Settings › Connectors: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (an Internal OAuth client, Desktop app) and a read-only GOOGLE_REFRESH_TOKEN, made with scripts/google-login.js in ../Workflows. GOOGLE_FILES on the client lists files its agents may read besides those the ticket links.",
+        ),
     }
 }
 
@@ -214,6 +229,7 @@ pub fn needs(service: Service) -> &'static [&'static str] {
         Service::Slack => &["SLACK_TOKEN"],
         Service::Database => &["DATABASE_URL"],
         Service::Sigrid => &["SIGRID_TOKEN", "SIGRID_CUSTOMER", "SIGRID_SYSTEM"],
+        Service::Google => super::google::LOGIN,
     }
 }
 
@@ -226,6 +242,7 @@ pub fn login_keys(service: Service) -> &'static [&'static str] {
         Service::Figma => &["FIGMA_TOKEN"],
         Service::Slack => &["SLACK_TOKEN"],
         Service::Sigrid => &["SIGRID_TOKEN"],
+        Service::Google => super::google::LOGIN,
         Service::Github | Service::Database => &[],
     }
 }
@@ -530,7 +547,75 @@ pub fn test_client(client: &Client, service: Service) -> Result<String, String> 
                 super::sigrid::rating_line(&ratings)
             ))
         }
+        Service::Google => {
+            let answer = super::google::exchange(
+                &setup,
+                client.var("GOOGLE_CLIENT_ID")?,
+                client.var("GOOGLE_CLIENT_SECRET")?,
+                client.var("GOOGLE_REFRESH_TOKEN")?,
+            )?;
+            google_test_line(&answer, client, &live)
+        }
     }
+}
+
+/// What Google's test read says: the token's scopes, refused when one can
+/// write, and the title of the first file the client lists.
+fn google_test_line(answer: &Value, client: &Client, fetch: &dyn Fetch) -> Result<String, String> {
+    let scope = answer["scope"].as_str().unwrap_or_default();
+    let writes = super::google::write_scopes(scope);
+    if !writes.is_empty() {
+        return Err(format!(
+            "This GOOGLE_REFRESH_TOKEN can write ({}). Agents' reads need a read-only one: run scripts/google-login.js in ../Workflows without --write and save the token it prints.",
+            writes.join(", ")
+        ));
+    }
+    let can: Vec<&str> = super::google::READ_SCOPES
+        .iter()
+        .filter(|s| scope.split_whitespace().any(|x| x == **s))
+        .map(|s| {
+            if s.contains("spreadsheets") {
+                "Sheets"
+            } else {
+                "Docs"
+            }
+        })
+        .collect();
+    let mut line = format!(
+        "Signed in to Google, read only ({}).",
+        if can.is_empty() {
+            "no Sheets or Docs scope".to_string()
+        } else {
+            can.join(" and ")
+        }
+    );
+    if let Some(id) = super::google::listed_files(client).first() {
+        let title = fetch
+            .google(
+                &format!("{}/{id}", super::google::SHEETS_API),
+                &[("fields", "properties.title".into())],
+            )
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v["properties"]["title"].as_str().map(String::from))
+            .or_else(|| {
+                fetch
+                    .google(
+                        &format!("{}/{id}", super::google::DOCS_API),
+                        &[("fields", "title".into())],
+                    )
+                    .ok()
+                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                    .and_then(|v| v["title"].as_str().map(String::from))
+            });
+        line.push_str(&match title {
+            Some(t) => format!(" Can open \"{t}\" from GOOGLE_FILES."),
+            None => {
+                " Couldn't open the first file in GOOGLE_FILES: can your account see it?".into()
+            }
+        });
+    }
+    Ok(line)
 }
 
 /// What one service an agent uses reads from for one repo, as the Run form
@@ -628,6 +713,14 @@ pub fn detail(service: Service, client: &Client) -> Option<String> {
             .iter()
             .all(|k| client.var(k).is_ok())
             .then(|| "your login".to_string()),
+        Service::Google => needs(service)
+            .iter()
+            .all(|k| client.var(k).is_ok())
+            .then(|| match super::google::listed_files(client).len() {
+                0 => "your login · files the ticket links".to_string(),
+                1 => "your login · 1 listed file and the ticket's".to_string(),
+                n => format!("your login · {n} listed files and the ticket's"),
+            }),
     }
 }
 
@@ -745,6 +838,34 @@ mod tests {
         );
         assert_eq!(slug_of("https://gitlab.com/acme/shop"), None);
 
+        // Google's test read refuses a token that can write.
+        let google = Client::from_vars(
+            vars(&[
+                ("GOOGLE_CLIENT_ID", "1.apps.googleusercontent.com"),
+                ("GOOGLE_CLIENT_SECRET", "GOCSPX-secret-7777"),
+                ("GOOGLE_REFRESH_TOKEN", "1//refresh-8888"),
+            ]),
+            "/".into(),
+            "t".into(),
+        );
+        let setup = Setup::from_env();
+        let live = Live {
+            setup: &setup,
+            client: &google,
+        };
+        let writes = serde_json::json!({ "scope": "https://www.googleapis.com/auth/spreadsheets" });
+        let err = google_test_line(&writes, &google, &live).unwrap_err();
+        assert!(err.contains("can write"), "{err}");
+        let reads = serde_json::json!({ "scope": super::super::google::READ_SCOPES.join(" ") });
+        assert_eq!(
+            google_test_line(&reads, &google, &live).unwrap(),
+            "Signed in to Google, read only (Sheets and Docs)."
+        );
+        assert_eq!(
+            detail(Service::Google, &google).as_deref(),
+            Some("your login · files the ticket links")
+        );
+
         // A repo without Sigrid: skipped, not missing.
         let fp = Client::from_vars(
             vars(&[("SIGRID_TOKEN", "x-token-4444")]),
@@ -825,7 +946,8 @@ mod tests {
                 Service::Confluence,
                 Service::Slack,
                 Service::Database,
-                Service::Sigrid
+                Service::Sigrid,
+                Service::Google
             ]
         );
         let jira = &lib[0];

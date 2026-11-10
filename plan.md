@@ -1287,6 +1287,152 @@ Tasks:
 - [x] The client filter and badges on Agents, Pipelines and New schedule
 - [x] Tests, and `AGENTS.md`
 
+### Phase 27: Ask about this
+
+> **Proposed (2026-11-10), not yet agreed.** Asked for by the user after asking whether DevSpace should have a general chat. Start only once Code review's Ask (Phase 20) has been tried with a real Claude Code and has proved useful: if it isn't used, this phase isn't worth building.
+
+**No general chat.** A blank chat box would be a worse Claude Code: no clear folder, account, client or tools, and it would soon need writes, the network or MCP, which the rules here forbid. Instead, the read-only chat Code review already has (`apps::chat`) opens from **things DevSpace owns**, with that thing's files as its context. It answers questions only; anything that changes something is still a run.
+
+What it opens from, first cut:
+
+- **A run** (the run page, beside Run again): "why did this fail?", "why was this refused?", "what did it change?". Its context is the run's output, its `report.md`, `refusals.json`, `reads.json` and `fields.json`, the tool's manifest entry and, for a runner agent, its `agent.json`, `SKILL.md` and sub-agents. It runs in the run's worktree when `fields.json` names one that's still there, so it can read the code and use git reads; otherwise in a scratch folder.
+- **A pipeline step waiting for Continue or review** (its panel on the pipeline run's page): "is this safe to publish?". Its context is what **Before you continue** shows: the earlier steps' reports and the tool's `preview` with its images, plus the step's own run as above.
+- **A runner agent** (its Agent tab): "why does it keep doing X?". Its context is the agent's folder and its last few runs' reports and refusals.
+- **Code review's Ask** keeps working as now, moved onto the shared chat.
+
+Proposal:
+
+- **A context folder per chat.** DevSpace copies exactly the files the subject offers into the chat's own folder, masked again with the client's secrets, and the chat gets `--add-dir` on that folder only (plus the worktree and, for a runner agent's run, its `tickets/` and `pulls/` as now). This avoids widening what a chat can read to the data folder, a tool's folder or `runs/`. Large files are cut to their tail (the output's last 2 MB), with a line saying so. The copies are rebuilt on every turn, so a chat about a running or waiting step sees its latest state.
+- **The same guardrails as the comment chat**, all from `agents::guard`: Read, Grep, Glob and git reads only, no MCP, no network in the sandbox, `--setting-sources user`, the deny list with the manifests' private paths and `HOME_SECRETS`, the scrub on, secrets masked in what's streamed and saved, one turn at a time per chat, Stop, and stopped when DevSpace quits or after 20 minutes.
+- **The account** is the run's (`Run.account`), else its client's, else the default account, else Claude Code's own login. The chat's header names it and lets you pick another, as the comment chat does.
+- **A system prompt per subject**, in `chat::` beside the one for comments, all saying it only reads, in British English. Code review's voice guide stays specific to it.
+- **Where chats are kept:** a run's under `runs/<id>/chats/`, so they're deleted with the run by `runs::history`; a pipeline step's and an agent's under `chats/` in the data folder (`chats/pipeline-runs/<id>/<step>.json`, `chats/agents/<project>/<id>.json`). Never in the repo or an agent's folder.
+- **The code:** the turn runner, `Chats`, saving and streaming move from `apps::chat` to a shared `src-tauri/src/chat/` that takes a **subject** (`Run`, `PipelineStep`, `Agent` or `AppComment`) and builds its context folder, cwd, account and opening message from it. The App's `app_chat_send`/`app_chat_stop` stay as thin wrappers. The sheet (`CommentChat.tsx`) becomes `src/features/chat/ChatSheet.tsx`, and the comment chat uses it too.
+- **Not on Home or the menu bar**: a chat is never something that needs the user. A failed run's row on Home could later offer "Ask why", opening its run page with the sheet open.
+
+Not in this phase: a Chats page listing every chat, a chat that writes or starts runs, connectors' reads during a chat (it reads what the run already fetched), and pi as a chat harness.
+
+Questions for the user:
+
+- One chat per subject, with Clear to start again, or several (New chat)?
+- Is a run the right first subject, with pipeline steps and agents after it, or is the pipeline gate the one you'd use most?
+- Should a chat about a step waiting for review be able to draft the feedback for Request changes (copied in by you, as the comment chat's wording is)?
+
+Tasks:
+
+- [ ] Try Code review's Ask on real reviews, and note what's missing
+- [ ] Move the chat core to `src-tauri/src/chat/` with subjects, and Code review's Ask onto it, its tests unchanged
+- [ ] Context folders: building, masking, cutting large files, rebuilding each turn; tests that a context folder holds no secret and no file outside the subject
+- [ ] The run subject: context, worktree or scratch cwd, account, chats kept and deleted with the run
+- [ ] The pipeline step subject, from **Before you continue**'s files
+- [ ] The runner agent subject, from the Agent tab
+- [ ] `ChatSheet` shared, and Ask on the run page, a step's panel and the Agent tab
+- [ ] Tests, and `AGENTS.md`
+
+**Done when:**
+
+- A failed run, a run with refused calls and a step waiting for Continue can each be asked about from their page, and the answers quote their files.
+- No chat can read outside its context folder, its worktree and the read-only folders it's given, or write anywhere.
+- Deleting a run deletes its chats.
+
+### Phase 28: Plugins for your own Claude Code
+
+> **Asked for by the user (2026-11-10); not yet built.**
+
+DevSpace's plugin library (Phase 10) already adds plugins from GitHub, pins each to a commit, shows an update's diff before taking it and lists every skill, sub-agent and command. Only runner agents can use them, though. Some plugins are meant to be talked to, not run: Jane Street's `socratic-tutor` (`janestreet/agent_skills`) teaches a topic one question at a time over a long conversation, so it fits neither a run nor a chat about a run. Rather than building a chat in DevSpace to host it, DevSpace becomes **the one place the user manages plugins for their own Claude Code too**, and the conversation happens in Claude Code.
+
+Decided with the user (2026-11-10):
+
+- **A switch per plugin, In Claude Code.** On makes the plugin available in the user's own Claude Code, the desktop app's Code tab and `claude` in a terminal, from their next session; off removes it. Runner agents keep ticking the skills they use, as now.
+- **Claude Code installs it, not DevSpace.** DevSpace keeps a local Claude Code marketplace in its data folder (`marketplace/`, with `.claude-plugin/marketplace.json` named `devspace`) and runs Claude Code's own CLI: `claude plugin install <name> --marketplace <folder> --scope user --json` (which adds the marketplace the first time), `claude plugin uninstall <name>@devspace`, and `claude plugin list --json` for each switch's state. Claude Code writes its own settings; DevSpace never writes to `~/.claude`, and never runs anything in a plugin. Checked on Claude Code 2.1.311 (2026-11-10): these commands exist and run without prompts, and the Code tab loads user-scope plugins (the Figma plugin is one).
+- **One version.** Each plugin in the marketplace is its pinned commit. When Check for updates moves a pin, DevSpace runs `claude plugin marketplace update devspace` and `claude plugin update <name>@devspace` for the plugins that are on.
+- **Hooks and MCP stay out by default**, as for runs: the marketplace's copy is built like a run's, with skills, sub-agents and commands only. A plugin's hooks, MCP and LSP servers can be let in per plugin, after the page lists exactly what they run. Skills-only repositories (no `plugin.json`, such as Jane Street's) get a minimal one, as a run's copy does.
+- **Plugins get their own sidebar page**, between Agents and Pipelines, since the library isn't only for agents any more. `/agents/<project>/plugins/…` links redirect.
+- **Your own Claude Code only**: the user's default config in `~/.claude`, never DevSpace's per-account `claude-config/` folders. Cloud and SSH sessions and claude.ai don't see it, and the page says so.
+
+Proposal:
+
+- **The marketplace folder** is rebuilt from `agents/plugins.json` whenever a pin moves or a switch changes, validated with `claude plugin validate` before any install. A copy Claude Code still has installed is kept until it's updated or uninstalled.
+- **The page** lists each plugin with its pin, its update status, the switch and what it holds, and says a switch takes effect in new sessions. A plugin removed in Claude Code shows as off; a plugin in the library that Claude Code has from another marketplace (same name) is flagged, not overwritten.
+- **Errors** from the CLI (Claude Code missing from the login-shell `PATH`, a validation failure) show beside the switch with Claude Code's own message, secrets masked.
+- **Removing a plugin from the library** asks to uninstall it from Claude Code first.
+- **A rule change in `AGENTS.md`**: DevSpace changes the user's Claude Code setup only when they flip a switch, and only through Claude Code's own CLI.
+
+Not in this phase: project or local scope (only user scope), plugins for teammates' Claude Code (they share `agents/plugins.json` and can switch their own on), and chat agents in DevSpace.
+
+Tasks:
+
+- [ ] Building the marketplace folder from the library: each pinned copy without hooks or MCP, a `plugin.json` for skills-only repositories, `marketplace.json`, `claude plugin validate`
+- [ ] Install, uninstall, update and list through Claude Code's CLI (`plugins::claude_code`), with the login-shell `PATH`, parsing `--json`, and a fake `claude` in tests
+- [ ] Updating plugins that are on when a pin moves; asking before removing one that's on
+- [ ] Letting a plugin's hooks and MCP servers in, per plugin, after listing them
+- [ ] The Plugins page in the sidebar, moved from the Agents page, with the switch and its state; old links redirected
+- [ ] Tests, `AGENTS.md` (layout, the rule) and the README's screens
+
+**Done when:**
+
+- Switching on `agent_skills` makes "teach me X" start the Socratic tutor in a new Code tab session, and switching it off removes it.
+- Accepting an update in DevSpace gives Claude Code the same commit.
+- DevSpace never writes to `~/.claude` itself, and a plugin's hooks never load in Claude Code unless let in.
+
+### Phase 29: Google as a connector, and the page epics' status in the Design List
+
+> **Asked for by the user (2026-11-10); built 2026-11-10.** Not yet tried with a real Google login: the OAuth client, the two tokens and edit access to the sheet are the user's to set up.
+
+The user wants the **Dev Status** column of Chill's Design List sheet (`1oGj31KQfUDWmwVzOzCvrwylui2rEq-OmVamCFUDS6GM`, tab `Chill`, column F, one row per page template) to follow the status of the page epics on the CDC board (`Page - Homepage`, `Page - Products`…, made by `chill-cms/figma-to-jira.js`). Doing it from DevSpace needs a Google login. Since the login is there anyway, Google also becomes a connector, so runner agents can read the sheets and docs a ticket links.
+
+These are two pieces that share one OAuth client:
+
+- **The connector** (DevSpace): read-only Sheets and Docs reads for runner agents.
+- **The sync** (`../Workflows/chill-cms/sheet-status.js`, run by DevSpace as a script on an hourly schedule): reads the epics from Jira and writes Dev Status cells. A script, not a connector, because a connector never writes.
+
+Decided with the user (2026-11-10):
+
+- **OAuth as the user.** An Internal OAuth client (Desktop app) in Oxara's Google Cloud project, Sheets and Docs APIs on. `../Workflows/scripts/google-login.js` runs the consent in the user's browser and prints a refresh token, which the user pastes in, as with `claude setup-token`. Writes show as the user. A service account was turned down: Workspace may block its keys, and the sheet would have to be shared with a robot.
+- **Two tokens from the one client**:
+  - `GOOGLE_REFRESH_TOKEN` (`spreadsheets.readonly`, `documents.readonly`) in `logins.env`, for the connector. Settings › Connectors' test read refuses a token that can write.
+  - `GOOGLE_SHEETS_WRITE_TOKEN` (`spreadsheets`) in `../Workflows/.env`, the scripts' own secrets file (edited in the tools' Config tab), for the sync only. It never reaches an agent or DevSpace's clients.
+  - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `logins.env`, used by both. The sync gets them through `envFromClients`.
+- **Reads: Sheets and Docs**, only for files the ticket links or the client lists in `GOOGLE_FILES` (links or ids). Drive search is left out, because it would reach every client's files the user can see.
+- **Dev Status from a mapping tab.** A `Status map` tab in the sheet (Jira status → Dev Status text) that the team can edit. A status that isn't mapped is written as Jira names it.
+- **Hourly**, from a DevSpace schedule.
+
+The connector (`Service::Google`, `agents::google`):
+
+- **Reads:**
+  - `googleSheet`: a spreadsheet's title and tabs (rows × columns), and the values of a range (`Chill!A1:H50`), else of the tab the link's `gid` names, else of the first tab. At most 500 rows.
+  - `googleDoc`: a document's text, with headings as `#`, list items as `-` and tables as rows of `|`.
+  - Both can be Before (from the ticket's `docs.google.com/spreadsheets/d/…` and `/document/d/…` links) and During.
+- **Files:** a read of a file that isn't linked from the ticket or listed in the client's `GOOGLE_FILES` is refused, saying so. The runner passes the ticket's Google files to the connector process (`--google-files`).
+- **Network:** `oauth2.googleapis.com` (the token exchange, a `POST` with the client's id, secret and refresh token in curl's config on stdin, never in argv), then `GET` only on `sheets.googleapis.com` and `docs.googleapis.com`, with the access token in a header on stdin. The access token is kept in memory for the connector process's life (under an hour) and is never written anywhere.
+- **Settings:** the three login keys in Settings › Connectors › Google, and `GOOGLE_FILES` on the client (Settings › Clients, Connectors). A repo connects to Google like any service.
+- **Test read:** exchanges the token and lists its scopes, failing if any can write. When the client lists files, it also names the first one's title.
+
+The sync (`../Workflows/chill-cms/sheet-status.js`, in the `chill-cms` manifest as **Sheet status**):
+
+- **Which rows:** a row is a page when the sheet's `Jira epic` column (added by the user, after Notes) holds an epic key. Only those rows' Dev Status cells are written. QA rows, which have `macOS` in column F, are never touched.
+- **Finding the epics:** `--suggest` proposes an epic for each page row without one: from the row's Figma link (its `node-id` is a page ticket's `figma-page-<id>` label, whose parent is the epic), else from the name (`Page - <Page Template>`). `--suggest --write` writes the suggestions into `Jira epic`; plain `--suggest` only prints them. Checked on 2026-11-10: Product Listings Page's link finds `CDC-448` (Page - Products) through CDC-278, while Homepage's prototype link names no page ticket, so names and hand-filled keys are needed too.
+- **Statuses:** `project = CDC AND issuetype = Epic`, mapped through the `Status map` tab. `--setup` adds that tab with every CDC status mapped to itself, for the team to edit, if it's missing.
+- **Writing:** only the cells whose value changes, in one `values:batchUpdate`. `--dry-run` prints them instead. Each run writes `report.md` to `DEVSPACE_RUN_DIR` listing what changed, so the run page's Report tab shows it.
+- **Settings** in `chill-cms/lib/settings.js`: the sheet's id, the tab, the column names.
+
+Tasks:
+
+- [x] `Service::Google`, `Connector::GoogleSheet` and `Connector::GoogleDoc`: labels, descriptions, `needs`, `login_keys`, `client_keys`, `about`, the frontend's groups
+- [x] `agents::google`: the token exchange, the `GET` reads, the file allow list, text from Docs' structure; Before reads from ticket links
+- [x] The runner passing the ticket's Google files to the connector
+- [x] The test read, refusing a token that can write
+- [x] Tests from recorded responses, including that the token exchange is the only non-`GET` and nothing secret is in argv
+- [x] `scripts/google-login.js` and `chill-cms/sheet-status.js` in `../Workflows`, with tests, and the manifest entry
+- [x] `AGENTS.md`: Google in the network rule, the connector list and Layout
+- [ ] The user: the OAuth client, both tokens, edit access to the Design List, the `Jira epic` column and the hourly schedule
+
+**Done when:**
+
+- Settings › Connectors' test read signs in to Google read-only.
+- A ticket that links a sheet gets its values before the run.
+- `sheet-status.js --dry-run` lists the Dev Status cells it would change, and the hourly schedule changes them.
+
 ### Later, maybe: running target code in a container sandbox
 
 Parked by the user (2026-11-06), so it is not a numbered phase. It is a lot to build and keep up: an image per client repo with its dependencies, and for WordPress also MySQL and licensed plugins. It also pays off only on occasional audits, and only for the few needs_validation items a local test can settle. The repo's own `docker-compose.yml` and the steps in `NEEDS-VALIDATION.md` already let the user check those by hand. Revisit if agents that edit code need to run the project's tests or the app against a real stack, such as jira-pickup checking a fix against WordPress and MySQL. The container would then pay off on every ticket, and security validation would come with it.

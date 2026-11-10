@@ -600,7 +600,11 @@ export type AgentConnector =
  */
 "sigridDependencies" | 
 /**  Sigrid's refactoring candidates for one property. */
-"sigridRefactoring";
+"sigridRefactoring" | 
+/**  A Google Sheet's tabs and cell values. */
+"googleSheet" | 
+/**  A Google Doc's text. */
+"googleDoc";
 
 export type AgentContext = AgentContext_Serialize | AgentContext_Deserialize;
 
@@ -1902,7 +1906,7 @@ export type ConnectorLine_Serialize = {
 	missing: string[],
 };
 
-export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack" | "database" | "sigrid";
+export type ConnectorServiceId = "jira" | "github" | "figma" | "confluence" | "slack" | "database" | "sigrid" | "google";
 
 /**  One service on Settings › Connectors. */
 export type ConnectorSettings = ConnectorSettings_Serialize | ConnectorSettings_Deserialize;

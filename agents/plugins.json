@@ -29,6 +29,12 @@
       "repo": "addyosmani/agent-skills",
       "path": ".",
       "commit": "301b02b12bff98e4688e6984af6556802322bbde"
+    },
+    {
+      "name": "agent_skills",
+      "repo": "janestreet/agent_skills",
+      "path": ".",
+      "commit": "7c6715c29548a3b39d4a9545c698ee4fd17a7213"
     }
   ]
 }
