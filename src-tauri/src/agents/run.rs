@@ -2283,7 +2283,7 @@ fn claude_args(
         allowed: allowed.into(),
         disallowed: disallowed.into(),
         system_prompt: None,
-        max_turns: def.max_turns,
+        max_turns: Some(def.max_turns),
         partial_messages: false,
     }
 }

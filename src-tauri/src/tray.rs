@@ -384,7 +384,7 @@ fn run_favourite(app: &AppHandle, key: &str) {
     let inputs = runs::last_inputs(&conn, project_id, tool_id).ok().flatten();
     let usable = inputs
         .as_ref()
-        .filter(|i| command::build(&tool, &project.clients, i).is_ok());
+        .filter(|i| command::build(&tool, &project.client_options, i).is_ok());
     let (Some(inputs), false) = (usable, tool.interactive || tool.confirm.is_some()) else {
         drop(conn);
         return crate::commands::app::navigate(app, run_tab);

@@ -19,8 +19,10 @@
 //!
 //! The chat is a file in the App's data folder, `{ sessionId, account,
 //! messages }`: client data, shown in the app and never sent anywhere. Turns
-//! are one at a time per chat; Stop, a turn over five minutes and quitting
-//! DevSpace end the process group.
+//! are one at a time per chat, with no limit on Claude Code's turns: the user
+//! sees the answer come and can stop it. Stop, a turn over 20 minutes (a
+//! guard for one nobody is watching) and quitting DevSpace end the process
+//! group.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader};
@@ -43,12 +45,10 @@ use crate::manifest::scan::Project;
 use crate::runs::redact::{self, Redactor};
 use crate::runs::runner::{group_alive, signal_group};
 
-/// A turn that takes longer is stopped.
-pub const TURN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// A turn that takes longer is stopped: only a guard for one left going.
+pub const TURN_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// Between SIGTERM and SIGKILL when stopping.
 const STOP_GRACE: Duration = Duration::from_secs(5);
-/// Claude Code's `--max-turns` for one answer.
-pub const MAX_TURNS: u32 = 12;
 /// Where chats live in the App's data folder.
 const CHATS_DIR: &str = "chats";
 /// The folder a chat works in when the review's worktree is gone.
@@ -426,7 +426,8 @@ pub fn prepare(
         allowed: allowed.join(","),
         disallowed,
         system_prompt: Some(system_prompt(&agent.dir, context.voice_guide.as_deref())?),
-        max_turns: MAX_TURNS,
+        // A chat is watched and can be stopped: no limit on its turns.
+        max_turns: None,
         partial_messages: true,
     }
     .args();
@@ -725,13 +726,13 @@ impl Answer {
 
     /// Why there's no answer, masked.
     fn error(&self, code: Option<i32>, stderr: &[String]) -> String {
-        if let Some(r) = &self.result {
-            if r["subtype"] == "error_max_turns" {
-                return "Claude ran out of turns before answering: ask something narrower.".into();
-            }
-            if let Some(t) = r["result"].as_str().filter(|t| !t.trim().is_empty()) {
-                return self.masker.mask_text(t.trim());
-            }
+        if let Some(t) = self
+            .result
+            .as_ref()
+            .and_then(|r| r["result"].as_str())
+            .filter(|t| !t.trim().is_empty())
+        {
+            return self.masker.mask_text(t.trim());
         }
         if let Some(line) = stderr.iter().rev().find(|l| !l.trim().is_empty()) {
             return format!(
@@ -864,7 +865,7 @@ fn run_turn(turn: Turn, app: &Located, running: &Running, send: &dyn Fn(ChatEven
     }
     let event = if timed_out {
         ChatEvent::Error {
-            message: "No answer within 5 minutes, so it was stopped.".into(),
+            message: "No answer within 20 minutes, so it was stopped.".into(),
         }
     } else if stopped {
         if text.is_empty() {
@@ -1199,7 +1200,8 @@ cat "$CHAT_STREAM""#,
         assert_eq!(after(&a, "--setting-sources"), "user");
         assert!(!a.contains(&"--mcp-config".to_string()));
         assert!(!a.contains(&"--plugin-dir".to_string()));
-        assert_eq!(after(&a, "--max-turns"), "12");
+        // No limit on its turns: the user can stop it.
+        assert!(!a.contains(&"--max-turns".to_string()));
         assert_eq!(after(&a, "--output-format"), "stream-json");
         assert!(a.contains(&"--include-partial-messages".to_string()));
         assert!(after(&a, "--append-system-prompt").contains("never write, edit, post"));
@@ -1454,7 +1456,7 @@ cat "$CHAT_STREAM""#,
         assert_eq!(
             events.last(),
             Some(&ChatEvent::Error {
-                message: "No answer within 5 minutes, so it was stopped.".into()
+                message: "No answer within 20 minutes, so it was stopped.".into()
             })
         );
     }
@@ -1513,14 +1515,14 @@ cat "$CHAT_STREAM""#,
         write(
             &w.root.join("bin/stream.jsonl"),
             r#"{"type":"system","subtype":"init","session_id":"sess-9"}
-{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"sess-9"}"#,
+{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Something broke.","session_id":"sess-9"}"#,
         );
         let chats = Chats::default();
         let events = send(&w, &chats, "Why?");
         assert_eq!(
             events.last(),
             Some(&ChatEvent::Error {
-                message: "Claude ran out of turns before answering: ask something narrower.".into()
+                message: "Something broke.".into()
             })
         );
         let chat = saved(&w);

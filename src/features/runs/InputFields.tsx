@@ -19,6 +19,7 @@ import { optionLabel, optionValue } from "@/features/tools/format";
 import { useClaudeAccounts } from "@/features/settings/accounts/queries";
 import { modelLabel } from "@/features/settings/accounts/models";
 import { CLAUDE_INPUTS, clientGroups, isRunnerAgentTool } from "./format";
+import { describeScope, scopedProject } from "@/features/client-scope/scope";
 import { useParamFiles } from "./queries";
 
 const NONE = "__none__";
@@ -325,12 +326,22 @@ function Control({
   switch (param.type) {
     case "enum":
     case "client": {
+      // Only the repos the tool is for, when it's marked for some clients.
+      const picker = scopedProject(project, tool);
       const options =
         param.type === "enum"
           ? param.options.map((o) => ({ value: optionValue(o), label: optionLabel(o) }))
-          : project.clients.map((c) => ({ value: c, label: c }));
+          : picker.clients.map((c) => ({ value: c, label: c }));
       // Repos in DevSpace's clients, under their client ("Chill › Chill_Backend").
-      const groups = param.type === "client" ? clientGroups(project) : null;
+      const groups = param.type === "client" ? clientGroups(picker) : null;
+      if (param.type === "client" && options.length === 0 && picker !== project) {
+        return (
+          <p className="text-sm text-fg-muted">
+            None of your repos are in {describeScope(tool.for)}, which this is for. Change who
+            it&apos;s for, or add the repo in Settings › Clients.
+          </p>
+        );
+      }
       if (param.type === "client" && options.length === 0) {
         return (
           <p className="text-sm text-fg-muted">

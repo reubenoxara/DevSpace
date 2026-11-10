@@ -21,7 +21,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast-store";
-import { clientChoices } from "@/features/pipelines/model";
+import { clientChoices, onlyChoices } from "@/features/pipelines/model";
 import { IpcError, type PipelineView, type Schedule, type Shape } from "@/lib/ipc";
 import { useProjects } from "@/lib/queries";
 import { describeShape, formatUntil, nextRun } from "./format";
@@ -50,9 +50,11 @@ export function PipelineScheduleDialog({
   const [shape, setShape] = useState<Shape>(
     schedule?.shape ?? { kind: "weekdays", hour: 8, minute: 30 },
   );
-  const [values, setValues] = useState<Record<string, string>>(
+  const [typed, setValues] = useState<Record<string, string>>(
     () => (schedule?.pipeline?.inputs as Record<string, string> | undefined) ?? {},
   );
+  // A client input with one repo to choose starts on it.
+  const values = useMemo(() => ({ ...onlyChoices(clients), ...typed }), [clients, typed]);
   const [lanes, setLanes] = useState<string>(schedule?.pipeline?.lanes ?? "none");
   const [skip, setSkip] = useState(schedule?.skipIfRunning ?? true);
   // Tickets from a Jira query, each in a lane of its own.

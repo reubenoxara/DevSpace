@@ -46,6 +46,7 @@ import {
   type StepState_Serialize,
   type Step_Serialize,
   type ForEach_Serialize,
+  type ClientScope_Serialize,
   type StepCopy_Serialize,
   type PipelineInput_Serialize,
   type Condition as ConditionType,
@@ -594,6 +595,8 @@ export type ToolPreviewItem = PreviewItem_Serialize;
 export type StepState = StepState_Serialize;
 export type PipelineStep = Step_Serialize;
 export type ForEachBox = ForEach_Serialize;
+/** The clients and repos an agent, pipeline or tool is `for`. */
+export type ClientScope = ClientScope_Serialize;
 export type StepCopy = StepCopy_Serialize;
 export type PipelineInput = PipelineInput_Serialize;
 export type Condition = ConditionType;

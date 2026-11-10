@@ -249,6 +249,7 @@ mod tests {
             description: None,
             inputs: vec![],
             for_each: vec![],
+            only: None,
             steps: vec![],
         };
         super::super::create_run(

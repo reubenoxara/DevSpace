@@ -697,6 +697,12 @@ export type AgentDef_Deserialize = {
 	 *  across agents and tools that name the same key.
 	 */
 	concurrency?: Concurrency_Deserialize | null,
+	/**
+	 *  The clients (every repo in each) and repos it's for, e.g.
+	 *  `{ "clients": ["Chill"] }`; every client when absent. Its picker lists
+	 *  only those, and a run on any other repo is refused.
+	 */
+	for?: ClientScope_Deserialize | null,
 };
 
 /**  An agent's `agent.json`. */
@@ -775,6 +781,12 @@ export type AgentDef_Serialize = {
 	 *  across agents and tools that name the same key.
 	 */
 	concurrency?: Concurrency_Serialize,
+	/**
+	 *  The clients (every repo in each) and repos it's for, e.g.
+	 *  `{ "clients": ["Chill"] }`; every client when absent. Its picker lists
+	 *  only those, and a run on any other repo is refused.
+	 */
+	for?: ClientScope_Serialize,
 };
 
 export type AgentEstimate = AgentEstimate_Serialize | AgentEstimate_Deserialize;
@@ -1513,6 +1525,37 @@ export type ClientOption_Serialize = {
 	 *  client files.
 	 */
 	group: string | null,
+};
+
+/**
+ *  The clients and repos an agent, pipeline or tool is for, by name as
+ *  DevSpace's clients spell them (matched ignoring case). A client means
+ *  every repo in it; a repo means just that repo.
+ */
+export type ClientScope = ClientScope_Serialize | ClientScope_Deserialize;
+
+/**
+ *  The clients and repos an agent, pipeline or tool is for, by name as
+ *  DevSpace's clients spell them (matched ignoring case). A client means
+ *  every repo in it; a repo means just that repo.
+ */
+export type ClientScope_Deserialize = {
+	/**  Clients, e.g. `Chill`: every repo in each. */
+	clients?: string[],
+	/**  Repos, e.g. `Fortnum_Web`. */
+	repos?: string[],
+};
+
+/**
+ *  The clients and repos an agent, pipeline or tool is for, by name as
+ *  DevSpace's clients spell them (matched ignoring case). A client means
+ *  every repo in it; a repo means just that repo.
+ */
+export type ClientScope_Serialize = {
+	/**  Clients, e.g. `Chill`: every repo in each. */
+	clients?: string[],
+	/**  Repos, e.g. `Fortnum_Web`. */
+	repos?: string[],
 };
 
 /**  One client in the list, with its repos. */
@@ -3091,6 +3134,12 @@ export type PipelineDef_Deserialize = {
 	inputs?: PipelineInput_Deserialize[],
 	/**  Boxes whose steps run once for each item of a list. */
 	forEach?: ForEach_Deserialize[],
+	/**
+	 *  The clients (every repo in each) and repos it's for, e.g.
+	 *  `{ "clients": ["Chill"] }`; every client when absent. Its start form
+	 *  lists only those, and a step on any other repo is refused.
+	 */
+	for?: ClientScope_Deserialize | null,
 	steps?: Step_Deserialize[],
 };
 
@@ -3102,6 +3151,12 @@ export type PipelineDef_Serialize = {
 	inputs: PipelineInput_Serialize[],
 	/**  Boxes whose steps run once for each item of a list. */
 	forEach?: ForEach_Serialize[],
+	/**
+	 *  The clients (every repo in each) and repos it's for, e.g.
+	 *  `{ "clients": ["Chill"] }`; every client when absent. Its start form
+	 *  lists only those, and a step on any other repo is refused.
+	 */
+	for?: ClientScope_Serialize,
 	steps: Step_Serialize[],
 };
 
@@ -4685,6 +4740,12 @@ export type Tool_Deserialize = {
 	 *  the earlier one ends, across every tool that names the same key.
 	 */
 	concurrency?: Concurrency_Deserialize | null,
+	/**
+	 *  The clients (all their repos) and repos it's for, from DevSpace's
+	 *  clients; every client when absent. Its pickers list only those, and a
+	 *  run on any other repo is refused.
+	 */
+	for?: ClientScope_Deserialize | null,
 };
 
 export type Tool_Serialize = {
@@ -4744,6 +4805,12 @@ export type Tool_Serialize = {
 	 *  the earlier one ends, across every tool that names the same key.
 	 */
 	concurrency: Concurrency_Serialize | null,
+	/**
+	 *  The clients (all their repos) and repos it's for, from DevSpace's
+	 *  clients; every client when absent. Its pickers list only those, and a
+	 *  run on any other repo is refused.
+	 */
+	for?: ClientScope_Serialize,
 };
 
 export type Trigger = "manual" | "schedule" | "tray";

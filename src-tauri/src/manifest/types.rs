@@ -137,6 +137,77 @@ pub struct Tool {
     /// the earlier one ends, across every tool that names the same key.
     #[serde(default)]
     pub concurrency: Option<Concurrency>,
+    /// The clients (all their repos) and repos it's for, from DevSpace's
+    /// clients; every client when absent. Its pickers list only those, and a
+    /// run on any other repo is refused.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<ClientScope>,
+}
+
+/// The clients and repos an agent, pipeline or tool is for, by name as
+/// DevSpace's clients spell them (matched ignoring case). A client means
+/// every repo in it; a repo means just that repo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientScope {
+    /// Clients, e.g. `Chill`: every repo in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<String>,
+    /// Repos, e.g. `Fortnum_Web`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
+}
+
+impl ClientScope {
+    /// Whether a repo is in it: named itself, or in a client it names. A
+    /// repo outside DevSpace's clients has no client (`None`).
+    pub fn allows(&self, repo: &str, client: Option<&str>) -> bool {
+        self.repos.iter().any(|r| r.eq_ignore_ascii_case(repo))
+            || client.is_some_and(|c| self.clients.iter().any(|x| x.eq_ignore_ascii_case(c)))
+    }
+
+    /// The names it lists, clients first, for messages and badges.
+    pub fn names(&self) -> Vec<String> {
+        self.clients.iter().chain(&self.repos).cloned().collect()
+    }
+
+    /// "Chill", "Chill and Fortnum_Web", "Chill, Acme and Fortnum_Web".
+    pub fn describe(&self) -> String {
+        let names = self.names();
+        match names.as_slice() {
+            [] => "no client".into(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        }
+    }
+
+    /// What's wrong with it, if anything, as `<at>.for…: message`.
+    pub fn problem(&self, at: &str) -> Option<String> {
+        if self.clients.is_empty() && self.repos.is_empty() {
+            return Some(format!(
+                "{at}for: name a client or a repo, or leave it out for every client."
+            ));
+        }
+        for (list, names) in [("clients", &self.clients), ("repos", &self.repos)] {
+            if let Some(bad) = names.iter().find(|n| !crate::clients::valid_name(n)) {
+                return Some(format!(
+                    "{at}for.{list}: `{bad}` isn't a client or repo name (letters, digits, _ and -)."
+                ));
+            }
+        }
+        None
+    }
+
+    /// Why a run on `repo` is refused, or `None` when it's allowed.
+    /// `what` is "This agent", "This pipeline"…
+    pub fn refusal(&self, what: &str, repo: &str, client: Option<&str>) -> Option<String> {
+        (!self.allows(repo, client)).then(|| {
+            format!(
+                "{what} is for {}: {repo} isn't one of its repos.",
+                self.describe()
+            )
+        })
+    }
 }
 
 /// A run's concurrency keys, from its inputs.

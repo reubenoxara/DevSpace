@@ -38,6 +38,47 @@ pub fn problems(projects: &[Project], p: &Pipeline) -> Vec<String> {
     problems
 }
 
+/// Inputs its steps take whole as a client that name a repo the pipeline
+/// isn't for, by input: each value of the `lanes` input is checked.
+fn scope_errors(
+    projects: &[Project],
+    def: &PipelineDef,
+    inputs: &BTreeMap<String, String>,
+    lanes: Option<&str>,
+) -> BTreeMap<String, String> {
+    let mut errors = BTreeMap::new();
+    let Some(only) = &def.only else {
+        return errors;
+    };
+    let find = |p: &str, t: &str| find_tool(projects, p, t);
+    for (name, project_id) in super::client_inputs(def, &find) {
+        let value = inputs.get(&name).map_or("", String::as_str);
+        let values = if lanes == Some(name.as_str()) {
+            super::lane_values(value)
+        } else {
+            vec![value.trim().to_string()]
+        };
+        let client_of = |repo: &str| {
+            projects
+                .iter()
+                .find(|p| p.id == project_id)?
+                .client_options
+                .iter()
+                .find(|o| o.name.eq_ignore_ascii_case(repo))?
+                .group
+                .clone()
+        };
+        if let Some(why) = values
+            .iter()
+            .filter(|v| !v.is_empty())
+            .find_map(|v| only.refusal("This pipeline", v, client_of(v).as_deref()))
+        {
+            errors.insert(name, why);
+        }
+    }
+    errors
+}
+
 /// The pipeline file with this id.
 pub fn pipeline(projects: &[Project], id: &str) -> Result<Pipeline, AppError> {
     files::get(&files::folders(projects), id)
@@ -66,6 +107,7 @@ pub fn start(
             errors.insert(i.name.clone(), format!("{} is needed.", i.label));
         }
     }
+    errors.extend(scope_errors(projects, def, inputs, lanes));
     if !errors.is_empty() {
         return Err(AppError::InvalidInputs(errors));
     }
@@ -128,6 +170,7 @@ pub fn record_failure(
         description: None,
         inputs: vec![],
         for_each: vec![],
+        only: None,
         steps: vec![],
     };
     let id = super::create_run(conn, pipeline_id, &def, inputs, None)?;
@@ -294,6 +337,7 @@ pub fn start_step_only(
             errors.insert(i.name.clone(), format!("{} is needed.", i.label));
         }
     }
+    errors.extend(scope_errors(projects, &p.def, inputs, None));
     if !errors.is_empty() {
         return Err(AppError::InvalidInputs(errors));
     }
@@ -302,6 +346,7 @@ pub fn start_step_only(
         description: p.def.description.clone(),
         inputs: p.def.inputs.clone(),
         for_each: vec![],
+        only: p.def.only.clone(),
         steps: vec![only],
     };
     let inputs: BTreeMap<String, String> = inputs
@@ -316,6 +361,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pipeline_for_a_client_refuses_another_clients_repo_at_start() {
+        use super::super::tests::{def, step, tool};
+        use crate::clients::ClientOption;
+        use crate::manifest::types::{ClientScope, ParamType};
+
+        let mut picker = tool("pick", vec![super::super::tests::param("client", true)]);
+        picker.params[0].kind = ParamType::Client;
+        let manifest: crate::manifest::types::Manifest =
+            serde_json::from_value(serde_json::json!({
+                "id": "p", "name": "P", "tools": [picker]
+            }))
+            .unwrap();
+        let option = |name: &str, group: &str| ClientOption {
+            name: name.into(),
+            group: Some(group.into()),
+        };
+        let projects = vec![Project {
+            id: "p".into(),
+            name: "P".into(),
+            manifest_path: String::new(),
+            display_manifest_path: String::new(),
+            dir: String::new(),
+            display_dir: String::new(),
+            workspace_id: 1,
+            manifest: Some(manifest),
+            errors: vec![],
+            agent_problems: Vec::new(),
+            agent_variants: Default::default(),
+            clients: vec!["CHILL_FE".into(), "FP_BAU".into()],
+            client_options: vec![option("CHILL_FE", "Chill"), option("FP_BAU", "Fortnum")],
+        }];
+        let mut d = def(vec![step("pick", &[], &[("client", "{inputs.client}")])]);
+        d.only = Some(ClientScope {
+            clients: vec!["Chill".into()],
+            repos: vec![],
+        });
+        let inputs = |v: &str| BTreeMap::from([("client".to_string(), v.to_string())]);
+
+        assert!(scope_errors(&projects, &d, &inputs("chill_fe"), None).is_empty());
+        assert_eq!(
+            scope_errors(&projects, &d, &inputs("FP_BAU"), None)["client"],
+            "This pipeline is for Chill: FP_BAU isn't one of its repos."
+        );
+        // Every lane is checked.
+        assert!(
+            !scope_errors(&projects, &d, &inputs("CHILL_FE FP_BAU"), Some("client")).is_empty()
+        );
+        // Unmarked: every client.
+        d.only = None;
+        assert!(scope_errors(&projects, &d, &inputs("FP_BAU"), None).is_empty());
+    }
+
+    #[test]
     fn takes_earlier_fields_only_from_a_run_with_the_same_inputs() {
         let dir = tempfile::tempdir().unwrap();
         let conn = crate::db::open(&dir.path().join("t.db")).unwrap();
@@ -324,6 +422,7 @@ mod tests {
             description: None,
             inputs: vec![],
             for_each: vec![],
+            only: None,
             steps: vec![super::super::tests::step("pickup", &[], &[])],
         };
         for (ticket, wt) in [("DE-1", "/wt/one"), ("DE-2", "/wt/two")] {

@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Bot, ChevronRight, CircleAlert, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -12,6 +12,10 @@ import { NewAgentButton } from "./NewAgentDialog";
 import { PluginsSection } from "./PluginLibrary";
 import { ToolsSection } from "./ToolLibrary";
 import { ConnectorsSection } from "./ConnectorLibrary";
+import { ClientFilter } from "@/features/client-scope/ClientScope";
+import { groupByClient } from "@/features/client-scope/scope";
+import { useClients } from "@/features/settings/clients/queries";
+import type { ClientSummary } from "@/lib/ipc";
 
 const agentPath = (projectId: string, agentId: string) =>
   `/agents/${encodeURIComponent(projectId)}/${encodeURIComponent(agentId)}`;
@@ -21,12 +25,24 @@ export function AgentsPage() {
   const projects = useProjects();
   const withAgents = (projects.data ?? []).filter((p) => p.manifest?.agents);
   const target = withAgents.find(canAddAgents);
+  const [params, setParams] = useSearchParams();
+  const client = params.get("client");
+  const clients = useClients().data?.clients ?? [];
 
   return (
     <Page
       title="Agents"
       description="Your own agents, run by DevSpace with every guardrail."
-      actions={target && <NewAgentButton project={target} />}
+      actions={
+        <div className="flex items-center gap-2">
+          <ClientFilter
+            value={client}
+            clients={clients}
+            onChange={(c) => setParams(c ? { client: c } : {}, { replace: true })}
+          />
+          {target && <NewAgentButton project={target} />}
+        </div>
+      }
     >
       {projects.isPending ? (
         <div className="flex flex-col gap-2" aria-busy="true">
@@ -52,7 +68,12 @@ export function AgentsPage() {
         <div className="flex flex-col gap-10">
           {withAgents.map((project) => (
             <div key={project.manifestPath} className="flex flex-col gap-10">
-              <AgentList project={project} titled={withAgents.length > 1} />
+              <AgentList
+                project={project}
+                titled={withAgents.length > 1}
+                client={client}
+                clients={clients}
+              />
               {!project.errors.length && <ToolsSection project={project} />}
               {!project.errors.length && <ConnectorsSection project={project} />}
               {!project.errors.length && <PluginsSection project={project} />}
@@ -64,7 +85,18 @@ export function AgentsPage() {
   );
 }
 
-function AgentList({ project, titled }: { project: Project; titled: boolean }) {
+function AgentList({
+  project,
+  titled,
+  client,
+  clients,
+}: {
+  project: Project;
+  titled: boolean;
+  /** Show only what's for this client and what's for every client. */
+  client: string | null;
+  clients: ClientSummary[];
+}) {
   const all = project.errors.length ? [] : (project.manifest?.tools ?? []);
   const variants = project.agentVariants ?? {};
   // Each agent followed by its variants; a variant whose original is gone at the end.
@@ -73,7 +105,12 @@ function AgentList({ project, titled }: { project: Project; titled: boolean }) {
     ...originals.flatMap((o) => [o, ...all.filter((t) => variants[t.id] === o.id)]),
     ...all.filter((t) => variants[t.id] && !originals.some((o) => o.id === variants[t.id])),
   ];
+  // What's for every client first, then each client's own.
+  const groups = groupByClient(tools, (t) => t.for, clients, MISSING).filter(
+    (g) => !client || g.client === null || g.client === client,
+  );
   const problems = project.agentProblems;
+  const broken = problems.filter((p) => !tools.some((t) => t.id === p.id));
 
   return (
     <section aria-label={project.name} className="flex flex-col gap-3">
@@ -105,77 +142,132 @@ function AgentList({ project, titled }: { project: Project; titled: boolean }) {
             ))}
           </ul>
         </div>
-      ) : tools.length === 0 && problems.length === 0 ? (
-        <p className="text-sm text-fg-muted">No agents in this folder yet.</p>
+      ) : groups.length === 0 && broken.length === 0 ? (
+        <p className="text-sm text-fg-muted">
+          {client ? `No agents for ${client} in this folder.` : "No agents in this folder yet."}
+        </p>
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-md border border-border bg-bg-subtle">
-          {tools.map((tool) => {
-            const problem = problems.find((p) => p.id === tool.id);
+        <div className="flex flex-col gap-8">
+          {groups.map((g) => {
+            const title = g.client ?? "For every client";
+            const missing = g.client === MISSING;
             return (
-              <li key={tool.id}>
-                <Link
-                  to={agentPath(project.id, tool.id)}
-                  className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
+              <section key={title} aria-label={title} className="flex flex-col gap-3">
+                <header className="flex items-baseline gap-3">
+                  <h3 className="text-sm font-semibold tracking-tight">{title}</h3>
+                  <span className="text-xs text-fg-muted">
+                    {g.client === null
+                      ? "Run on any repo"
+                      : missing
+                        ? "Marked for a client or repo that's been renamed or deleted"
+                        : `${g.client}'s repos only`}
+                  </span>
+                  <span className="ml-auto text-xs text-fg-muted">
+                    {g.items.length} {g.items.length === 1 ? "agent" : "agents"}
+                  </span>
+                </header>
+                <ul
+                  aria-label={`${title} agents`}
+                  className="divide-y divide-border overflow-hidden rounded-md border border-border bg-bg-subtle"
                 >
-                  {variants[tool.id] && (
-                    <span
-                      aria-hidden
-                      className="-mr-2 w-4 shrink-0 border-l border-b border-border-strong self-stretch"
-                    />
-                  )}
-                  <ToolIcon kind="agent" />
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="flex items-center gap-2 text-sm font-medium text-fg">
-                      {tool.name}
-                      {variants[tool.id] && (
-                        <Badge>
-                          Variant of{" "}
-                          {all.find((t) => t.id === variants[tool.id])?.name ?? variants[tool.id]}
-                        </Badge>
-                      )}
-                    </span>
-                    {tool.description && (
-                      <span className="truncate text-sm text-fg-muted">{tool.description}</span>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {problem && <Badge variant="warning">{problem.message}</Badge>}
-                    {tool.params.some((p) => p.name === "target") && <Badge>Ticket</Badge>}
-                  </div>
-                  <ChevronRight
-                    className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
-                    strokeWidth={1.5}
-                  />
-                </Link>
-              </li>
+                  {g.items.map(({ item: tool, repos }) => {
+                    const problem = problems.find((p) => p.id === tool.id);
+                    // Drawn under its original only when that's in the same group.
+                    const nested =
+                      !!variants[tool.id] &&
+                      g.items.some(({ item }) => item.id === variants[tool.id]);
+                    return (
+                      <li key={tool.id}>
+                        <Link
+                          to={agentPath(project.id, tool.id)}
+                          className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
+                        >
+                          {nested && (
+                            <span
+                              aria-hidden
+                              className="-mr-2 w-4 shrink-0 self-stretch border-b border-l border-border-strong"
+                            />
+                          )}
+                          <ToolIcon kind="agent" />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="flex items-center gap-2 text-sm font-medium text-fg">
+                              {tool.name}
+                              {variants[tool.id] && (
+                                <Badge>
+                                  Variant of{" "}
+                                  {all.find((t) => t.id === variants[tool.id])?.name ??
+                                    variants[tool.id]}
+                                </Badge>
+                              )}
+                            </span>
+                            {tool.description && (
+                              <span className="truncate text-sm text-fg-muted">
+                                {tool.description}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {problem && <Badge variant="warning">{problem.message}</Badge>}
+                            {repos?.map((r) => (
+                              <Badge
+                                key={r}
+                                variant={missing ? "warning" : undefined}
+                                className="font-mono"
+                                title={missing ? `${r} isn't in your clients` : `Only ${r}`}
+                              >
+                                {r}
+                              </Badge>
+                            ))}
+                            {tool.params.some((p) => p.name === "target") && <Badge>Ticket</Badge>}
+                          </div>
+                          <ChevronRight
+                            className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
+                            strokeWidth={1.5}
+                          />
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             );
           })}
-          {problems
-            .filter((p) => !tools.some((t) => t.id === p.id))
-            .map((problem) => (
-              <li key={problem.id}>
-                <Link
-                  to={`${agentPath(project.id, problem.id)}?tab=agent`}
-                  className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
-                >
-                  <div className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-warning/40 bg-bg">
-                    <TriangleAlert className="size-4 text-warning" strokeWidth={1.5} />
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="font-mono text-sm text-fg">{problem.id}</span>
-                    <span className="truncate font-mono text-xs text-warning">
-                      {problem.message}
-                    </span>
-                  </div>
-                  <ChevronRight
-                    className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
-                    strokeWidth={1.5}
-                  />
-                </Link>
-              </li>
-            ))}
-        </ul>
+          {broken.length > 0 && (
+            <section aria-label="Can't run" className="flex flex-col gap-3">
+              <header className="flex items-baseline gap-3">
+                <h3 className="text-sm font-semibold tracking-tight">Can&apos;t run</h3>
+                <span className="text-xs text-fg-muted">Fix these on their Agent tab</span>
+              </header>
+              <ul className="divide-y divide-border overflow-hidden rounded-md border border-border bg-bg-subtle">
+                {broken.map((problem) => (
+                  <li key={problem.id}>
+                    <Link
+                      to={`${agentPath(project.id, problem.id)}?tab=agent`}
+                      className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
+                    >
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-warning/40 bg-bg">
+                        <TriangleAlert className="size-4 text-warning" strokeWidth={1.5} />
+                      </div>
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="font-mono text-sm text-fg">{problem.id}</span>
+                        <span className="truncate font-mono text-xs text-warning">
+                          {problem.message}
+                        </span>
+                      </div>
+                      <ChevronRight
+                        className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
+                        strokeWidth={1.5}
+                      />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
       )}
     </section>
   );
 }
+
+const MISSING = "Not in your clients";

@@ -51,6 +51,11 @@ pub struct PipelineDef {
     /// Boxes whose steps run once for each item of a list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub for_each: Vec<ForEach>,
+    /// The clients (every repo in each) and repos it's for, e.g.
+    /// `{ "clients": ["Chill"] }`; every client when absent. Its start form
+    /// lists only those, and a step on any other repo is refused.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<crate::manifest::types::ClientScope>,
     #[serde(default)]
     pub steps: Vec<Step>,
 }
@@ -362,6 +367,9 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
             ));
         }
     }
+    if let Some(p) = def.only.as_ref().and_then(|s| s.problem("")) {
+        problems.push(p);
+    }
     if def.steps.is_empty() {
         problems.push("steps: add a step.".to_string());
     }
@@ -660,6 +668,75 @@ fn swap_placeholders(text: &str, swap: impl Fn(&str, &str) -> Option<String>) ->
     out
 }
 
+/// Why a step can't run on the repo its client params name, when the
+/// pipeline is marked `for` some clients: `client_of` gives a repo's client
+/// (`None` outside DevSpace's clients).
+pub fn pipeline_refusal(
+    def: &PipelineDef,
+    tool: &Tool,
+    inputs: &RunInputs,
+    client_of: &mut dyn FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    let only = def.only.as_ref()?;
+    let repos = tool
+        .params
+        .iter()
+        .filter(|p| p.kind == ParamType::Client)
+        .filter_map(|p| inputs.params.get(&p.name))
+        .chain(
+            tool.env
+                .iter()
+                .filter(|p| p.kind == ParamType::Client)
+                .filter_map(|p| inputs.env.get(&p.name)),
+        )
+        .flat_map(|v| match v {
+            InputValue::Text(t) => vec![t.trim().to_string()],
+            InputValue::List(l) => l.iter().map(|s| s.trim().to_string()).collect(),
+            _ => vec![],
+        })
+        .filter(|r| !r.is_empty());
+    for repo in repos.collect::<Vec<_>>() {
+        let client = client_of(&repo);
+        if let Some(why) = only.refusal("This pipeline", &repo, client.as_deref()) {
+            return Some(why);
+        }
+    }
+    None
+}
+
+/// The pipeline inputs its steps take whole as a client, e.g. `client` for
+/// `"client": "{inputs.client}"`, each with a step's project, so a start can
+/// check them against the pipeline's `for` before anything runs.
+pub fn client_inputs<'a>(
+    def: &'a PipelineDef,
+    tool: &dyn Fn(&str, &str) -> Option<Tool>,
+) -> Vec<(String, &'a str)> {
+    let mut out: Vec<(String, &str)> = Vec::new();
+    for step in &def.steps {
+        let Some(t) = tool(&step.project_id, &step.tool_id) else {
+            continue;
+        };
+        for p in t.params.iter().chain(&t.env) {
+            if p.kind != ParamType::Client {
+                continue;
+            }
+            let Some(name) = step
+                .inputs
+                .get(&p.name)
+                .map(|v| v.trim())
+                .and_then(|v| v.strip_prefix("{inputs."))
+                .and_then(|v| v.strip_suffix('}'))
+            else {
+                continue;
+            };
+            if !out.iter().any(|(n, _)| n == name) {
+                out.push((name.to_string(), step.project_id.as_str()));
+            }
+        }
+    }
+    out
+}
+
 /// A step's run inputs: its rendered values, typed for the tool's inputs.
 pub fn run_inputs(
     step: &Step,
@@ -746,6 +823,7 @@ fn parse_def(text: &str) -> PipelineDef {
         description: None,
         inputs: vec![],
         for_each: vec![],
+        only: None,
         steps: vec![],
     })
 }
@@ -1520,6 +1598,7 @@ pub(crate) mod tests {
             publishes: false,
             preview: None,
             concurrency: None,
+            only: None,
         }
     }
 
@@ -1549,6 +1628,7 @@ pub(crate) mod tests {
                 required: true,
             }],
             for_each: vec![],
+            only: None,
             steps,
         }
     }

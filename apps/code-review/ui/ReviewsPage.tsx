@@ -34,6 +34,7 @@ import { CLAUDE_INPUTS, formatDateTime, formatRelative } from "@/features/runs/f
 import { useLastInputs } from "@/features/runs/queries";
 import { useNow } from "@/features/runs/useNow";
 import { ClientPicker } from "@/apps/kit/ClientPicker";
+import { scopedProject } from "@/features/client-scope/scope";
 import { useCurrentApp } from "@/apps/kit/context";
 import {
   agentTool,
@@ -198,7 +199,7 @@ function StartForm({
               </label>
               <ClientPicker
                 id={`${id}-client`}
-                project={project}
+                project={scopedProject(project, tool)}
                 value={client}
                 onChange={(v) => {
                   setClient(v);

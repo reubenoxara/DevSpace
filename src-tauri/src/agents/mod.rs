@@ -125,6 +125,11 @@ pub struct AgentDef {
     /// across agents and tools that name the same key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<crate::manifest::types::Concurrency>,
+    /// The clients (every repo in each) and repos it's for, e.g.
+    /// `{ "clients": ["Chill"] }`; every client when absent. Its picker lists
+    /// only those, and a run on any other repo is refused.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<crate::manifest::types::ClientScope>,
 }
 
 fn default_max_turns() -> u32 {
@@ -637,6 +642,7 @@ pub fn find(root: &Path, pattern: &str) -> (Vec<Found>, Vec<AgentProblem>) {
                 if let Some(p) = check_inputs(&def.inputs)
                     .or_else(|| check_connectors(&def))
                     .or_else(|| check_concurrency(&def))
+                    .or_else(|| def.only.as_ref().and_then(|s| s.problem("")))
                 {
                     problem(p);
                     continue;
@@ -780,6 +786,7 @@ fn tool_for(agent: &Found, manifest_path: &Path, exe: &Path) -> Tool {
         publishes: false,
         preview: None,
         concurrency: agent.def.concurrency.clone(),
+        only: agent.def.only.clone(),
     }
 }
 
@@ -1036,7 +1043,15 @@ mod tests {
             .into(),
             env: Default::default(),
         };
-        let built = crate::manifest::command::build(&tool, &["FP_BAU".into()], &inputs).unwrap();
+        let built = crate::manifest::command::build(
+            &tool,
+            &[crate::clients::ClientOption {
+                name: "FP_BAU".into(),
+                group: None,
+            }],
+            &inputs,
+        )
+        .unwrap();
         assert_eq!(
             built.argv,
             [
@@ -1109,7 +1124,15 @@ mod tests {
                 "env": { "CLAUDE_ACCOUNT": "work", "CLAUDE_MODEL": "sonnet", "CLAUDE_EFFORT": "" }
             }))
             .unwrap();
-        let built = crate::manifest::command::build(tool, &["FP_BAU".into()], &inputs).unwrap();
+        let built = crate::manifest::command::build(
+            tool,
+            &[crate::clients::ClientOption {
+                name: "FP_BAU".into(),
+                group: None,
+            }],
+            &inputs,
+        )
+        .unwrap();
         assert_eq!(
             built.env.get("CLAUDE_ACCOUNT").map(String::as_str),
             Some("work")
@@ -1126,7 +1149,17 @@ mod tests {
                 "env": { "CLAUDE_ACCOUNT": "gone" }
             }))
             .unwrap();
-        assert!(crate::manifest::command::build(tool, &["FP_BAU".into()], &inputs).is_err());
+        assert!(
+            crate::manifest::command::build(
+                tool,
+                &[crate::clients::ClientOption {
+                    name: "FP_BAU".into(),
+                    group: None
+                }],
+                &inputs
+            )
+            .is_err()
+        );
     }
 }
 

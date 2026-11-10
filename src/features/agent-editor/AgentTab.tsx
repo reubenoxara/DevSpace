@@ -56,6 +56,7 @@ import {
   type SpottedRole,
 } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { ClientScopeField } from "@/features/client-scope/ClientScope";
 import {
   checkDef,
   defFromJson,
@@ -1109,6 +1110,11 @@ function SettingsForm({
           />
         )}
       </Field>
+      <ClientScopeField
+        value={def.for}
+        onChange={(scope) => set({ for: scope ?? undefined })}
+        what="agent"
+      />
       <Field label="Workspace" hint={WORKSPACE_HINTS[def.workspace]}>
         {() => (
           <Segmented

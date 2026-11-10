@@ -25,6 +25,14 @@ describe("agent.json", () => {
     expect(formatAgentJson(makeAgentFiles().def!)).toBe(makeAgentFiles().files[0].text);
   });
 
+  it("writes who it's for after its description, and nothing when it's for every client", () => {
+    const def = makeAgentFiles().def!;
+    const text = formatAgentJson({ ...def, for: { clients: ["Chill"], repos: [] } });
+    expect(text).toContain('  "for": { "clients": ["Chill"] },\n');
+    expect(JSON.parse(text).for).toEqual({ clients: ["Chill"] });
+    expect(formatAgentJson({ ...def, for: { clients: [], repos: [] } })).not.toContain('"for"');
+  });
+
   it("writes Security Auditor, with its plugin's ticked scripts, back exactly as it is", () => {
     expect(formatAgentJson(JSON.parse(securityAuditor))).toBe(securityAuditor);
   });

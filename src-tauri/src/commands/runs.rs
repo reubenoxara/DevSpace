@@ -52,37 +52,39 @@ pub async fn preview_command(
     let (project, tool) =
         app.state::<Registry>()
             .find_tool(&app.state::<Db>(), &project_id, &tool_id)?;
-    Ok(match command::build(&tool, &project.clients, &inputs) {
-        Ok(built) => {
-            let client = tool
-                .params
-                .iter()
-                .find(|p| p.kind == crate::manifest::types::ParamType::Client)
-                .and_then(|p| match inputs.params.get(&p.name) {
-                    Some(command::InputValue::Text(t)) if !t.trim().is_empty() => {
-                        Some(t.trim().to_string())
-                    }
-                    _ => None,
-                });
-            let store = crate::clients::Store::in_data_dir(&app.state::<AppPaths>().data_dir);
-            CommandPreview {
-                argv: Some(built.argv),
-                from_clients: crate::clients::keys_for_run(
-                    &store,
-                    &tool.env_from_clients,
-                    client.as_deref(),
-                ),
-                env: built.env,
-                errors: BTreeMap::new(),
+    Ok(
+        match command::build(&tool, &project.client_options, &inputs) {
+            Ok(built) => {
+                let client = tool
+                    .params
+                    .iter()
+                    .find(|p| p.kind == crate::manifest::types::ParamType::Client)
+                    .and_then(|p| match inputs.params.get(&p.name) {
+                        Some(command::InputValue::Text(t)) if !t.trim().is_empty() => {
+                            Some(t.trim().to_string())
+                        }
+                        _ => None,
+                    });
+                let store = crate::clients::Store::in_data_dir(&app.state::<AppPaths>().data_dir);
+                CommandPreview {
+                    argv: Some(built.argv),
+                    from_clients: crate::clients::keys_for_run(
+                        &store,
+                        &tool.env_from_clients,
+                        client.as_deref(),
+                    ),
+                    env: built.env,
+                    errors: BTreeMap::new(),
+                }
             }
-        }
-        Err(errors) => CommandPreview {
-            argv: None,
-            env: BTreeMap::new(),
-            from_clients: Vec::new(),
-            errors,
+            Err(errors) => CommandPreview {
+                argv: None,
+                env: BTreeMap::new(),
+                from_clients: Vec::new(),
+                errors,
+            },
         },
-    })
+    )
 }
 
 /// The inputs this tool was last run with from the app.

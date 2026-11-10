@@ -145,7 +145,7 @@ pub async fn save_schedule(app: AppHandle, input: ScheduleInput) -> AppResult<Sc
             if tool.confirm.is_some() && !input.confirmed {
                 return Err(AppError::Invalid("This tool asks before it runs.".into()));
             }
-            command::build(&tool, &project.clients, &input.inputs)
+            command::build(&tool, &project.client_options, &input.inputs)
                 .map_err(AppError::InvalidInputs)?;
         }
     }

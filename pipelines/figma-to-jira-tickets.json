@@ -9,27 +9,26 @@
       "required": true
     },
     {
-      "name": "ticket",
-      "label": "Ticket",
-      "required": false
-    },
-    {
       "name": "notes",
       "label": "Notes for the review",
       "required": false
     }
   ],
+  "for": {
+    "repos": [
+      "Chill_Frontend"
+    ]
+  },
   "steps": [
     {
       "id": "pull",
       "projectId": "chill-cms",
       "toolId": "pull",
       "after": [],
-      "inputs": {
-        "only": "{inputs.ticket}"
-      },
+      "inputs": {},
       "gate": {
         "manual": false,
+        "review": false,
         "condition": null
       }
     },
@@ -47,6 +46,7 @@
       },
       "gate": {
         "manual": false,
+        "review": false,
         "condition": null
       }
     },
@@ -62,6 +62,7 @@
       },
       "gate": {
         "manual": false,
+        "review": false,
         "condition": null
       }
     },
@@ -78,6 +79,7 @@
       },
       "gate": {
         "manual": true,
+        "review": false,
         "condition": null
       }
     }

@@ -68,7 +68,8 @@ pub struct Launch {
     /// Refused beyond `DENIED_TOOLS`, which are always added.
     pub disallowed: String,
     pub system_prompt: Option<String>,
-    pub max_turns: u32,
+    /// `--max-turns`; none for a chat, which the user can stop.
+    pub max_turns: Option<u32>,
     /// Text as it's written, for a chat that shows it streaming.
     pub partial_messages: bool,
 }
@@ -121,9 +122,10 @@ impl Launch {
         if let Some(s) = &self.system_prompt {
             a.extend(["--append-system-prompt".into(), s.clone()]);
         }
+        if let Some(n) = self.max_turns {
+            a.extend(["--max-turns".into(), n.to_string()]);
+        }
         a.extend([
-            "--max-turns".into(),
-            self.max_turns.to_string(),
             "--output-format".into(),
             "stream-json".into(),
             "--verbose".into(),
@@ -203,7 +205,7 @@ mod tests {
             allowed: "Read".into(),
             disallowed: String::new(),
             system_prompt: None,
-            max_turns: 3,
+            max_turns: Some(3),
             partial_messages: false,
         }
     }

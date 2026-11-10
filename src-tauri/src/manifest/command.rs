@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use super::types::{CommandPart, Param, ParamType, Tool};
+use super::types::{ClientScope, CommandPart, Param, ParamType, Tool, ToolKind};
 use super::validate::placeholders;
+use crate::clients::ClientOption;
 
 /// One input value from the Run form.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -39,11 +40,22 @@ pub struct BuiltCommand {
 
 /// Checks the inputs against the tool and expands the command. Errors are
 /// keyed by input name so the form can show them next to the field.
+/// `clients` are the project's (`Project::client_options`), each repo with
+/// its client, so a tool marked `for` some clients refuses the rest.
 pub fn build(
     tool: &Tool,
-    clients: &[String],
+    clients: &[ClientOption],
     inputs: &RunInputs,
 ) -> Result<BuiltCommand, BTreeMap<String, String>> {
+    let clients = Clients {
+        options: clients,
+        only: tool.only.as_ref(),
+        what: match tool.kind {
+            ToolKind::Agent => "This agent",
+            ToolKind::Script => "This script",
+        },
+    };
+    let clients = &clients;
     let mut errors = BTreeMap::new();
     let mut values: BTreeMap<&str, Vec<String>> = BTreeMap::new();
 
@@ -126,9 +138,16 @@ fn expand(args: &[String], values: &BTreeMap<&str, Vec<String>>) -> Vec<String> 
 
 /// The argument strings an input contributes: none when empty or off, one per
 /// value otherwise. A boolean contributes its flag (or `1` for env inputs).
+/// The clients a client param may name, and the tool's mark.
+struct Clients<'a> {
+    options: &'a [ClientOption],
+    only: Option<&'a ClientScope>,
+    what: &'a str,
+}
+
 fn check(
     param: &Param,
-    clients: &[String],
+    clients: &Clients,
     value: Option<&InputValue>,
 ) -> Result<Vec<String>, String> {
     let values: Vec<String> = match (param.kind, value) {
@@ -163,8 +182,16 @@ fn check(
             ParamType::Enum if !param.options.iter().any(|o| o.value() == v) => {
                 return Err(format!("`{v}` isn't one of the options"));
             }
-            ParamType::Client if !clients.iter().any(|c| c == v) => {
-                return Err(format!("No client called `{v}`"));
+            ParamType::Client => {
+                let Some(option) = clients.options.iter().find(|c| c.name == *v) else {
+                    return Err(format!("No client called `{v}`"));
+                };
+                if let Some(why) = clients
+                    .only
+                    .and_then(|s| s.refusal(clients.what, v, option.group.as_deref()))
+                {
+                    return Err(why);
+                }
             }
             _ => {}
         }
@@ -209,8 +236,21 @@ mod tests {
         }))
     }
 
-    fn clients() -> Vec<String> {
-        vec!["FP_BAU".into(), "CHILL_FE_CMS".into()]
+    fn clients() -> Vec<ClientOption> {
+        vec![
+            ClientOption {
+                name: "FP_BAU".into(),
+                group: Some("Fortnum".into()),
+            },
+            ClientOption {
+                name: "CHILL_FE_CMS".into(),
+                group: Some("Chill".into()),
+            },
+            ClientOption {
+                name: "OWN_FILE".into(),
+                group: None,
+            },
+        ]
     }
 
     #[test]
@@ -288,6 +328,57 @@ mod tests {
         .unwrap_err();
         assert_eq!(errors["mode"], "`--rm` isn't one of the options");
         assert_eq!(errors["client"], "No client called `ACME`");
+    }
+
+    #[test]
+    fn refuses_a_repo_the_tool_isnt_for() {
+        let marked = |only: serde_json::Value| {
+            tool(json!({
+                "id": "t", "name": "T", "kind": "agent",
+                "command": ["run", "{client}"],
+                "params": [{ "name": "client", "type": "client", "required": true }],
+                "for": only
+            }))
+        };
+        let on = |t: &Tool, repo: &str| {
+            build(t, &clients(), &inputs(json!({ "client": repo }), json!({})))
+        };
+
+        // A client means every repo in it, matched ignoring case.
+        let chill = marked(json!({ "clients": ["chill"] }));
+        assert!(on(&chill, "CHILL_FE_CMS").is_ok());
+        assert_eq!(
+            on(&chill, "FP_BAU").unwrap_err()["client"],
+            "This agent is for chill: FP_BAU isn't one of its repos."
+        );
+        // A repo outside DevSpace's clients only when named itself.
+        assert!(on(&chill, "OWN_FILE").is_err());
+
+        let repos = marked(json!({ "clients": ["Chill"], "repos": ["own_file"] }));
+        assert!(on(&repos, "OWN_FILE").is_ok());
+        assert_eq!(
+            on(&repos, "FP_BAU").unwrap_err()["client"],
+            "This agent is for Chill and own_file: FP_BAU isn't one of its repos."
+        );
+
+        assert_eq!(
+            ClientScope::default().problem(""),
+            Some("for: name a client or a repo, or leave it out for every client.".into())
+        );
+        let bad: ClientScope = serde_json::from_value(json!({ "repos": ["a b"] })).unwrap();
+        assert_eq!(
+            bad.problem("tools[0]."),
+            Some(
+                "tools[0].for.repos: `a b` isn't a client or repo name (letters, digits, _ and -)."
+                    .into()
+            )
+        );
+        assert_eq!(repos.only.as_ref().unwrap().problem(""), None);
+
+        // Unmarked: every client.
+        let mut every = chill.clone();
+        every.only = None;
+        assert!(on(&every, "FP_BAU").is_ok());
     }
 
     #[test]

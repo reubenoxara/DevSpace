@@ -504,6 +504,41 @@ describe("Agent tab", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("A run of this agent");
   });
 
+  it("marks the agent for a client, saved as `for` in agent.json", async () => {
+    const user = userEvent.setup();
+    ipc.listClients.mockResolvedValue({
+      clients: [
+        {
+          name: "Chill",
+          set: 0,
+          account: null,
+          repos: [{ name: "Chill_Backend" }, { name: "Chill_Frontend" }],
+        },
+        { name: "Fortnum", set: 0, account: null, repos: [{ name: "FP_BAU" }] },
+      ],
+      strayFiles: [],
+      logins: [],
+      displayDir: "~/Library/Application Support/DevSpace/clients",
+    } as unknown as Awaited<ReturnType<typeof ipc.listClients>>);
+    renderApp(PAGE);
+    await openSettings(user);
+
+    const scope = await screen.findByRole("group", { name: "For" });
+    expect(scope).toHaveTextContent("this agent is for every client");
+    await user.click(within(scope).getByRole("checkbox", { name: "Chill, all its repos" }));
+    // A ticked client covers its repos.
+    expect(within(scope).getByRole("checkbox", { name: "Chill_Backend" })).toBeDisabled();
+    expect(within(scope).getByRole("checkbox", { name: "Chill_Backend" })).toBeChecked();
+    await user.click(within(scope).getByRole("checkbox", { name: "FP_BAU" }));
+    expect(scope).toHaveTextContent("only the repos of Chill and FP_BAU");
+
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save these changes?" });
+    expect(within(dialog).getByLabelText("Diff")).toHaveTextContent(
+      '+ "for": { "clients": ["Chill"], "repos": ["FP_BAU"] },',
+    );
+  });
+
   it("shows the guardrails, padlocked", async () => {
     const user = userEvent.setup();
     renderApp(PAGE);
@@ -634,5 +669,63 @@ describe("Agents page", () => {
     ipc.listProjects.mockResolvedValue([makeProject()]);
     renderApp("/agents");
     expect(await screen.findByText("No agents yet")).toBeInTheDocument();
+  });
+});
+
+describe("Agents page", () => {
+  beforeEach(() => {
+    resetIpc();
+    ipc.listClients.mockResolvedValue({
+      clients: [
+        { name: "Chill", set: 0, account: null, repos: [{ name: "Chill_Backend" }] },
+        { name: "Fortnum", set: 0, account: null, repos: [{ name: "FP_BAU" }] },
+      ],
+      strayFiles: [],
+      logins: [],
+      displayDir: "~/Library/Application Support/DevSpace/clients",
+    } as unknown as Awaited<ReturnType<typeof ipc.listClients>>);
+    ipc.listProjects.mockResolvedValue([
+      makeProject({
+        manifest: makeManifest({
+          id: "agents",
+          name: "Agents",
+          agents: "*/agent.json",
+          tools: [
+            makeTool({
+              id: "figma",
+              name: "Figma review",
+              params: [],
+              for: { clients: ["Chill"] },
+            }),
+            makeTool({ id: "triage", name: "Bug triage", params: [] }),
+            makeTool({ id: "bau", name: "BAU sweep", params: [], for: { repos: ["FP_BAU"] } }),
+          ],
+        }),
+      }),
+    ]);
+  });
+
+  it("lists agents for every client first, then each client's, and filters by client", async () => {
+    const user = userEvent.setup();
+    renderApp("/agents");
+
+    const project = await screen.findByRole("region", { name: "Agents" });
+    await within(project).findByRole("region", { name: "Chill" });
+    const names = (group: string) =>
+      within(within(project).getByRole("list", { name: `${group} agents` }))
+        .getAllByRole("link")
+        .map((l) => l.textContent ?? "");
+    expect(names("For every client")).toEqual([expect.stringContaining("Bug triage")]);
+    expect(names("Chill")).toEqual([expect.stringContaining("Figma review")]);
+    // An agent for one repo is under its client, naming the repo.
+    expect(names("Fortnum")).toEqual([expect.stringMatching(/BAU sweep.*FP_BAU/)]);
+
+    await user.click(screen.getByRole("combobox", { name: "Client" }));
+    await user.click(await screen.findByRole("option", { name: "Fortnum" }));
+    await waitFor(() =>
+      expect(within(project).queryByRole("region", { name: "Chill" })).toBeNull(),
+    );
+    expect(within(project).getByRole("region", { name: "For every client" })).toBeInTheDocument();
+    expect(within(project).getByRole("region", { name: "Fortnum" })).toBeInTheDocument();
   });
 });

@@ -53,6 +53,15 @@ export function formatAgentJson(def: AgentDef): string {
   const fields: [string, unknown][] = [["name", def.name]];
   if (def.description) fields.push(["description", def.description]);
   if (def.variantOf) fields.push(["variantOf", def.variantOf]);
+  if (def.for && (def.for.clients?.length || def.for.repos?.length)) {
+    fields.push([
+      "for",
+      {
+        ...(def.for.clients?.length ? { clients: def.for.clients } : {}),
+        ...(def.for.repos?.length ? { repos: def.for.repos } : {}),
+      },
+    ]);
+  }
   fields.push(
     ["workspace", def.workspace ?? "readOnly"],
     ["context", { ticket: def.context?.ticket ?? true, images: def.context?.images ?? true }],

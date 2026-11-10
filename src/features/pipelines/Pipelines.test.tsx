@@ -11,6 +11,7 @@ import {
   addBox,
   boxItems,
   clientChoices,
+  onlyChoices,
   layoutCanvas,
   layoutSteps,
   moveStep,
@@ -91,6 +92,55 @@ const view = (overrides: Partial<PipelineView> = {}): PipelineView => ({
 beforeEach(() => {
   resetIpc();
   ipc.listProjects.mockResolvedValue(projects());
+});
+
+describe("Pipelines page", () => {
+  it("lists pipelines for every client first, then each client's, and filters by client", async () => {
+    const user = userEvent.setup();
+    const named = (id: string, name: string, only?: PipelineDef["for"]) =>
+      view({ id, def: { ...def(), name, for: only } });
+    ipc.listPipelines.mockResolvedValue([
+      named("p1", "Chill review", { clients: ["Chill"] }),
+      named("p2", "Shared"),
+      named("p3", "BAU only", { repos: ["FP_BAU"] }),
+      named("p4", "Old one", { clients: ["Gone"] }),
+    ]);
+    ipc.listClients.mockResolvedValue({
+      clients: [
+        { name: "Chill", set: 0, account: null, repos: [{ name: "Chill_Backend" }] },
+        { name: "Fortnum", set: 0, account: null, repos: [{ name: "FP_BAU" }, { name: "FP_WEB" }] },
+      ],
+      strayFiles: [],
+      logins: [],
+      displayDir: "~/Library/Application Support/DevSpace/clients",
+    } as unknown as Awaited<ReturnType<typeof ipc.listClients>>);
+    renderApp("/pipelines");
+
+    const sections = await screen.findAllByRole("region", {
+      name: /^(For every client|Chill|Fortnum|Not in your clients)$/,
+    });
+    expect(sections.map((s) => s.getAttribute("aria-label"))).toEqual([
+      "For every client",
+      "Chill",
+      "Fortnum",
+      "Not in your clients",
+    ]);
+    const names = (section: string) =>
+      within(screen.getByRole("list", { name: `${section} pipelines` }))
+        .getAllByRole("link")
+        .map((l) => l.textContent ?? "");
+    expect(names("For every client")).toEqual([expect.stringContaining("Shared")]);
+    expect(names("Chill")).toEqual([expect.stringContaining("Chill review")]);
+    // A pipeline for one repo is under its client, naming the repo.
+    expect(names("Fortnum")).toEqual([expect.stringContaining("FP_BAU")]);
+    expect(names("Not in your clients")).toEqual([expect.stringContaining("Gone")]);
+
+    await user.click(screen.getByRole("combobox", { name: "Client" }));
+    await user.click(await screen.findByRole("option", { name: "Chill" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Fortnum" })).toBeNull());
+    expect(screen.getByRole("region", { name: "For every client" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Chill" })).toBeInTheDocument();
+  });
 });
 
 describe("Pipeline schedules", () => {
@@ -645,6 +695,24 @@ describe("pipeline model", () => {
     expect(clientChoices(d, [jiraPickup, agents])).toEqual({ client: ["fp_bau"] });
     // A step whose project isn't found doesn't narrow it.
     expect(clientChoices(d, [agents])).toEqual({ client: ["fp_bau", "ACME"] });
+  });
+
+  it("offers only the repos a pipeline marked for a client is for, and picks the only one", () => {
+    const d = def();
+    const [jiraPickup, agents] = projects();
+    const options = [
+      { name: "fp_bau", group: "Fortnum" },
+      { name: "CHILL_FE", group: "Chill" },
+    ];
+    for (const p of [jiraPickup, agents]) {
+      p.clients = options.map((o) => o.name);
+      p.clientOptions = options;
+    }
+    expect(clientChoices(d, [jiraPickup, agents])).toEqual({ client: ["fp_bau", "CHILL_FE"] });
+    d.for = { clients: ["chill"] };
+    const choices = clientChoices(d, [jiraPickup, agents]);
+    expect(choices).toEqual({ client: ["CHILL_FE"] });
+    expect(onlyChoices(choices)).toEqual({ client: "CHILL_FE" });
   });
 
   it("renames and removes steps with their references", () => {

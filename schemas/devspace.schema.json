@@ -122,6 +122,27 @@
     "name"
   ],
   "$defs": {
+    "ClientScope": {
+      "description": "The clients and repos an agent, pipeline or tool is for, by name as\nDevSpace's clients spell them (matched ignoring case). A client means\nevery repo in it; a repo means just that repo.",
+      "type": "object",
+      "properties": {
+        "clients": {
+          "description": "Clients, e.g. `Chill`: every repo in each.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "repos": {
+          "description": "Repos, e.g. `Fortnum_Web`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "CommandPart": {
       "description": "One argument, or a group of arguments that stay or go together.",
       "anyOf": [
@@ -421,6 +442,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "for": {
+          "description": "The clients (all their repos) and repos it's for, from DevSpace's\nclients; every client when absent. Its pickers list only those, and a\nrun on any other repo is refused.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "id": {
           "description": "Unique within the project, lowercase letters, digits and dashes.",

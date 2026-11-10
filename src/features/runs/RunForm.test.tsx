@@ -399,4 +399,29 @@ describe("Run form for a runner agent", () => {
       "Chill › Chill_Backend",
     );
   });
+
+  it("lists only the repos an agent marked for some clients is for", async () => {
+    const user = userEvent.setup();
+    ipc.listProjects.mockResolvedValue([
+      makeProject({
+        manifest: makeManifest({ tools: [{ ...agent(), for: { repos: ["chill_frontend"] } }] }),
+        clients: ["Chill_Backend", "Chill_Frontend", "OLD_ONE"],
+        clientOptions: [
+          { name: "Chill_Backend", group: "Chill" },
+          { name: "Chill_Frontend", group: "Chill" },
+          { name: "OLD_ONE", group: null },
+        ],
+      }),
+    ]);
+    renderApp("/tools/jira-pickup/bug-triage?tab=run");
+
+    await user.click(await screen.findByRole("combobox", { name: /Client/ }));
+    const chill = await screen.findByRole("group", { name: "Chill" });
+    expect(
+      within(chill)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Chill › Chill_Frontend"]);
+    expect(screen.queryByRole("option", { name: "OLD_ONE" })).toBeNull();
+  });
 });

@@ -37,12 +37,14 @@ import {
 } from "@/lib/ipc";
 import { useProjects } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { ClientScopeField } from "@/features/client-scope/ClientScope";
 import { PipelineCanvas } from "./PipelineCanvas";
 import {
   addBox,
   boxesOf,
   canResume,
   clientChoices,
+  onlyChoices,
   moveStep,
   nextStepId,
   pipelineStatus,
@@ -211,6 +213,14 @@ function PipelineEditor({ saved }: { saved: PipelineView }) {
               onChange={(e) => setDef({ ...def, description: e.target.value || null })}
             />
           </div>
+        </div>
+
+        <div className="max-w-[640px]">
+          <ClientScopeField
+            value={def.for}
+            onChange={(scope) => setDef({ ...def, for: scope ?? undefined })}
+            what="pipeline"
+          />
         </div>
 
         <PipelineInputs def={def} onChange={setDef} />
@@ -924,14 +934,16 @@ function RunPipelineDialog({
   stepOnly?: { id: string; publishes: boolean };
   onStarted: (runId: string) => void;
 }) {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [typed, setTyped] = useState<Record<string, string>>({});
   const [lanes, setLanes] = useState<string>("none");
   const projects = useProjects();
   const clients = useMemo(
     () => clientChoices(pipeline.def, projects.data ?? []),
     [pipeline.def, projects.data],
   );
-  const set = (name: string, value: string) => setValues({ ...values, [name]: value });
+  // A client input with one repo to choose starts on it.
+  const values = useMemo(() => ({ ...onlyChoices(clients), ...typed }), [clients, typed]);
+  const set = (name: string, value: string) => setTyped({ ...typed, [name]: value });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const start = async () => {

@@ -7,6 +7,7 @@ import type {
   Project,
   StepStatus,
 } from "@/lib/ipc";
+import { isScoped, scopeAllows, scopedProject } from "@/features/client-scope/scope";
 
 export const BOX_W = 200;
 export const BOX_H = 64;
@@ -335,13 +336,24 @@ export function stepStatus(s: StepStatus) {
  * of a step's client param (`"client": "{inputs.client}"`): the clients every
  * such step's project has, matched ignoring case. Inputs used no other way
  * aren't listed; steps whose project or tool isn't found don't narrow it.
+ * A step's tool and the pipeline marked `for` some clients narrow it to those.
  */
 export function clientChoices(def: PipelineDef, projects: Project[]): Record<string, string[]> {
   const choices: Record<string, string[]> = {};
   for (const step of def.steps) {
-    const project = projects.find((p) => p.id === step.projectId);
-    const tool = project?.manifest?.tools.find((t) => t.id === step.toolId);
-    if (!project || !tool) continue;
+    const found = projects.find((p) => p.id === step.projectId);
+    const tool = found?.manifest?.tools.find((t) => t.id === step.toolId);
+    if (!found || !tool) continue;
+    // Only the repos both the step's tool and the pipeline are for.
+    const narrowed = scopedProject(found, tool);
+    const project = isScoped(def.for)
+      ? {
+          ...narrowed,
+          clients: narrowed.clientOptions
+            .filter((o) => scopeAllows(def.for, o.name, o.group ?? null))
+            .map((o) => o.name),
+        }
+      : narrowed;
     for (const param of [...tool.params, ...tool.env]) {
       if (param.type !== "client") continue;
       const name = /^\{inputs\.([a-z0-9_]+)\}$/.exec(step.inputs[param.name]?.trim() ?? "")?.[1];
@@ -353,6 +365,13 @@ export function clientChoices(def: PipelineDef, projects: Project[]): Record<str
     }
   }
   return choices;
+}
+
+/** The inputs with just one client to choose, set to it: the start form's starting values. */
+export function onlyChoices(choices: Record<string, string[]>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(choices).flatMap(([name, list]) => (list.length === 1 ? [[name, list[0]]] : [])),
+  );
 }
 
 /** The problems that belong to one step or for-each box. */

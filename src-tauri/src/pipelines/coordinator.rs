@@ -27,6 +27,9 @@ pub const PIPELINE_ARG: &str = "__pipeline";
 pub trait Ops {
     /// A step's tool, as its project's manifest has it now.
     fn tool(&mut self, project_id: &str, tool_id: &str) -> Option<Tool>;
+    /// The client a repo is in, as the step's project lists it; `None`
+    /// for a repo outside DevSpace's clients.
+    fn client_of(&mut self, project_id: &str, repo: &str) -> Option<String>;
     /// Starts a step's run, returning its id.
     fn start(&mut self, step: &Step, tool: &Tool, inputs: RunInputs) -> Result<String, String>;
     fn run(&mut self, run_id: &str) -> Option<Run>;
@@ -369,6 +372,13 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
                 continue;
             }
         };
+        // A pipeline marked for some clients runs no step on another's repo.
+        if let Some(why) = super::pipeline_refusal(&run.def, &tool, &inputs, &mut |repo| {
+            ops.client_of(&step.project_id, repo)
+        }) {
+            set(&mut run, StepStatus::Failed, None, Some(&why))?;
+            continue;
+        }
         // A publishing tool always waits, whatever the pipeline says.
         let gated = step.gate.manual || tool.publishes;
         if gated && state.continued_at.is_none() {
@@ -574,6 +584,14 @@ impl Ops for Live {
         p.manifest?.tools.into_iter().find(|t| t.id == tool_id)
     }
 
+    fn client_of(&mut self, project_id: &str, repo: &str) -> Option<String> {
+        self.project(project_id)?
+            .client_options
+            .into_iter()
+            .find(|o| o.name.eq_ignore_ascii_case(repo))?
+            .group
+    }
+
     fn start(&mut self, step: &Step, tool: &Tool, inputs: RunInputs) -> Result<String, String> {
         let project = self
             .project(&step.project_id)
@@ -732,6 +750,9 @@ mod tests {
     impl Ops for Fake {
         fn tool(&mut self, _: &str, tool_id: &str) -> Option<Tool> {
             self.tools.get(tool_id).cloned()
+        }
+        fn client_of(&mut self, _: &str, repo: &str) -> Option<String> {
+            repo.starts_with("CHILL").then(|| "Chill".to_string())
         }
         fn start(&mut self, step: &Step, _: &Tool, inputs: RunInputs) -> Result<String, String> {
             let id = format!("run-{}", step.id);
@@ -1087,6 +1108,37 @@ mod tests {
         assert_eq!(status(&conn, &id, "b"), StepStatus::Pending);
         assert!(!tick(&conn, &id, &mut fake).unwrap());
         assert_eq!(status(&conn, &id, "b"), StepStatus::Running);
+    }
+
+    #[test]
+    fn a_pipeline_for_a_client_runs_no_step_on_another_clients_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&tmp.path().join("db.sqlite")).unwrap();
+        let mut fake = Fake::default();
+        let mut client = param("client", true);
+        client.kind = ParamType::Client;
+        for t in ["a", "b"] {
+            fake.tools.insert(t.into(), tool(t, vec![client.clone()]));
+        }
+        let mut d = def(vec![
+            step("a", &[], &[("client", "CHILL_FE")]),
+            step("b", &[], &[("client", "FP_BAU")]),
+        ]);
+        d.only = Some(crate::manifest::types::ClientScope {
+            clients: vec!["chill".into()],
+            repos: vec![],
+        });
+        let id = create_run(&conn, "pl", &d, &BTreeMap::new(), None).unwrap();
+        tick(&conn, &id, &mut fake).unwrap();
+        assert_eq!(status(&conn, &id, "a"), StepStatus::Running);
+        assert_eq!(status(&conn, &id, "b"), StepStatus::Failed);
+        let run = get_run(&conn, &id).unwrap().unwrap();
+        let b = run.steps.iter().find(|s| s.step_id == "b").unwrap();
+        assert_eq!(
+            b.reason.as_deref(),
+            Some("This pipeline is for chill: FP_BAU isn't one of its repos.")
+        );
+        assert_eq!(fake.started.len(), 1);
     }
 
     /// find → for each PR in {find.prs}: review → check → summary.

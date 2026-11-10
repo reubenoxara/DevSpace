@@ -11,6 +11,17 @@
       ],
       "default": null
     },
+    "for": {
+      "description": "The clients (every repo in each) and repos it's for, e.g.\n`{ \"clients\": [\"Chill\"] }`; every client when absent. Its start form\nlists only those, and a step on any other repo is refused.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ClientScope"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "forEach": {
       "description": "Boxes whose steps run once for each item of a list.",
       "type": "array",
@@ -41,6 +52,27 @@
     "name"
   ],
   "$defs": {
+    "ClientScope": {
+      "description": "The clients and repos an agent, pipeline or tool is for, by name as\nDevSpace's clients spell them (matched ignoring case). A client means\nevery repo in it; a repo means just that repo.",
+      "type": "object",
+      "properties": {
+        "clients": {
+          "description": "Clients, e.g. `Chill`: every repo in each.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "repos": {
+          "description": "Repos, e.g. `Fortnum_Web`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "Condition": {
       "type": "object",
       "properties": {

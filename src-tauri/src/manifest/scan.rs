@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use specta::Type;
 
-use super::types::Manifest;
+use super::types::{DefaultValue, Manifest, ParamType, Scalar};
 use super::validate;
 use crate::paths::{home_dir, tilde};
 use crate::workspaces::Workspace;
@@ -227,6 +227,11 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
         }
     }
 
+    let mut manifest = manifest;
+    if let Some(m) = manifest.as_mut() {
+        pick_only_repo(m, &client_options);
+    }
+
     Project {
         id: manifest
             .as_ref()
@@ -247,6 +252,25 @@ pub fn load_project(manifest_path: &Path, workspace_id: u32) -> Project {
         agent_variants,
         clients,
         client_options,
+    }
+}
+
+/// A tool marked `for` clients that leave just one repo picks it: its
+/// client param defaults to that repo, unless the manifest gives a default.
+fn pick_only_repo(m: &mut Manifest, options: &[crate::clients::ClientOption]) {
+    for tool in &mut m.tools {
+        let Some(only) = &tool.only else { continue };
+        let mut allowed = options
+            .iter()
+            .filter(|o| only.allows(&o.name, o.group.as_deref()));
+        let (Some(one), None) = (allowed.next(), allowed.next()) else {
+            continue;
+        };
+        for p in tool.params.iter_mut().chain(tool.env.iter_mut()) {
+            if p.kind == ParamType::Client && p.default.is_none() {
+                p.default = Some(DefaultValue::One(Scalar::Text(one.name.clone())));
+            }
+        }
     }
 }
 
@@ -318,6 +342,43 @@ pub fn scan_all(workspaces: &[Workspace]) -> Vec<Project> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_for_one_repo_picks_it() {
+        let mut m: Manifest = serde_json::from_value(serde_json::json!({
+            "id": "p", "name": "P",
+            "tools": [
+                { "id": "one", "name": "One", "kind": "agent", "command": ["x", "{client}"],
+                  "params": [{ "name": "client", "type": "client" }],
+                  "for": { "clients": ["chill"] } },
+                { "id": "two", "name": "Two", "kind": "agent", "command": ["x", "{client}"],
+                  "params": [{ "name": "client", "type": "client" }],
+                  "for": { "clients": ["Fortnum"] } },
+                { "id": "all", "name": "All", "kind": "agent", "command": ["x", "{client}"],
+                  "params": [{ "name": "client", "type": "client" }] }
+            ]
+        }))
+        .unwrap();
+        let option = |name: &str, group: &str| crate::clients::ClientOption {
+            name: name.into(),
+            group: Some(group.into()),
+        };
+        pick_only_repo(
+            &mut m,
+            &[
+                option("CHILL_FE", "Chill"),
+                option("FP_BAU", "Fortnum"),
+                option("FP_WEB", "Fortnum"),
+            ],
+        );
+        let default = |i: usize| m.tools[i].params[0].default.clone();
+        assert_eq!(
+            default(0),
+            Some(DefaultValue::One(Scalar::Text("CHILL_FE".into())))
+        );
+        assert_eq!(default(1), None);
+        assert_eq!(default(2), None);
+    }
 
     fn write(root: &Path, rel: &str, content: &str) {
         let path = root.join(rel);

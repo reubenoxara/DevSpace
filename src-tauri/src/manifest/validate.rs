@@ -126,6 +126,13 @@ fn validate_tool(m: &Manifest, tool: &Tool, at: &str, issues: &mut Vec<String>) 
         ));
     }
     crate::runs::concurrency::validate(tool, at, issues);
+    if let Some(p) = tool
+        .only
+        .as_ref()
+        .and_then(|s| s.problem(&format!("{at}.")))
+    {
+        issues.push(p);
+    }
 
     let mut names = HashSet::new();
     for (i, param) in tool.params.iter().enumerate() {

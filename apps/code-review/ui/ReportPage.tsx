@@ -47,6 +47,7 @@ import { isActive } from "@/features/runs/queries";
 import { useNow } from "@/features/runs/useNow";
 import { useAutosave } from "@/apps/kit/autosave";
 import { ClientPicker } from "@/apps/kit/ClientPicker";
+import { scopedProject } from "@/features/client-scope/scope";
 import { useCurrentApp } from "@/apps/kit/context";
 import {
   appTool,
@@ -1103,7 +1104,10 @@ function ChooseClient({
   onOpenChange: (open: boolean) => void;
   onChoose: (client: string) => void;
 }) {
-  const { project } = useTool(tool?.projectId, tool?.toolId);
+  const found = useTool(tool?.projectId, tool?.toolId);
+  // Only the repos the agent is for, when it's marked for some clients.
+  const project =
+    found.project && found.tool ? scopedProject(found.project, found.tool) : found.project;
   const [client, setClient] = useState("");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

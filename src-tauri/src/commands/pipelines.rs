@@ -253,7 +253,7 @@ pub fn pipeline_run_view(app: AppHandle, id: String) -> AppResult<PipelineRunVie
                     let clients = projects
                         .iter()
                         .find(|p| p.id == step.project_id)
-                        .map(|p| p.clients.clone())
+                        .map(|p| p.client_options.clone())
                         .unwrap_or_default();
                     match pipelines::run_inputs(step, t, &run.inputs, &fields).and_then(|i| {
                         crate::manifest::command::build(t, &clients, &i).map_err(|e| {

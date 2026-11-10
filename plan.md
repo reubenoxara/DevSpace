@@ -1255,6 +1255,38 @@ Tasks:
 - [x] Two pipelines to try it: review every open PR in a repo, and plan a refactor → create its tickets → for each ticket, pick it up
 - [x] Tests, and `AGENTS.md`'s Pipelines section
 
+### Phase 26: Agents and pipelines for a client
+
+> **Asked for by the user (2026-11-09); built 2026-11-09.** Not yet tried in the app.
+
+Some agents and pipelines only make sense for one client: a Figma review for the client whose designs live in Figma, a pipeline built around one client's Jira workflow. Today every agent and pipeline offers every repo, and nothing stops a run on the wrong one.
+
+Decided with the user (2026-11-09):
+
+- **A mark, `for`, in the file**: `"for": { "clients": ["Chill"], "repos": ["Fortnum_Web"] }` in `agent.json` and in a pipeline's file, committed with them. A client means all its repos; a repo narrows it to one repo. Either list may be empty. With no `for`, it's for every client, as today. A manifest's tool takes the same `for`, so a script built for one client (`chill-cms`) can say so too.
+- **It narrows the repo picker**: the Run form, a schedule and a pipeline's start form list only the repos it's for, and pick the repo when there's just one.
+- **It refuses other clients**: starting a run (from the window, the menu bar, a schedule or a pipeline step) on a repo it isn't for is refused with the reason, not just hidden: "This agent is for Chill: Fortnum_Web isn't one of its repos." A pipeline's own mark is checked when it starts, for the inputs its steps take as their client, and again by the coordinator for each step's client as the step starts. A repo outside DevSpace's clients (a tool's own client file) is only allowed when the mark names it as a repo.
+- **It filters the lists**: Agents, Pipelines and New schedule get a client filter (every client, or one), and a marked agent or pipeline shows its clients as a badge. Picking a client shows what's for it and what's for every client.
+- **Edited** in the agent's settings form and in the pipeline's editor ("For", every client or the clients and repos ticked). A name that's no longer in DevSpace's clients (renamed or deleted) is kept and flagged in the editor, and the agent can't run anywhere it doesn't name.
+
+Decisions while building (2026-11-09):
+
+- **The only repo is picked by the scan**: a marked tool whose `for` leaves one repo gets it as its client param's default, so the Run form, the menu bar and a new schedule start on it. A pipeline's start form and schedule pick it the same way.
+- **`build` takes the project's client options** (each repo with its client) instead of names, so the check needs no extra lookup and every caller gets it.
+- **A pipeline's `for` is checked twice**: at start for inputs its steps take whole as a client (`{inputs.client}`), every lane's value, so the form says why at once; and by the coordinator for each step's actual client, which covers clients from earlier steps' fields and box items.
+- **An empty `for`** is a problem ("name a client or a repo, or leave it out"); the editor writes nothing when nothing is ticked.
+- **Code review's pickers** are narrowed too, since its agent may be marked.
+- **Agents and Pipelines are grouped by client** (asked for by the user after trying it): what's for every client first, then a section per client in Settings › Clients' order, a repo-only mark under its client with the repo named, and names no longer in DevSpace's clients last. The badge on each row went: the section says who it's for.
+
+Tasks:
+
+- [x] `for` on manifest tools, `agent.json` and pipeline files, in the types and schemas, with validation of its names
+- [x] Refusing a run on a repo its tool isn't for (`manifest::command::build`, so the Run form's preview, schedules and the tray see it too), and a pipeline's mark at start and per step
+- [x] The repo pickers narrowed (Run form, schedules, a pipeline's start form and schedule), picking the only repo
+- [x] "For" in the agent settings form and the pipeline editor
+- [x] The client filter and badges on Agents, Pipelines and New schedule
+- [x] Tests, and `AGENTS.md`
+
 ### Later, maybe: running target code in a container sandbox
 
 Parked by the user (2026-11-06), so it is not a numbered phase. It is a lot to build and keep up: an image per client repo with its dependencies, and for WordPress also MySQL and licensed plugins. It also pays off only on occasional audits, and only for the few needs_validation items a local test can settle. The repo's own `docker-compose.yml` and the steps in `NEEDS-VALIDATION.md` already let the user check those by hand. Revisit if agents that edit code need to run the project's tests or the app against a real stack, such as jira-pickup checking a fix against WordPress and MySQL. The container would then pay off on every ticket, and security validation would come with it.

@@ -58,7 +58,8 @@ pub fn start(
                 "This tool's manifest has problems. Fix them on the Tools page first.".into(),
             )
         })?;
-    let built = command::build(tool, &project.clients, &inputs).map_err(AppError::InvalidInputs)?;
+    let built =
+        command::build(tool, &project.client_options, &inputs).map_err(AppError::InvalidInputs)?;
 
     let root = PathBuf::from(&project.dir);
     let cwd = root.join(tool.cwd.as_deref().unwrap_or("."));
