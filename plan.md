@@ -1349,6 +1349,9 @@ Decided with the user (2026-11-10):
 - **Hooks and MCP stay out by default**, as for runs: the marketplace's copy is built like a run's, with skills, sub-agents and commands only. A plugin's hooks, MCP and LSP servers can be let in per plugin, after the page lists exactly what they run. Skills-only repositories (no `plugin.json`, such as Jane Street's) get a minimal one, as a run's copy does.
 - **Plugins get their own sidebar page**, between Agents and Pipelines, since the library isn't only for agents any more. `/agents/<project>/plugins/…` links redirect.
 - **Your own Claude Code only**: the user's default config in `~/.claude`, never DevSpace's per-account `claude-config/` folders. Cloud and SSH sessions and claude.ai don't see it, and the page says so.
+- **A line per plugin when a session starts** (asked for by the user, 2026-11-10): "agent_skills (7c6715c) loaded from DevSpace". Claude Code shows nothing like it itself. The docs list no startup banner or status-line field for plugins, and nothing a hook can read says which plugins a session loaded; `/plugin`, `/skills` and the Code tab's `+` › Manage plugins show them only when asked. So DevSpace adds one fixed `SessionStart` hook to each marketplace copy it builds, which prints `{"systemMessage": "<name> (<short commit>) loaded from DevSpace"}` and nothing else. Because it's inside the plugin, the line appears only if Claude Code really loaded it. It's DevSpace's own `echo`, not the plugin's hooks, which stay out as above; runner agents' copies never get it.
+  - **Not yet confirmed**: the hooks reference says `systemMessage` is shown to the user on any platform and doesn't list `SessionStart` among the events that drop it, but doesn't say it shows at session start or in the desktop app. Tried first, before anything else in this phase.
+  - **If it doesn't show**: no hook. The page shows what `claude plugin list --json` reports beside each switch (installed, enabled, version), which confirms the install but not a given session.
 
 Proposal:
 
@@ -1362,7 +1365,8 @@ Not in this phase: project or local scope (only user scope), plugins for teammat
 
 Tasks:
 
-- [ ] Building the marketplace folder from the library: each pinned copy without hooks or MCP, a `plugin.json` for skills-only repositories, `marketplace.json`, `claude plugin validate`
+- [ ] Try the session-start line: a throwaway plugin whose only hook prints a `systemMessage`, installed with the CLI from a temporary marketplace, then a new session in a terminal and in the Code tab; note what each shows, uninstall it, and keep or drop the hook here
+- [ ] Building the marketplace folder from the library: each pinned copy without hooks or MCP (but with the session-start line, if kept), a `plugin.json` for skills-only repositories, `marketplace.json`, `claude plugin validate`
 - [ ] Install, uninstall, update and list through Claude Code's CLI (`plugins::claude_code`), with the login-shell `PATH`, parsing `--json`, and a fake `claude` in tests
 - [ ] Updating plugins that are on when a pin moves; asking before removing one that's on
 - [ ] Letting a plugin's hooks and MCP servers in, per plugin, after listing them
@@ -1372,6 +1376,7 @@ Tasks:
 **Done when:**
 
 - Switching on `agent_skills` makes "teach me X" start the Socratic tutor in a new Code tab session, and switching it off removes it.
+- A new session says which DevSpace plugins it loaded, with their commits (or, if Claude Code can't show it, the page shows what Claude Code has installed).
 - Accepting an update in DevSpace gives Claude Code the same commit.
 - DevSpace never writes to `~/.claude` itself, and a plugin's hooks never load in Claude Code unless let in.
 
@@ -1432,6 +1437,71 @@ Tasks:
 - Settings › Connectors' test read signs in to Google read-only.
 - A ticket that links a sheet gets its values before the run.
 - `sheet-status.js --dry-run` lists the Dev Status cells it would change, and the hourly schedule changes them.
+
+### Phase 30: Tickets from Sigrid
+
+> **Asked for by the user (2026-11-10); the agent and the pipeline written 2026-11-10. The next phase to finish**, ahead of Phases 27 and 28, which are still open. Not yet run: it needs a Sigrid token and a real read first.
+
+The user wants Sigrid's findings turned into Jira tickets the team can pick up, using the Jira and Sigrid connectors. Nearly all of it is there already: Sigrid's six reads (Phase 22), Jira's issue and search reads, and `create-tickets.js` with its preview and Continue (Phase 25). What's missing is an agent that turns findings into tickets worth having, and a pipeline that joins the two. No Rust change is expected.
+
+A raw finding isn't a ticket. Sigrid lists hundreds, some are false positives, many are the same fix, and "this unit is too long" tells nobody what to do. So the agent's job is to **confirm, group and cut down**, and the user sees every ticket before any is made.
+
+The agent, `agents/sigrid-triage` (read-only workspace, no ticket):
+
+- **Reads:** `sigridDependencies` and `sigridRatings` Before; `sigridSecurity`, `sigridReliability`, `sigridRefactoring`, `jiraSearch` and `jiraIssue` During (findings by path, so it reads them a folder at a time).
+- **Inputs:**
+  - `cover` (choice): `dependencies and security` (the default), `reliability`, `refactoring`, `everything`.
+  - `most` (text, default `10`): the most tickets to propose, 20 at the very most, which is `create-tickets.js`'s limit.
+  - `notes` (long text): anything for this run, e.g. "leave the legacy importer alone".
+- **For each finding it keeps**, it opens the code and says why it's real: the file and line, what could go wrong, and what to change. One it can't confirm is dropped and listed in the report with the reason, never ticketed.
+- **Grouping:** one ticket per fix, not per finding. A dependency with three vulnerabilities is one ticket ("Upgrade axios to 1.7.x"); the same injection pattern in four controllers is one ticket naming all four.
+- **Order:** vulnerable dependencies with a fixed version first, then security by severity, then reliability. Refactoring candidates only when asked for, at most three a run, and only in files changed in the last 90 days (`git log`), so nobody is asked to tidy code that's never touched.
+- **Not twice:** every ticket carries the label `sigrid` and a line in its description naming what it covers (`Sigrid: <repo>: <finding ids>` or `Sigrid: <repo>: <package>@<version>`). Before proposing, the agent searches Jira for `labels = sigrid` in **every** status, reads the likely matches and leaves out anything already named, so a ticket the team closed as Won't Do doesn't come back. `create-tickets.js`'s own check (an open ticket with the same summary) stays as the second guard.
+- **What it writes:** its report, and a tickets file beside it in `create-tickets.js`'s shape (`summary`, `description`, `type`, `labels`). The report's fields are `status`, `count`, `dropped` and `tickets_file`, the path the next steps take.
+- **A ticket's description:** what's wrong and where, why it matters, what to change, how to tell it's fixed (acceptance criteria), and the `Sigrid:` line. Plain British English, no mention of how it was written, never a secret.
+- **A repo without `SIGRID_SYSTEM`** (Funky Pigeon today) gets a report saying Sigrid isn't set up for it, with `count: 0`.
+
+The pipeline, `pipelines/tickets-from-sigrid.json` (**Tickets from Sigrid**, for Chill):
+
+1. **Triage** (`sigrid-triage`), gated for **review**: Approve, or Request changes ("drop the third, merge the two axios ones"), which resumes its session.
+2. **Preview tickets** (`pipeline-tools/preview-tickets`, `{triage.tickets_file}`), skipped when `{triage.count}` is 0, as Create tickets is.
+3. **Create tickets** (`pipeline-tools/create-tickets`), which waits for Continue with each ticket shown under **Before you continue**.
+
+Inputs: the repo, an optional epic, and the agent's `cover`, `most` and `notes`. Picking the tickets up isn't part of it: they go to the board for the team, and **Tickets from a plan** or **Pick up a ticket** takes any of them from there.
+
+Decided:
+
+- **No writes to Sigrid.** Marking a finding as ticketed (`PATCH /findings/…`) would need the connector to write, which it never does. Jira holds what's been ticketed.
+- **No new Jira fields.** Tickets get what `create-tickets.js` already sets (summary, description, type, labels, epic). Priority and components would be a change in `../Workflows`, left until the tickets show they need it.
+- **By hand first, then weekly.** A schedule comes only after a few runs by hand read well. A run still waiting for the user skips the next firing, so tickets never pile up unseen.
+- **Start narrow:** vulnerable dependencies and security findings on one Chill repo.
+
+Found while building (2026-11-10):
+
+- **The field is `tickets_file`, not `ticketsFile`**: a report's field names are lowercased when read, so a pipeline can't name one with a capital.
+- **The agent doesn't know the repo's Jira project**, and `jira_search` returns keys, summaries and statuses only. So it searches by the `sigrid` label across the client's Jira, then reads a likely match with `jira_issue` for its `Sigrid:` line, which names the repo so two repos on one Jira site don't hide each other's tickets. Fifty results a search at most: enough to start, and the per-ticket searches cover what the first misses.
+- **The tickets file is beside the report** (`reports/<name>.tickets.json`): a read-only agent may write outside its worktree with Write, as security-auditor does for its audits. Unlike jira-pickup's `prFile`, the path is the report's word, not the runner's; the guard is that Create tickets makes only what its preview showed.
+- **Each run overwrites the last tickets file** for that repo, since a run with no ticket is named after the repo. Create tickets refuses a file that changed since its preview.
+
+Depends on Phase 22's reads working against the real API, which hasn't happened yet (there was no token when they were built). That's the first task, and it may change how subsystem paths are filtered.
+
+Tasks:
+
+- [ ] The user: `SIGRID_TOKEN` in Settings › Connectors, and Sigrid connected on a Chill repo; then the test read, and one run of security-auditor to see real findings and dependencies come through. Fix what the real answers show (subsystem paths above all)
+- [x] `agents/sigrid-triage`: `agent.json`, `SKILL.md` (confirming, grouping, order, the `sigrid` label and `Sigrid:` line, the tickets file, the report's fields)
+- [ ] Check a read-only agent can write the tickets file beside its report and that the path in `tickets_file` is one `create-tickets.js` can read; if not, the smallest change that lets it (read in the code: it can, and the path is absolute; not yet seen in a real run)
+- [x] `pipelines/tickets-from-sigrid.json`, passing the test that checks committed pipelines against the manifests
+- [ ] A test set for Evaluate from one real run: findings the user marks as worth a ticket and not
+- [ ] Try it on one Chill repo with `create-tickets.js`'s preview only, then for real with three tickets
+- [ ] A weekly schedule, once the tickets read well
+- [x] `AGENTS.md`: the agent and the pipeline, where the others are named
+
+**Done when:**
+
+- Running **Tickets from Sigrid** on a Chill repo proposes at most `most` tickets, each naming the file, the fix and how to tell it's done, and the report lists what was dropped and why.
+- Nothing reaches Jira before Continue, and the tickets created match the preview.
+- A second run proposes none of the first run's tickets, including one closed as Won't Do.
+- A Funky Pigeon repo gets a report saying Sigrid isn't set up, and no tickets.
 
 ### Later, maybe: running target code in a container sandbox
 

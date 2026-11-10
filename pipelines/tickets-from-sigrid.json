@@ -1,0 +1,102 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Tickets from Sigrid",
+  "description": "Reads Sigrid's findings for a repo, confirms and groups them into proposed Jira tickets and waits for your review, then previews the tickets and creates them once you continue. Tickets already made from Sigrid, open or closed, aren't proposed again.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Repo",
+      "required": true
+    },
+    {
+      "name": "cover",
+      "label": "Cover (dependencies and security, reliability, refactoring or everything)",
+      "required": false
+    },
+    {
+      "name": "most",
+      "label": "Most tickets",
+      "required": false
+    },
+    {
+      "name": "notes",
+      "label": "Notes for the triage",
+      "required": false
+    },
+    {
+      "name": "epic",
+      "label": "Epic",
+      "required": false
+    }
+  ],
+  "for": {
+    "clients": [
+      "Chill"
+    ]
+  },
+  "steps": [
+    {
+      "id": "triage",
+      "projectId": "agents",
+      "toolId": "sigrid-triage",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "in_cover": "{inputs.cover}",
+        "in_most": "{inputs.most}",
+        "in_notes": "{inputs.notes}"
+      },
+      "gate": {
+        "manual": false,
+        "review": true,
+        "condition": null
+      }
+    },
+    {
+      "id": "preview-tickets",
+      "projectId": "pipeline-tools",
+      "toolId": "preview-tickets",
+      "after": [
+        "triage"
+      ],
+      "inputs": {
+        "client": "{inputs.client}",
+        "file": "{triage.tickets_file}",
+        "epic": "{inputs.epic}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": {
+          "step": "triage",
+          "field": "count",
+          "op": "isNot",
+          "value": "0"
+        }
+      }
+    },
+    {
+      "id": "create",
+      "projectId": "pipeline-tools",
+      "toolId": "create-tickets",
+      "after": [
+        "preview-tickets"
+      ],
+      "inputs": {
+        "client": "{inputs.client}",
+        "file": "{triage.tickets_file}",
+        "epic": "{inputs.epic}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": {
+          "step": "triage",
+          "field": "count",
+          "op": "isNot",
+          "value": "0"
+        }
+      }
+    }
+  ]
+}
