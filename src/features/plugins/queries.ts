@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ipc, type ClaudeChatPlugin, type ClaudeCodeStatus } from "@/lib/ipc";
+import { ipc, type ClaudeCodeStatus } from "@/lib/ipc";
 import { pluginKeys } from "@/features/agent-editor/queries";
 
 /** The library's plugins as the user's own Claude Code has them. */
@@ -34,24 +34,4 @@ export function useLetInPluginExtras(projectId: string) {
   return useClaudeCodeChange(projectId, (a: { name: string; letIn: boolean }) =>
     ipc.letInPluginExtras(projectId, a.name, a.letIn),
   );
-}
-
-/** The library's plugins as Claude chat gets them. */
-export function useClaudeChatPlugins(projectId: string | undefined) {
-  return useQuery({
-    queryKey: pluginKeys.claudeChat(projectId ?? ""),
-    queryFn: () => ipc.claudeChatPlugins(projectId!),
-    enabled: !!projectId,
-  });
-}
-
-export function useSetClaudeChatPlugin(projectId: string) {
-  const client = useQueryClient();
-  const key = pluginKeys.claudeChat(projectId);
-  return useMutation({
-    mutationFn: (a: { name: string; on: boolean }): Promise<ClaudeChatPlugin[]> =>
-      ipc.setClaudeChatPlugin(projectId, a.name, a.on),
-    onSuccess: (list) => client.setQueryData(key, list),
-    onError: () => void client.invalidateQueries({ queryKey: key }),
-  });
 }

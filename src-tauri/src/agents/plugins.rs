@@ -1646,22 +1646,6 @@ pub fn commit_from_version(version: &str) -> Option<String> {
     (short.len() >= 7 && short.chars().all(|c| c.is_ascii_hexdigit())).then(|| short.into())
 }
 
-/// A downloaded plugin's skills: each one's name and folder.
-pub fn skill_folders(store: &Path, pin: &Pin) -> Result<Vec<(String, PathBuf)>, String> {
-    let src = store_dir(store, pin);
-    if !src.is_dir() {
-        return Err(format!(
-            "Plugin `{}` isn't downloaded yet: download it on its page.",
-            pin.name
-        ));
-    }
-    Ok(skill_dirs(
-        &src,
-        &plugin_manifest(&src),
-        is_skills_repo(pin, &src),
-    ))
-}
-
 /// Where DevSpace's session-start hook lives in a copy it builds.
 const SESSION_HOOK_FILE: &str = "devspace/session-hook.json";
 

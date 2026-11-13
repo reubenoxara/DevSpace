@@ -292,15 +292,6 @@ export const commands = {
 	 *  updated.
 	 */
 	letInPluginExtras: (projectId: string, name: string, letIn: boolean) => typedError<ClaudeCodeStatus_Serialize, AppError>(__TAURI_INVOKE("let_in_plugin_extras", { projectId, name, letIn })),
-	/**  The library's plugins as Claude chat gets them: exported skills to upload. */
-	claudeChatPlugins: (projectId: string) => typedError<ClaudeChatPlugin_Serialize[], AppError>(__TAURI_INVOKE("claude_chat_plugins", { projectId })),
-	/**
-	 *  Switches a plugin on for Claude chat, exporting its skills as zips to
-	 *  upload to claude.ai, or off, deleting them. DevSpace never uploads.
-	 */
-	setClaudeChatPlugin: (projectId: string, name: string, on: boolean) => typedError<ClaudeChatPlugin_Serialize[], AppError>(__TAURI_INVOKE("set_claude_chat_plugin", { projectId, name, on })),
-	/**  Opens the folder of a plugin's exported skills in Finder. */
-	revealChatSkills: (projectId: string, name: string) => typedError<null, AppError>(__TAURI_INVOKE("reveal_chat_skills", { projectId, name })),
 	/**  Every schedule, one tool's when both ids are given, or one pipeline's. */
 	listSchedules: (projectId: string | null, toolId: string | null, pipelineId: string | null) => typedError<ScheduleView_Serialize[], AppError>(__TAURI_INVOKE("list_schedules", { projectId, toolId, pipelineId })),
 	/**
@@ -1404,42 +1395,6 @@ export type ChatEvent =
 /**  Why there's no answer. */
 { kind: "error"; message: string };
 
-/**  What was exported for a plugin, kept as `export.json` beside the zips. */
-export type ChatExport = ChatExport_Serialize | ChatExport_Deserialize;
-
-/**  What was exported for a plugin, kept as `export.json` beside the zips. */
-export type ChatExport_Deserialize = {
-	commit: string,
-	skills: ChatSkill_Deserialize[],
-};
-
-/**  What was exported for a plugin, kept as `export.json` beside the zips. */
-export type ChatExport_Serialize = {
-	commit: string,
-	skills: ChatSkill_Serialize[],
-};
-
-/**  One skill of a plugin, as chat would get it. */
-export type ChatSkill = ChatSkill_Serialize | ChatSkill_Deserialize;
-
-/**  One skill of a plugin, as chat would get it. */
-export type ChatSkill_Deserialize = {
-	name: string,
-	/**  Its zip's file name, when it was exported. */
-	file?: string | null,
-	/**  Why claude.ai would refuse it, so it wasn't exported. */
-	problem?: string | null,
-};
-
-/**  One skill of a plugin, as chat would get it. */
-export type ChatSkill_Serialize = {
-	name: string,
-	/**  Its zip's file name, when it was exported. */
-	file: string | null,
-	/**  Why claude.ai would refuse it, so it wasn't exported. */
-	problem: string | null,
-};
-
 /**  An account for Settings › Claude accounts: its token as a hint at most. */
 export type ClaudeAccount = ClaudeAccount_Serialize | ClaudeAccount_Deserialize;
 
@@ -1525,33 +1480,6 @@ export type ClaudeAccount_Serialize = {
 	/**  The file's version, for saving. */
 	version: string,
 	displayPath: string,
-};
-
-/**  One library plugin's chat side, for its page. */
-export type ClaudeChatPlugin = ClaudeChatPlugin_Serialize | ClaudeChatPlugin_Deserialize;
-
-/**  One library plugin's chat side, for its page. */
-export type ClaudeChatPlugin_Deserialize = {
-	name: string,
-	/**  Switched on for chat. */
-	on: boolean,
-	/**  The zips' folder, e.g. `~/Library/Application Support/DevSpace/chat-skills/kit`. */
-	folder: string,
-	export?: ChatExport_Deserialize | null,
-	/**  The last export that failed, e.g. after an update. */
-	error?: string | null,
-};
-
-/**  One library plugin's chat side, for its page. */
-export type ClaudeChatPlugin_Serialize = {
-	name: string,
-	/**  Switched on for chat. */
-	on: boolean,
-	/**  The zips' folder, e.g. `~/Library/Application Support/DevSpace/chat-skills/kit`. */
-	folder: string,
-	export: ChatExport_Serialize | null,
-	/**  The last export that failed, e.g. after an update. */
-	error: string | null,
 };
 
 /**  One library plugin as Claude Code has it. */

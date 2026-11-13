@@ -36,8 +36,8 @@ export function PluginsPage() {
       ) : (
         <div className="flex flex-col gap-10">
           <p className="max-w-3xl text-sm text-fg-muted">
-            Agents load the skills they tick, never a plugin's hooks or servers. <b>Code</b>{" "}
-            installs a plugin in your own Claude Code (the Code tab and{" "}
+            Agents load the skills they tick, never a plugin's hooks or servers.{" "}
+            <b>In Claude Code</b> installs a plugin in your own Claude Code (the Code tab and{" "}
             <code className="font-mono text-xs text-fg">claude</code> in a terminal) from new
             sessions, with Claude Code's own{" "}
             <code className="font-mono text-xs text-fg">claude plugin</code>, from DevSpace's
@@ -48,9 +48,7 @@ export function PluginsPage() {
                 in <span className="font-mono text-xs text-fg">{claude.data.marketplace}</span>
               </>
             )}
-            . Cloud and SSH sessions don't see them. <b>Chat</b> doesn't read Claude Code's plugins,
-            so for the Claude app's Chat and claude.ai DevSpace exports a plugin's skills as zips
-            for you to upload there.
+            . Cloud and SSH sessions, the Claude app's Chat and claude.ai don't see them.
           </p>
           {withAgents.map((project) => (
             <PluginsSection

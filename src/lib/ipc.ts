@@ -23,7 +23,6 @@ import {
   type PluginLibrary_Serialize,
   type ClaudeCodeStatus_Serialize,
   type ClaudeCodePlugin_Serialize,
-  type ClaudeChatPlugin_Serialize,
   type PluginExtras,
   type PluginItemView_Serialize,
   type ItemFile_Serialize,
@@ -374,13 +373,6 @@ export const ipc = {
   /** Lets a plugin's hooks and servers into the user's own Claude Code at its pinned commit. */
   letInPluginExtras: (projectId: string, name: string, letIn: boolean) =>
     unwrap(commands.letInPluginExtras(projectId, name, letIn)),
-  /** The library's plugins as Claude chat gets them: skills exported as zips to upload. */
-  claudeChatPlugins: (projectId: string) => unwrap(commands.claudeChatPlugins(projectId)),
-  /** Exports a plugin's skills for Claude chat, or deletes the export. Never uploads. */
-  setClaudeChatPlugin: (projectId: string, name: string, on: boolean) =>
-    unwrap(commands.setClaudeChatPlugin(projectId, name, on)),
-  revealChatSkills: (projectId: string, name: string) =>
-    unwrap(commands.revealChatSkills(projectId, name)),
 
   listSchedules: (filter: { projectId?: string; toolId?: string; pipelineId?: string } = {}) =>
     unwrap(
@@ -589,7 +581,6 @@ export type PluginInfo = PluginInfo_Serialize;
 export type ClaudeCodeStatus = ClaudeCodeStatus_Serialize;
 export type ClaudeCodePlugin = ClaudeCodePlugin_Serialize;
 export type { PluginExtras };
-export type ClaudeChatPlugin = ClaudeChatPlugin_Serialize;
 export type PluginItem = PluginItem_Serialize;
 export type { PluginScript, RefusedScript };
 export type SpottedRole = SpottedRole_Serialize;

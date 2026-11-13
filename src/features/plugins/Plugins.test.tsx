@@ -11,7 +11,7 @@ import {
 } from "@/test/fixtures";
 import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
-import type { ClaudeChatPlugin, ClaudeCodePlugin, PluginInfo } from "@/lib/ipc";
+import type { ClaudeCodePlugin, PluginInfo } from "@/lib/ipc";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"));
@@ -511,101 +511,5 @@ describe("Agent tab's plugins", () => {
     expect(screen.getByRole("article", { name: "check.cjs" })).toHaveTextContent(
       "console.log('ok');",
     );
-  });
-});
-
-const chatState = (p: Partial<ClaudeChatPlugin> = {}): ClaudeChatPlugin => ({
-  name: "kit",
-  on: false,
-  folder: "~/Library/Application Support/DevSpace/chat-skills/kit",
-  export: null,
-  error: null,
-  ...p,
-});
-
-describe("Plugins in Claude chat", () => {
-  it("exports a plugin's skills from the list, then shows what to upload", async () => {
-    const user = userEvent.setup();
-    const plugin = makePlugin();
-    ipc.pluginLibrary.mockResolvedValue(library([plugin]));
-    ipc.claudeChatPlugins.mockResolvedValue([chatState()]);
-    const exported = chatState({
-      on: true,
-      export: {
-        commit: plugin.commit,
-        skills: [
-          { name: "tdd", file: "tdd.zip", problem: null },
-          {
-            name: "babysit",
-            file: null,
-            problem: "It has no description, which claude.ai needs.",
-          },
-        ],
-      },
-    });
-    ipc.setClaudeChatPlugin.mockResolvedValue([exported]);
-    renderApp("/plugins");
-
-    const row = await screen.findByRole("group", { name: "Use in" });
-    expect(within(row).getByRole("switch", { name: "In Claude Code: kit" })).toBeInTheDocument();
-    const toggle = within(row).getByRole("switch", { name: "In Claude chat: kit" });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    await user.click(toggle);
-    await waitFor(() =>
-      expect(ipc.setClaudeChatPlugin).toHaveBeenCalledWith("agents", "kit", true),
-    );
-    await waitFor(() => expect(toggle).toBeChecked());
-
-    ipc.claudeChatPlugins.mockResolvedValue([exported]);
-    await user.click(screen.getByRole("link", { name: /kit/ }));
-    const section = await screen.findByRole("region", { name: "In Claude chat" });
-    expect(section).toHaveTextContent("1 skill exported at 0123456");
-    expect(within(section).getByRole("list", { name: "Exported skills" })).toHaveTextContent(
-      "tdd.zip",
-    );
-    expect(within(section).getByRole("list", { name: "Not exported" })).toHaveTextContent(
-      "babysit not exported: It has no description",
-    );
-    await user.click(within(section).getByRole("button", { name: "Show in Finder" }));
-    expect(ipc.revealChatSkills).toHaveBeenCalledWith("agents", "kit");
-    await user.click(within(section).getByRole("button", { name: "Open claude.ai's Skills" }));
-    expect(ipc.openUrl).toHaveBeenCalledWith("https://claude.ai/settings/capabilities");
-  });
-
-  it("offers to export again when the pin has moved, and says removing deletes the zips", async () => {
-    const user = userEvent.setup();
-    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
-    ipc.claudeChatPlugins.mockResolvedValue([
-      chatState({
-        on: true,
-        export: { commit: LATEST, skills: [{ name: "tdd", file: "tdd.zip", problem: null }] },
-      }),
-    ]);
-    ipc.setClaudeChatPlugin.mockResolvedValue([chatState({ on: true })]);
-    renderApp("/plugins/agents/kit");
-
-    const section = await screen.findByRole("region", { name: "In Claude chat" });
-    expect(await within(section).findByText(/the pin/)).toHaveTextContent(
-      "Exported at fedcba9; the pin is 0123456.",
-    );
-    await user.click(within(section).getByRole("button", { name: "Export again" }));
-    await waitFor(() =>
-      expect(ipc.setClaudeChatPlugin).toHaveBeenCalledWith("agents", "kit", true),
-    );
-
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    const dialog = await screen.findByRole("dialog", { name: "Remove kit?" });
-    expect(dialog).toHaveTextContent("remove its skills from claude.ai yourself");
-  });
-
-  it("can't export a plugin with no skills", async () => {
-    const plugin = makePlugin();
-    plugin.contents!.skills = [];
-    ipc.pluginLibrary.mockResolvedValue(library([plugin]));
-    ipc.claudeChatPlugins.mockResolvedValue([chatState()]);
-    renderApp("/plugins/agents/kit");
-    const section = await screen.findByRole("region", { name: "In Claude chat" });
-    expect(await within(section).findByText(/chat takes skills only/)).toBeInTheDocument();
-    expect(within(section).getByRole("switch")).toBeDisabled();
   });
 });

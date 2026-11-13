@@ -66,7 +66,6 @@ export const pluginKeys = {
   item: (projectId: string, name: string, id: string) =>
     ["plugins", projectId, "item", name, id] as const,
   claudeCode: (projectId: string) => ["plugins", projectId, "claudeCode"] as const,
-  claudeChat: (projectId: string) => ["plugins", projectId, "claudeChat"] as const,
 };
 
 /** One skill, sub-agent or command of a plugin, with its files. */
@@ -94,7 +93,6 @@ function useLibraryChange<A>(projectId: string, run: (args: A) => Promise<Plugin
       client.setQueryData(pluginKeys.library(projectId), library);
       // An update or removal changes what Claude Code has too.
       void client.invalidateQueries({ queryKey: pluginKeys.claudeCode(projectId) });
-      void client.invalidateQueries({ queryKey: pluginKeys.claudeChat(projectId) });
     },
   });
 }

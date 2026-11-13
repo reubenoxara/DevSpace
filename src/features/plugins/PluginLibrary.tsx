@@ -37,14 +37,12 @@ import {
 } from "@/features/agent-editor/queries";
 import { pluginItemPath } from "./pluginItem";
 import { ClaudeCodeSection, ClaudeCodeSwitch, HooksAndServers } from "./ClaudeCode";
-import { ClaudeChatSection, ClaudeChatSwitch } from "./Chat";
-import { useClaudeChatPlugins, useClaudeCodePlugins } from "./queries";
+import { useClaudeCodePlugins } from "./queries";
 
 /** A project's plugin library on the Plugins page, each with its In Claude Code switch. */
 export function PluginsSection({ project, titled }: { project: Project; titled: boolean }) {
   const library = usePluginLibrary(project.id);
   const claude = useClaudeCodePlugins(project.id);
-  const chat = useClaudeChatPlugins(project.id);
   const plugins = library.data?.plugins ?? [];
 
   return (
@@ -116,20 +114,12 @@ export function PluginsSection({ project, titled }: { project: Project; titled: 
                   )}
                 </div>
               </Link>
-              <div role="group" aria-label="Use in" className="flex shrink-0 items-center gap-4">
+              <div className="flex shrink-0 items-center">
                 <ClaudeCodeSwitch
                   projectId={project.id}
                   plugin={p}
                   status={claude.data}
                   loading={claude.isPending}
-                  label="Code"
-                />
-                <ClaudeChatSwitch
-                  projectId={project.id}
-                  plugin={p}
-                  state={chat.data?.find((c) => c.name === p.name)}
-                  loading={chat.isPending}
-                  label="Chat"
                 />
               </div>
             </li>
@@ -310,7 +300,6 @@ export function PluginPage() {
   const update = useUpdatePlugin(projectId);
   const remove = useRemovePlugin(projectId);
   const claude = useClaudeCodePlugins(projectId);
-  const chat = useClaudeChatPlugins(projectId);
   const [updating, setUpdating] = useState(false);
   const [removing, setRemoving] = useState(false);
   const plugin = library.data?.plugins.find((p) => p.name === name);
@@ -340,7 +329,6 @@ export function PluginPage() {
 
   const itemAt = (id: string) => pluginItemPath(projectId, plugin.name, id);
   const inClaudeCode = claude.data?.plugins.find((p) => p.name === plugin.name);
-  const inChat = chat.data?.find((p) => p.name === plugin.name);
   const failed = (what: string) => (err: Error) =>
     toast(what, { description: err.message, variant: "error" });
 
@@ -396,12 +384,6 @@ export function PluginPage() {
           status={claude.data}
           loading={claude.isPending}
         />
-        <ClaudeChatSection
-          projectId={projectId}
-          plugin={plugin}
-          state={inChat}
-          loading={chat.isPending}
-        />
 
         {!plugin.downloaded ? (
           <div
@@ -450,7 +432,7 @@ export function PluginPage() {
             <DialogDescription>
               {!check.data || check.data.latest === check.data.current
                 ? `It's pinned to the latest commit of ${plugin.repo}.`
-                : `${plural(check.data.commits, "commit", "commits")} changed the plugin since ${short(check.data.current)}. Agents use the new version from their next run${inClaudeCode?.on ? ", and Claude Code gets it for new sessions" : ""}${inChat?.on ? ". Its skills are exported again for chat: upload them to claude.ai again" : ""}.`}
+                : `${plural(check.data.commits, "commit", "commits")} changed the plugin since ${short(check.data.current)}. Agents use the new version from their next run${inClaudeCode?.on ? ", and Claude Code gets it for new sessions" : ""}.`}
             </DialogDescription>
           </DialogHeader>
           {check.data && check.data.latest !== check.data.current && (
@@ -506,8 +488,6 @@ export function PluginPage() {
               unticked in their Plugins.
               {inClaudeCode?.on &&
                 " It's on in your own Claude Code, so DevSpace uninstalls it there first."}
-              {inChat?.on &&
-                " Its zips for chat are deleted; remove its skills from claude.ai yourself."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

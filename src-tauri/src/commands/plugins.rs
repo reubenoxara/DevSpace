@@ -11,7 +11,6 @@ use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager};
 
-use crate::agents::chat_skills::{self, CHAT_KEY, ClaudeChatPlugin};
 use crate::agents::claude_code::{
     self, ClaudeCodeState, ClaudeCodeStatus, Cli, LET_IN_KEY, Marketplace,
 };
@@ -159,10 +158,6 @@ pub async fn update_plugin(
         let result = claude_code::switch_on(&cli, &market(&app), &store(&app), &pin, let_in);
         state.record(&name, &result);
     }
-    if chat_map(&app)?.contains_key(&name) {
-        let result = export_for_chat(&app, &pin);
-        state.record(&chat_error_key(&name), &result);
-    }
     library(&app, &project_id, &root)
 }
 
@@ -186,8 +181,6 @@ pub async fn remove_plugin(
         })?;
         state.record(&name, &Ok::<(), String>(()));
     }
-    set_chat_entry(&app, &name, None)?;
-    chat_skills::remove(&chat_root(&app), &name)?;
     plugins::remove(&root, &name)?;
     library(&app, &project_id, &root)
 }
@@ -408,121 +401,4 @@ pub async fn plugin_item(
         scripts,
         used_by,
     })
-}
-
-fn chat_root(app: &AppHandle) -> PathBuf {
-    app.state::<AppPaths>()
-        .data_dir
-        .join(chat_skills::EXPORT_DIR)
-}
-
-fn chat_error_key(name: &str) -> String {
-    format!("chat:{name}")
-}
-
-/// The plugins switched on for Claude chat, with the commit each was exported at.
-fn chat_map(app: &AppHandle) -> AppResult<BTreeMap<String, String>> {
-    let db = app.state::<Db>();
-    let conn = db.lock()?;
-    Ok(crate::settings::get(&conn, CHAT_KEY)?.unwrap_or_default())
-}
-
-fn set_chat_entry(app: &AppHandle, name: &str, commit: Option<&str>) -> AppResult<()> {
-    let db = app.state::<Db>();
-    let conn = db.lock()?;
-    let mut map: BTreeMap<String, String> =
-        crate::settings::get(&conn, CHAT_KEY)?.unwrap_or_default();
-    let changed = match commit {
-        Some(c) => map.insert(name.to_string(), c.to_string()).as_deref() != Some(c),
-        None => map.remove(name).is_some(),
-    };
-    if changed {
-        crate::settings::set(&conn, CHAT_KEY, &map)?;
-    }
-    Ok(())
-}
-
-/// Exports a plugin's skills as zips and notes the commit.
-fn export_for_chat(app: &AppHandle, pin: &plugins::Pin) -> Result<(), String> {
-    chat_skills::export(&store(app), pin, &chat_root(app))?;
-    set_chat_entry(app, &pin.name, Some(&pin.commit)).map_err(|e| e.to_string())
-}
-
-fn chat_status(app: &AppHandle, root: &Path) -> AppResult<Vec<ClaudeChatPlugin>> {
-    let on = chat_map(app)?;
-    let dir = chat_root(app);
-    let errors = app.state::<ClaudeCodeState>().errors();
-    Ok(plugins::read_pins(root)?
-        .into_iter()
-        .map(|pin| ClaudeChatPlugin {
-            on: on.contains_key(&pin.name),
-            folder: crate::paths::tilde(&chat_skills::folder(&dir, &pin.name)),
-            export: on
-                .contains_key(&pin.name)
-                .then(|| chat_skills::read(&dir, &pin.name))
-                .flatten(),
-            error: errors.get(&chat_error_key(&pin.name)).cloned(),
-            name: pin.name,
-        })
-        .collect())
-}
-
-/// The library's plugins as Claude chat gets them: exported skills to upload.
-#[tauri::command]
-#[specta::specta]
-pub async fn claude_chat_plugins(
-    app: AppHandle,
-    project_id: String,
-) -> AppResult<Vec<ClaudeChatPlugin>> {
-    let root = root(&app, &project_id)?;
-    chat_status(&app, &root)
-}
-
-/// Switches a plugin on for Claude chat, exporting its skills as zips to
-/// upload to claude.ai, or off, deleting them. DevSpace never uploads.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_claude_chat_plugin(
-    app: AppHandle,
-    project_id: String,
-    name: String,
-    on: bool,
-) -> AppResult<Vec<ClaudeChatPlugin>> {
-    blocking(app, move |app| {
-        let root = root(app, &project_id)?;
-        let pin = plugins::read_pins(&root)?
-            .into_iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| AppError::NotFound(format!("No plugin {name} in the library.")))?;
-        let result = if on {
-            export_for_chat(app, &pin)
-        } else {
-            chat_skills::remove(&chat_root(app), &name)
-                .map_err(|e| e.to_string())
-                .and_then(|()| set_chat_entry(app, &name, None).map_err(|e| e.to_string()))
-        };
-        app.state::<ClaudeCodeState>()
-            .record(&chat_error_key(&name), &result);
-        result.map_err(AppError::Invalid)?;
-        chat_status(app, &root)
-    })
-    .await
-}
-
-/// Opens the folder of a plugin's exported skills in Finder.
-#[tauri::command]
-#[specta::specta]
-pub async fn reveal_chat_skills(app: AppHandle, project_id: String, name: String) -> AppResult<()> {
-    let root = root(&app, &project_id)?;
-    if !chat_map(&app)?.contains_key(&name)
-        || !plugins::read_pins(&root)?.iter().any(|p| p.name == name)
-    {
-        return Err(AppError::NotFound(format!(
-            "{name} isn't exported for chat."
-        )));
-    }
-    std::process::Command::new("/usr/bin/open")
-        .arg(chat_skills::folder(&chat_root(&app), &name))
-        .spawn()?;
-    Ok(())
 }

@@ -16,7 +16,6 @@ import type {
   FoundPlugins,
   PluginLibrary,
   ClaudeCodeStatus,
-  ClaudeChatPlugin,
   PluginItemView,
   PluginUpdate,
   RunRefusals,
@@ -281,10 +280,6 @@ export const ipc = {
     vi.fn<(projectId: string, name: string, on: boolean) => Promise<ClaudeCodeStatus>>(),
   letInPluginExtras:
     vi.fn<(projectId: string, name: string, letIn: boolean) => Promise<ClaudeCodeStatus>>(),
-  claudeChatPlugins: vi.fn<(projectId: string) => Promise<ClaudeChatPlugin[]>>(),
-  setClaudeChatPlugin:
-    vi.fn<(projectId: string, name: string, on: boolean) => Promise<ClaudeChatPlugin[]>>(),
-  revealChatSkills: vi.fn<(projectId: string, name: string) => Promise<null>>(),
   listSchedules:
     vi.fn<
       (filter?: {
@@ -547,9 +542,6 @@ export function resetIpc() {
   });
   ipc.setClaudeCodePlugin.mockReset();
   ipc.letInPluginExtras.mockReset();
-  ipc.claudeChatPlugins.mockReset().mockResolvedValue([]);
-  ipc.setClaudeChatPlugin.mockReset();
-  ipc.revealChatSkills.mockReset().mockResolvedValue(null);
   ipc.listSchedules.mockReset().mockResolvedValue([]);
   ipc.saveSchedule.mockReset();
   ipc.setScheduleEnabled.mockReset();
