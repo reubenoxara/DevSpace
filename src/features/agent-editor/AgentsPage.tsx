@@ -9,7 +9,6 @@ import type { Project } from "@/lib/ipc";
 import { useProjects } from "@/lib/queries";
 import { canAddAgents } from "./model";
 import { NewAgentButton } from "./NewAgentDialog";
-import { PluginsSection } from "./PluginLibrary";
 import { ToolsSection } from "./ToolLibrary";
 import { ConnectorsSection } from "./ConnectorLibrary";
 import { ClientFilter } from "@/features/client-scope/ClientScope";
@@ -76,7 +75,6 @@ export function AgentsPage() {
               />
               {!project.errors.length && <ToolsSection project={project} />}
               {!project.errors.length && <ConnectorsSection project={project} />}
-              {!project.errors.length && <PluginsSection project={project} />}
             </div>
           ))}
         </div>

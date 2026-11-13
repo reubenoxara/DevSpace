@@ -130,6 +130,12 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::plugins::update_plugin,
             commands::plugins::remove_plugin,
             commands::plugins::plugin_item,
+            commands::plugins::claude_code_plugins,
+            commands::plugins::set_claude_code_plugin,
+            commands::plugins::let_in_plugin_extras,
+            commands::plugins::claude_chat_plugins,
+            commands::plugins::set_claude_chat_plugin,
+            commands::plugins::reveal_chat_skills,
             commands::schedules::list_schedules,
             commands::schedules::save_schedule,
             commands::schedules::set_schedule_enabled,
@@ -296,6 +302,7 @@ pub fn run() {
             app.manage(runs::launch::Streams::default());
             app.manage(agentlogs::sessions::AgentLogs::default());
             app.manage(apps::chat::Chats::default());
+            app.manage(agents::claude_code::ClaudeCodeState::default());
             commands::watch_workspaces(app.handle())?;
             app.manage(commands::app::PendingNavigation::default());
 

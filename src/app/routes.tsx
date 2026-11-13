@@ -9,8 +9,9 @@ import { appRoutes } from "@/apps/kit/registry";
 import { ToolsPage } from "@/features/tools/ToolsPage";
 import { AgentCrumb, ToolCrumb, ToolPage } from "@/features/tools/ToolPage";
 import { AgentsPage } from "@/features/agent-editor/AgentsPage";
-import { PluginCrumb, PluginPage } from "@/features/agent-editor/PluginLibrary";
-import { PluginItemCrumb, PluginItemPage } from "@/features/agent-editor/PluginItemPage";
+import { PluginCrumb, PluginPage } from "@/features/plugins/PluginLibrary";
+import { PluginItemCrumb, PluginItemPage } from "@/features/plugins/PluginItemPage";
+import { OldPluginLink, PluginsPage } from "@/features/plugins/PluginsPage";
 import { CustomToolCrumb, CustomToolPage } from "@/features/agent-editor/ToolLibrary";
 import { EvaluationCrumb, EvaluationPage } from "@/features/agent-editor/Evaluate";
 import { PipelinesPage } from "@/features/pipelines/PipelinesPage";
@@ -65,8 +66,19 @@ export const routes: RouteObject[] = [
             element: <CustomToolPage />,
             handle: { crumb: CustomToolCrumb },
           },
+          // Plugins moved to a page of their own (Phase 28).
+          { path: ":projectId/plugins/:name/*", element: <OldPluginLink /> },
+          // The same page as a tool's, with the Agent tab.
+          { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: AgentCrumb } },
+        ],
+      },
+      {
+        path: "plugins",
+        handle: { crumb: "Plugins" },
+        children: [
+          { index: true, element: <PluginsPage /> },
           {
-            path: ":projectId/plugins/:name",
+            path: ":projectId/:name",
             handle: { crumb: PluginCrumb },
             children: [
               { index: true, element: <PluginPage /> },
@@ -77,8 +89,6 @@ export const routes: RouteObject[] = [
               },
             ],
           },
-          // The same page as a tool's, with the Agent tab.
-          { path: ":projectId/:toolId", element: <ToolPage />, handle: { crumb: AgentCrumb } },
         ],
       },
       {

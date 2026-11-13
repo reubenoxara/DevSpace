@@ -9,6 +9,8 @@
 //! Runs, stoppable, schedulable, notified, with its output masked.
 
 pub mod allow;
+pub mod chat_skills;
+pub mod claude_code;
 pub mod connect;
 pub mod connectors;
 pub mod edit;

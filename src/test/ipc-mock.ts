@@ -15,6 +15,8 @@ import type {
   AgentTemplate,
   FoundPlugins,
   PluginLibrary,
+  ClaudeCodeStatus,
+  ClaudeChatPlugin,
   PluginItemView,
   PluginUpdate,
   RunRefusals,
@@ -274,6 +276,15 @@ export const ipc = {
   updatePlugin:
     vi.fn<(projectId: string, name: string, commit: string) => Promise<PluginLibrary>>(),
   removePlugin: vi.fn<(projectId: string, name: string) => Promise<PluginLibrary>>(),
+  claudeCodePlugins: vi.fn<(projectId: string) => Promise<ClaudeCodeStatus>>(),
+  setClaudeCodePlugin:
+    vi.fn<(projectId: string, name: string, on: boolean) => Promise<ClaudeCodeStatus>>(),
+  letInPluginExtras:
+    vi.fn<(projectId: string, name: string, letIn: boolean) => Promise<ClaudeCodeStatus>>(),
+  claudeChatPlugins: vi.fn<(projectId: string) => Promise<ClaudeChatPlugin[]>>(),
+  setClaudeChatPlugin:
+    vi.fn<(projectId: string, name: string, on: boolean) => Promise<ClaudeChatPlugin[]>>(),
+  revealChatSkills: vi.fn<(projectId: string, name: string) => Promise<null>>(),
   listSchedules:
     vi.fn<
       (filter?: {
@@ -529,6 +540,16 @@ export function resetIpc() {
   ipc.checkPluginUpdate.mockReset();
   ipc.updatePlugin.mockReset();
   ipc.removePlugin.mockReset();
+  ipc.claudeCodePlugins.mockReset().mockResolvedValue({
+    problem: null,
+    marketplace: "~/Library/Application Support/DevSpace/marketplace",
+    plugins: [],
+  });
+  ipc.setClaudeCodePlugin.mockReset();
+  ipc.letInPluginExtras.mockReset();
+  ipc.claudeChatPlugins.mockReset().mockResolvedValue([]);
+  ipc.setClaudeChatPlugin.mockReset();
+  ipc.revealChatSkills.mockReset().mockResolvedValue(null);
   ipc.listSchedules.mockReset().mockResolvedValue([]);
   ipc.saveSchedule.mockReset();
   ipc.setScheduleEnabled.mockReset();

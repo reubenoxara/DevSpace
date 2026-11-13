@@ -1,0 +1,85 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Batch review PRs",
+  "description": "Reviews every open PR by an author in a Chill repo with code-review, all at once within your limits on agent runs, then sums the reports up in one: grouped by verdict, each with its must-fix points and questions for you, so you open only the ones that need you in the Code review App. PRs reviewed before get a follow-up of the new commits only. Nothing is posted. If a review fails, Retry or Skip it for the summary to run.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Repo",
+      "required": true
+    },
+    {
+      "name": "author",
+      "label": "Author",
+      "required": true
+    }
+  ],
+  "for": {
+    "clients": [
+      "Chill"
+    ]
+  },
+  "forEach": [
+    {
+      "id": "each-pr",
+      "after": [
+        "find"
+      ],
+      "items": "{find.prs}",
+      "oneAtATime": false,
+      "carryOn": false,
+      "max": 20
+    }
+  ],
+  "steps": [
+    {
+      "id": "find",
+      "projectId": "pipeline-tools",
+      "toolId": "list-prs",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "author": "{inputs.author}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "review",
+      "projectId": "agents",
+      "toolId": "code-review",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "target": "{each-pr.item}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      },
+      "in": "each-pr"
+    },
+    {
+      "id": "summary",
+      "projectId": "pipeline-tools",
+      "toolId": "summarise-reviews",
+      "after": [
+        "each-pr"
+      ],
+      "inputs": {
+        "repo": "{find.repo}",
+        "prs": "{find.prs}",
+        "reports": "../../DevSpace/agents/code-review/out/reports"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      }
+    }
+  ]
+}

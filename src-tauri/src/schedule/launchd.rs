@@ -139,28 +139,11 @@ impl Agents {
         self.logs_dir.join(format!("{id}.log"))
     }
 
-    /// The binary a schedule's agent runs. An installed DevSpace.app (in an
-    /// Applications folder) always runs its schedules, taking them from a dev
-    /// build. Any other binary (the dev build, a bundle elsewhere) keeps the
-    /// one the plist already names while that file exists, so it never takes
-    /// schedules from the installed app.
-    pub fn exe_for(&self, id: &str) -> PathBuf {
-        if is_installed_app(&self.exe) {
-            return self.exe.clone();
-        }
-        fs::read_to_string(self.plist_path(id))
-            .ok()
-            .and_then(|text| {
-                let after = text.split("<key>ProgramArguments</key>").nth(1)?;
-                let first = after.split("<string>").nth(1)?.split("</string>").next()?;
-                Some(PathBuf::from(unescape(first)))
-            })
-            .filter(|exe| exe.exists())
-            .unwrap_or_else(|| self.exe.clone())
-    }
-
+    /// A schedule's agent runs the binary that wrote it, so whichever DevSpace
+    /// started last (the dev build or the installed app) owns every schedule:
+    /// start-up repair rewrites any plist that names another binary.
     pub fn plist(&self, schedule: &Schedule, env: &PlistEnv) -> String {
-        self.plist_for(schedule, env, &self.exe_for(&schedule.id))
+        self.plist_for(schedule, env, &self.exe)
     }
 
     fn plist_for(&self, schedule: &Schedule, env: &PlistEnv, exe: &Path) -> String {
@@ -343,14 +326,6 @@ fn calendar(shape: &Shape) -> Vec<Vec<(&'static str, u32)>> {
             days.into_iter().map(|d| on(d, *hour, *minute)).collect()
         }
     }
-}
-
-fn unescape(text: &str) -> String {
-    text.replace("&apos;", "'")
-        .replace("&quot;", "\"")
-        .replace("&gt;", ">")
-        .replace("&lt;", "<")
-        .replace("&amp;", "&")
 }
 
 fn escape(text: &str) -> String {
@@ -576,33 +551,15 @@ pub(crate) mod tests {
             RepairReport::default()
         );
 
-        // A binary that still exists keeps its schedules: another DevSpace
-        // starting doesn't take them.
-        let kept = dir.path().join("DevSpace-kept");
-        fs::write(&kept, "").unwrap();
-        let first = Agents {
-            exe: kept.clone(),
+        // Whichever DevSpace started last owns the schedules: the installed
+        // app takes them from a dev build that still exists...
+        let dev = dir.path().join("DevSpace-dev");
+        fs::write(&dev, "").unwrap();
+        let dev_build = Agents {
+            exe: dev.clone(),
             ..agents(dir.path(), &fake)
         };
-        first.apply(&on, &env()).unwrap();
-        assert_eq!(moved.exe_for("on"), kept);
-        assert_eq!(moved.state(&on, &env()), AgentState::Loaded);
-        assert!(
-            moved
-                .repair(std::slice::from_ref(&on), &env())
-                .installed
-                .is_empty()
-        );
-        fs::remove_file(&kept).unwrap();
-        assert_eq!(
-            moved.repair(std::slice::from_ref(&on), &env()).installed,
-            ["on"]
-        );
-        assert_eq!(moved.exe_for("on"), PathBuf::from("/elsewhere/DevSpace"));
-
-        // An installed app takes schedules even from a binary that exists.
-        fs::write(&kept, "").unwrap();
-        first.apply(&on, &env()).unwrap();
+        dev_build.apply(&on, &env()).unwrap();
         let installed = Agents {
             exe: PathBuf::from("/Applications/DevSpace.app/Contents/MacOS/DevSpace"),
             ..agents(dir.path(), &fake)
@@ -614,10 +571,28 @@ pub(crate) mod tests {
                 .installed,
             ["on"]
         );
-        // ...and the dev build doesn't take them back (the installed path is
-        // missing on this test machine, so check the rule, not the file).
+        assert!(
+            fs::read_to_string(a.plist_path("on"))
+                .unwrap()
+                .contains("/Applications/DevSpace.app/")
+        );
+
+        // ...and the dev build takes them back, though the installed app's
+        // binary is still there.
+        assert_eq!(dev_build.state(&on, &env()), AgentState::NeedsRepair);
+        assert_eq!(
+            dev_build
+                .repair(std::slice::from_ref(&on), &env())
+                .installed,
+            ["on"]
+        );
+        assert!(
+            fs::read_to_string(a.plist_path("on"))
+                .unwrap()
+                .contains(&*dev.to_string_lossy())
+        );
         assert!(is_installed_app(&installed.exe));
-        assert!(!is_installed_app(&kept));
+        assert!(!is_installed_app(&dev));
         assert!(!is_installed_app(Path::new("/Applications/devspace")));
 
         a.remove("on").unwrap();

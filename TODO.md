@@ -23,3 +23,4 @@ this file is for human reference only
 - dismiss homepage notificiations
 - how do i build an app when when using the installed app? can i still access the libraries? do i need an sdk?
 - how are depedencies like gh handled? do i have to prompt user to install them?
+- when code review says approve i need a way to flat approve it

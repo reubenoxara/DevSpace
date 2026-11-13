@@ -11,6 +11,7 @@ import {
   addBox,
   boxItems,
   clientChoices,
+  inputHints,
   onlyChoices,
   layoutCanvas,
   layoutSteps,
@@ -695,6 +696,42 @@ describe("pipeline model", () => {
     expect(clientChoices(d, [jiraPickup, agents])).toEqual({ client: ["fp_bau"] });
     // A step whose project isn't found doesn't narrow it.
     expect(clientChoices(d, [agents])).toEqual({ client: ["fp_bau", "ACME"] });
+  });
+
+  it("explains an input from the step param it's the whole value of", () => {
+    const d = def();
+    d.inputs.push({ name: "cover", label: "Cover", required: false });
+    d.steps[0].inputs.in_cover = "{inputs.cover}";
+    // Part of a value, not the whole of it: no hint.
+    d.inputs.push({ name: "notes", label: "Notes", required: false });
+    d.steps[0].inputs.in_notes = "For {inputs.notes}";
+    const [jiraPickup, agents] = projects();
+    agents.manifest?.tools[0].params.push(
+      makeParam({
+        name: "in_cover",
+        type: "enum",
+        label: "Cover",
+        description: "What to look at.",
+        options: ["security", "everything"],
+        default: "security",
+      }),
+      makeParam({ name: "in_notes", type: "string", label: "Notes", description: "Anything." }),
+    );
+    agents.manifest!.tools[0].params[1].description = "The Jira ticket to work on.";
+    expect(inputHints(d, [jiraPickup, agents])).toEqual({
+      ticket: {
+        description: "The Jira ticket to work on.",
+        options: [],
+        fallback: null,
+        placeholder: null,
+      },
+      cover: {
+        description: "What to look at.",
+        options: ["security", "everything"],
+        fallback: "security",
+        placeholder: null,
+      },
+    });
   });
 
   it("offers only the repos a pipeline marked for a client is for, and picks the only one", () => {

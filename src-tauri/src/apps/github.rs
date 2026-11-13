@@ -134,7 +134,7 @@ impl Gh {
 
 /// Runs a command with nothing on its stdin, reading its output, and kills
 /// it after `timeout`.
-fn output_within(cmd: &mut Command, timeout: Duration) -> io::Result<Option<Output>> {
+pub(crate) fn output_within(cmd: &mut Command, timeout: Duration) -> io::Result<Option<Output>> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -122,6 +122,20 @@ pub struct PluginContents {
     pub scripts: Vec<PluginScript>,
     /// What the plugin has that never loads: hooks, MCP servers…
     pub not_loaded: Vec<String>,
+    /// What its hooks and servers run, listed before they're let into the
+    /// user's own Claude Code.
+    pub extras: PluginExtras,
+}
+
+/// What a plugin runs besides its skills, sub-agents and commands: its hooks'
+/// commands and its MCP and LSP servers, each as one line (`SessionStart:
+/// bash ${CLAUDE_PLUGIN_ROOT}/start.sh`, `figma: https://mcp.figma.com/mcp`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginExtras {
+    pub hooks: Vec<String>,
+    pub mcp_servers: Vec<String>,
+    pub lsp_servers: Vec<String>,
 }
 
 /// A script in a skill's folder, e.g. the security-audit skill's
@@ -1082,7 +1096,7 @@ fn md_files(dir: &Path, default: &str, manifest: &Value, field: &str) -> Vec<(St
 }
 
 /// A field (`description`, `name`) from a Markdown file's front matter.
-fn front_matter(text: &str, key: &str) -> Option<String> {
+pub(crate) fn front_matter(text: &str, key: &str) -> Option<String> {
     let rest = text.strip_prefix("---")?;
     let end = rest.find("\n---")?;
     let prefix = format!("{key}:");
@@ -1483,6 +1497,7 @@ pub fn contents(dir: &Path, skills_repo: bool) -> PluginContents {
             .map(|(n, f)| item("commands", n, f))
             .collect(),
         not_loaded,
+        extras: extras(dir, &manifest),
     }
     .with_plugin_roles()
 }
@@ -1511,8 +1526,247 @@ impl PluginContents {
     }
 }
 
+/// A manifest field as JSON values: inline objects as they are, and the files
+/// it names (inside `dir` only, real files only) read.
+fn manifest_values(dir: &Path, field: &Value) -> Vec<Value> {
+    let read = |s: &str| {
+        let s = s.trim_start_matches("./");
+        if !is_inner_path(s) || !is_real_file(&dir.join(s)) {
+            return None;
+        }
+        fs::read_to_string(dir.join(s))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+    };
+    match field {
+        Value::String(s) => read(s).into_iter().collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|v| match v {
+                Value::String(s) => read(s),
+                Value::Object(_) => Some(v.clone()),
+                _ => None,
+            })
+            .collect(),
+        Value::Object(_) => vec![field.clone()],
+        _ => Vec::new(),
+    }
+}
+
+/// A server's command line or URL.
+fn server_line(name: &str, server: &Value) -> String {
+    if let Some(url) = server["url"].as_str() {
+        return format!("{name}: {url}");
+    }
+    let mut line = server["command"].as_str().unwrap_or("?").to_string();
+    for arg in server["args"].as_array().into_iter().flatten() {
+        if let Some(a) = arg.as_str() {
+            line.push(' ');
+            line.push_str(a);
+        }
+    }
+    format!("{name}: {line}")
+}
+
+/// What a plugin's hooks and servers run, from its default files and its
+/// manifest's fields.
+fn extras(dir: &Path, manifest: &Value) -> PluginExtras {
+    let mut out = PluginExtras::default();
+    let mut hook_files = Vec::new();
+    if is_real_file(&dir.join("hooks/hooks.json")) {
+        hook_files.extend(manifest_values(dir, &json!("hooks/hooks.json")));
+    }
+    // The manifest may name the default file again; it's listed once.
+    for v in manifest_values(dir, &manifest["hooks"]) {
+        if !hook_files.contains(&v) {
+            hook_files.push(v);
+        }
+    }
+    for file in &hook_files {
+        let events = if file["hooks"].is_object() {
+            &file["hooks"]
+        } else {
+            file
+        };
+        for (event, groups) in events.as_object().into_iter().flatten() {
+            for group in groups.as_array().into_iter().flatten() {
+                let matcher = group["matcher"]
+                    .as_str()
+                    .filter(|m| !m.is_empty() && *m != "*")
+                    .map(|m| format!(" ({m})"))
+                    .unwrap_or_default();
+                for hook in group["hooks"].as_array().into_iter().flatten() {
+                    let what = match hook["type"].as_str().unwrap_or("command") {
+                        "command" => hook["command"].as_str().unwrap_or("?").to_string(),
+                        "http" => hook["url"].as_str().unwrap_or("?").to_string(),
+                        kind => format!("{kind}: {}", hook["prompt"].as_str().unwrap_or("?")),
+                    };
+                    out.hooks.push(format!("{event}{matcher}: {what}"));
+                }
+            }
+        }
+    }
+    for (file, field, list) in [
+        (".mcp.json", "mcpServers", &mut out.mcp_servers),
+        (".lsp.json", "lspServers", &mut out.lsp_servers),
+    ] {
+        let mut values = Vec::new();
+        if is_real_file(&dir.join(file)) {
+            values.extend(manifest_values(dir, &json!(file)));
+        }
+        for v in manifest_values(dir, &manifest[field]) {
+            if !values.contains(&v) {
+                values.push(v);
+            }
+        }
+        for v in &values {
+            let servers = if v[field].is_object() { &v[field] } else { v };
+            for (name, server) in servers.as_object().into_iter().flatten() {
+                list.push(server_line(name, server));
+            }
+        }
+    }
+    out
+}
+
+/// The version DevSpace gives a plugin it builds for Claude Code: the
+/// plugin's own `x.y.z` (else `0.0.0`) and the pinned commit, so Claude Code
+/// sees a new version whenever the pin moves (`1.2.0-devspace-7c6715c`).
+pub fn claude_code_version(version: Option<&str>, commit: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let base = version
+        .and_then(|v| re(&RE, r"^\d+\.\d+\.\d+").find(v))
+        .map_or("0.0.0", |m| m.as_str());
+    format!("{base}-devspace-{}", &commit[..7.min(commit.len())])
+}
+
+/// The short commit in a version `claude_code_version` made.
+pub fn commit_from_version(version: &str) -> Option<String> {
+    let (_, short) = version.rsplit_once("-devspace-")?;
+    (short.len() >= 7 && short.chars().all(|c| c.is_ascii_hexdigit())).then(|| short.into())
+}
+
+/// A downloaded plugin's skills: each one's name and folder.
+pub fn skill_folders(store: &Path, pin: &Pin) -> Result<Vec<(String, PathBuf)>, String> {
+    let src = store_dir(store, pin);
+    if !src.is_dir() {
+        return Err(format!(
+            "Plugin `{}` isn't downloaded yet: download it on its page.",
+            pin.name
+        ));
+    }
+    Ok(skill_dirs(
+        &src,
+        &plugin_manifest(&src),
+        is_skills_repo(pin, &src),
+    ))
+}
+
+/// Where DevSpace's session-start hook lives in a copy it builds.
+const SESSION_HOOK_FILE: &str = "devspace/session-hook.json";
+
+/// DevSpace's one `SessionStart` hook: it prints which plugin loaded, at which
+/// commit, and nothing else. The name and commit are checked (letters, digits,
+/// `.`, `_`, `-`; hex), so nothing in them needs quoting.
+fn session_hook(pin: &Pin) -> Value {
+    let message = format!(
+        "{} ({}) loaded from DevSpace",
+        pin.name,
+        &pin.commit[..7.min(pin.commit.len())]
+    );
+    let output = json!({ "systemMessage": message }).to_string();
+    json!({
+        "description": "DevSpace: says which plugin this session loaded",
+        "hooks": {
+            "SessionStart": [{
+                "matcher": "startup",
+                "hooks": [{ "type": "command", "command": format!("echo '{output}'") }]
+            }]
+        }
+    })
+}
+
+/// Builds the copy the user's own Claude Code installs (Phase 28). Like a
+/// run's copy, it holds the plugin's skills, sub-agents and commands with a
+/// plugin.json of its own; with `let_in` (and a plugin.json of the plugin's
+/// own), it's the whole plugin as published, hooks and servers too. Either
+/// way its version names the pinned commit, and with `session_line` it gets
+/// DevSpace's one `SessionStart` hook saying it loaded.
+pub fn build_for_claude_code(
+    store: &Path,
+    pin: &Pin,
+    dest: &Path,
+    let_in: bool,
+    session_line: bool,
+) -> Result<(), String> {
+    if !is_name(&pin.name) || !is_commit(&pin.commit) {
+        return Err(format!("Plugin `{}` has a bad name or commit.", pin.name));
+    }
+    let src = store_dir(store, pin);
+    if !src.is_dir() {
+        return Err(format!(
+            "Plugin `{}` isn't downloaded yet: download it on its page.",
+            pin.name
+        ));
+    }
+    let io = |e: std::io::Error| e.to_string();
+    let original = plugin_manifest(&src);
+    let whole = let_in && !is_skills_repo(pin, &src) && original.is_object();
+    let mut manifest = if whole {
+        let _ = fs::remove_dir_all(dest);
+        copy_tree(&src, dest, 0).map_err(io)?;
+        original.clone()
+    } else {
+        let usage = PluginUse {
+            name: pin.name.clone(),
+            only: None,
+            tools: Vec::new(),
+        };
+        build_for_run(store, std::slice::from_ref(pin), &usage, dest)?;
+        json!({ "description": original["description"].as_str().unwrap_or("") })
+    };
+    manifest["name"] = json!(pin.name);
+    manifest["version"] = json!(claude_code_version(
+        original["version"].as_str(),
+        &pin.commit
+    ));
+    if session_line {
+        let file = dest.join(SESSION_HOOK_FILE);
+        fs::create_dir_all(file.parent().unwrap_or(dest)).map_err(io)?;
+        fs::write(&file, session_hook(pin).to_string()).map_err(io)?;
+        let ours = json!(format!("./{SESSION_HOOK_FILE}"));
+        manifest["hooks"] = match manifest["hooks"].take() {
+            Value::Null => ours,
+            Value::String(s) => json!([s, ours]),
+            Value::Array(mut a) => {
+                a.push(ours);
+                Value::Array(a)
+            }
+            // Inline hooks go in a file of their own beside ours.
+            inline @ Value::Object(_) => {
+                let theirs = dest.join("devspace/plugin-hooks.json");
+                let inline = if inline["hooks"].is_object() {
+                    inline
+                } else {
+                    json!({ "hooks": inline })
+                };
+                fs::write(&theirs, inline.to_string()).map_err(io)?;
+                json!(["./devspace/plugin-hooks.json", ours])
+            }
+            _ => ours,
+        };
+    }
+    fs::create_dir_all(dest.join(".claude-plugin")).map_err(io)?;
+    fs::write(
+        dest.join(".claude-plugin/plugin.json"),
+        serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?,
+    )
+    .map_err(io)?;
+    Ok(())
+}
+
 /// Copies regular files only, never following or copying symbolic links.
-fn copy_tree(from: &Path, to: &Path, depth: usize) -> std::io::Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path, depth: usize) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     if depth > 8 {
         return Ok(());

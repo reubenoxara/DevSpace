@@ -602,7 +602,7 @@ export function unifiedDiff(path: string, before: string | null, after: string |
 }
 
 export const pluginPath = (projectId: string, name: string) =>
-  `/agents/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(name)}`;
+  `/plugins/${encodeURIComponent(projectId)}/${encodeURIComponent(name)}`;
 
 export const shortCommit = (commit: string) => commit.slice(0, 7);
 

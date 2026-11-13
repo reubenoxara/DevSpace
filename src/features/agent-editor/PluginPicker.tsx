@@ -18,7 +18,7 @@ import {
   togglePluginScript,
   withPlugin,
 } from "./model";
-import { ItemRoles, ItemWarnings } from "./PluginLibrary";
+import { ItemRoles, ItemWarnings } from "@/features/plugins/PluginLibrary";
 import { usePluginLibrary } from "./queries";
 
 /** The Agent tab's Plugins: which of the library's plugins the agent uses. */

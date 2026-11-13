@@ -1,6 +1,6 @@
 import { Fragment, useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Bot, ChevronRight, CircleAlert, Download, Lock, Plus, Puzzle } from "lucide-react";
+import { Bot, CircleAlert, Download, Plus, Puzzle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +20,12 @@ import { toast } from "@/components/ui/toast-store";
 import { DiffView } from "@/features/outputs/DiffView";
 import { ipc, type PluginItem, type PluginScript, type Project, type SpottedRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
-import { pluginCounts, pluginPath, plural, shortCommit as short } from "./model";
+import {
+  pluginCounts,
+  pluginPath,
+  plural,
+  shortCommit as short,
+} from "@/features/agent-editor/model";
 import {
   useAddPlugin,
   useCheckPluginUpdate,
@@ -29,29 +34,39 @@ import {
   usePluginLibrary,
   useRemovePlugin,
   useUpdatePlugin,
-} from "./queries";
+} from "@/features/agent-editor/queries";
 import { pluginItemPath } from "./pluginItem";
+import { ClaudeCodeSection, ClaudeCodeSwitch, HooksAndServers } from "./ClaudeCode";
+import { ClaudeChatSection, ClaudeChatSwitch } from "./Chat";
+import { useClaudeChatPlugins, useClaudeCodePlugins } from "./queries";
 
-/** The plugin library on the Agents page. */
-export function PluginsSection({ project }: { project: Project }) {
+/** A project's plugin library on the Plugins page, each with its In Claude Code switch. */
+export function PluginsSection({ project, titled }: { project: Project; titled: boolean }) {
   const library = usePluginLibrary(project.id);
+  const claude = useClaudeCodePlugins(project.id);
+  const chat = useClaudeChatPlugins(project.id);
   const plugins = library.data?.plugins ?? [];
 
   return (
-    <section aria-label="Plugins" className="flex flex-col gap-3">
+    <section aria-label={titled ? project.name : "Library"} className="flex flex-col gap-3">
       <header className="flex items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h2 className="text-base font-semibold tracking-tight">Plugins</h2>
+          {titled && <h2 className="text-base font-semibold tracking-tight">{project.name}</h2>}
           <p className="text-sm text-fg-muted">
-            Skills, sub-agents and commands from GitHub, pinned to one commit
+            Pinned to one commit each
             {library.data && (
               <>
                 {" "}
                 in <span className="font-mono text-xs">{library.data.displayFile}</span>
               </>
             )}
-            . Their hooks and MCP servers never load.
+            .
           </p>
+          {claude.data?.problem && (
+            <p role="alert" className="text-sm text-warning">
+              Claude Code: {claude.data.problem}
+            </p>
+          )}
         </div>
         <AddPluginButton projectId={project.id} />
       </header>
@@ -66,10 +81,13 @@ export function PluginsSection({ project }: { project: Project }) {
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-md border border-border bg-bg-subtle">
           {plugins.map((p) => (
-            <li key={p.name}>
+            <li
+              key={p.name}
+              className="flex items-center gap-4 pr-4 transition-colors hover:bg-bg-hover"
+            >
               <Link
                 to={pluginPath(project.id, p.name)}
-                className="focus-ring group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-bg-hover"
+                className="focus-ring flex min-w-0 flex-1 items-center gap-4 py-3 pl-4"
               >
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-border bg-bg">
                   <Puzzle className="size-4 text-fg-muted" strokeWidth={1.5} />
@@ -84,6 +102,11 @@ export function PluginsSection({ project }: { project: Project }) {
                   {p.description && (
                     <span className="truncate text-sm text-fg-muted">{p.description}</span>
                   )}
+                  {claude.data?.plugins.find((c) => c.name === p.name)?.error && (
+                    <span className="truncate text-xs text-error">
+                      {claude.data.plugins.find((c) => c.name === p.name)!.error}
+                    </span>
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {p.downloaded ? (
@@ -92,11 +115,23 @@ export function PluginsSection({ project }: { project: Project }) {
                     <Badge variant="warning">Not downloaded</Badge>
                   )}
                 </div>
-                <ChevronRight
-                  className="size-4 shrink-0 text-fg-subtle transition-colors group-hover:text-fg"
-                  strokeWidth={1.5}
-                />
               </Link>
+              <div role="group" aria-label="Use in" className="flex shrink-0 items-center gap-4">
+                <ClaudeCodeSwitch
+                  projectId={project.id}
+                  plugin={p}
+                  status={claude.data}
+                  loading={claude.isPending}
+                  label="Code"
+                />
+                <ClaudeChatSwitch
+                  projectId={project.id}
+                  plugin={p}
+                  state={chat.data?.find((c) => c.name === p.name)}
+                  loading={chat.isPending}
+                  label="Chat"
+                />
+              </div>
             </li>
           ))}
         </ul>
@@ -274,6 +309,8 @@ export function PluginPage() {
   const check = useCheckPluginUpdate(projectId);
   const update = useUpdatePlugin(projectId);
   const remove = useRemovePlugin(projectId);
+  const claude = useClaudeCodePlugins(projectId);
+  const chat = useClaudeChatPlugins(projectId);
   const [updating, setUpdating] = useState(false);
   const [removing, setRemoving] = useState(false);
   const plugin = library.data?.plugins.find((p) => p.name === name);
@@ -293,7 +330,7 @@ export function PluginPage() {
           title="No such plugin"
           description={
             <>
-              It isn't in the library. <Link to="/agents">Back to Agents</Link>
+              It isn't in the library. <Link to="/plugins">Back to Plugins</Link>
             </>
           }
         />
@@ -302,6 +339,8 @@ export function PluginPage() {
   }
 
   const itemAt = (id: string) => pluginItemPath(projectId, plugin.name, id);
+  const inClaudeCode = claude.data?.plugins.find((p) => p.name === plugin.name);
+  const inChat = chat.data?.find((p) => p.name === plugin.name);
   const failed = (what: string) => (err: Error) =>
     toast(what, { description: err.message, variant: "error" });
 
@@ -351,6 +390,19 @@ export function PluginPage() {
           </dd>
         </dl>
 
+        <ClaudeCodeSection
+          projectId={projectId}
+          plugin={plugin}
+          status={claude.data}
+          loading={claude.isPending}
+        />
+        <ClaudeChatSection
+          projectId={projectId}
+          plugin={plugin}
+          state={inChat}
+          loading={chat.isPending}
+        />
+
         {!plugin.downloaded ? (
           <div
             role="alert"
@@ -379,17 +431,13 @@ export function PluginPage() {
               <ItemList title="Sub-agents" items={plugin.contents.agents} at={itemAt} />
               <ItemList title="Commands" items={plugin.contents.commands} at={itemAt} />
               <ScriptList scripts={plugin.contents.scripts} />
-              <section aria-label="Never loaded" className="flex flex-col gap-2">
-                <h2 className="flex items-center gap-2 text-sm font-medium text-fg">
-                  <Lock className="size-3.5" strokeWidth={1.5} />
-                  Never loaded
-                </h2>
-                <p className="text-sm text-fg-muted">
-                  {plugin.contents.notLoaded.length
-                    ? `${plugin.contents.notLoaded.join(", ")}: they'd run outside the agent's guardrails, so runs never get them.`
-                    : "Nothing: the plugin has no hooks or servers."}
-                </p>
-              </section>
+              <HooksAndServers
+                projectId={projectId}
+                plugin={plugin}
+                notLoaded={plugin.contents.notLoaded}
+                extras={plugin.contents.extras}
+                state={inClaudeCode}
+              />
             </>
           )
         )}
@@ -402,7 +450,7 @@ export function PluginPage() {
             <DialogDescription>
               {!check.data || check.data.latest === check.data.current
                 ? `It's pinned to the latest commit of ${plugin.repo}.`
-                : `${plural(check.data.commits, "commit", "commits")} changed the plugin since ${short(check.data.current)}. Agents use the new version from their next run.`}
+                : `${plural(check.data.commits, "commit", "commits")} changed the plugin since ${short(check.data.current)}. Agents use the new version from their next run${inClaudeCode?.on ? ", and Claude Code gets it for new sessions" : ""}${inChat?.on ? ". Its skills are exported again for chat: upload them to claude.ai again" : ""}.`}
             </DialogDescription>
           </DialogHeader>
           {check.data && check.data.latest !== check.data.current && (
@@ -456,6 +504,10 @@ export function PluginPage() {
             <DialogDescription>
               It leaves the library. Agents that use it stop before their next run until it's
               unticked in their Plugins.
+              {inClaudeCode?.on &&
+                " It's on in your own Claude Code, so DevSpace uninstalls it there first."}
+              {inChat?.on &&
+                " Its zips for chat are deleted; remove its skills from claude.ai yourself."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -467,7 +519,7 @@ export function PluginPage() {
                 remove.mutate(plugin.name, {
                   onSuccess: () => {
                     toast(`Removed ${plugin.name}`);
-                    void navigate("/agents");
+                    void navigate("/plugins");
                   },
                   onError: failed("Couldn't remove it"),
                 })

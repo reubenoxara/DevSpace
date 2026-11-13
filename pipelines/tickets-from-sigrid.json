@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/pipeline.schema.json",
   "name": "Tickets from Sigrid",
-  "description": "Reads Sigrid's findings for a repo, confirms and groups them into proposed Jira tickets and waits for your review, then previews the tickets and creates them once you continue. Tickets already made from Sigrid, open or closed, aren't proposed again.",
+  "description": "Reads Sigrid's findings for a repo, confirms and groups them into proposed Jira tickets and waits for your review, then previews the tickets and creates them once you continue. Tickets already made from Sigrid, open or closed, aren't proposed again. Only the repo is needed: left empty, the rest covers vulnerable dependencies and security findings, and proposes 10 tickets at most.",
   "inputs": [
     {
       "name": "client",
@@ -10,22 +10,22 @@
     },
     {
       "name": "cover",
-      "label": "Cover (dependencies and security, reliability, refactoring or everything)",
+      "label": "What to cover",
       "required": false
     },
     {
       "name": "most",
-      "label": "Most tickets",
+      "label": "Most tickets to propose",
       "required": false
     },
     {
       "name": "notes",
-      "label": "Notes for the triage",
+      "label": "Notes for this run",
       "required": false
     },
     {
       "name": "epic",
-      "label": "Epic",
+      "label": "Epic for the tickets",
       "required": false
     }
   ],

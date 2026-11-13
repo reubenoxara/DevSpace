@@ -11,7 +11,7 @@ import {
 } from "@/test/fixtures";
 import { ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
-import type { PluginInfo } from "@/lib/ipc";
+import type { ClaudeChatPlugin, ClaudeCodePlugin, PluginInfo } from "@/lib/ipc";
 
 vi.mock("@/lib/ipc", () => import("@/test/ipc-mock"));
 vi.mock("@/features/config/CodeEditor", () => import("@/test/code-editor-mock"));
@@ -66,11 +66,11 @@ describe("Plugin library", () => {
       ],
     });
     ipc.addPlugin.mockResolvedValue(library([makePlugin()]));
-    renderApp("/agents");
+    renderApp("/plugins");
 
-    const section = await screen.findByRole("region", { name: "Plugins" });
+    const section = await screen.findByRole("region", { name: "Library" });
     expect(await within(section).findByText(/No plugins yet/)).toBeInTheDocument();
-    await user.click(within(section).getByRole("button", { name: "Add plugin" }));
+    await user.click(screen.getByRole("button", { name: "Add plugin" }));
     const dialog = await screen.findByRole("dialog", { name: "Add a plugin" });
     await user.type(within(dialog).getByLabelText("GitHub repository"), "github.com/acme/kit");
     await user.click(within(dialog).getByRole("button", { name: "Find plugins" }));
@@ -85,7 +85,7 @@ describe("Plugin library", () => {
     await waitFor(() => expect(ipc.addPlugin).toHaveBeenCalledWith("agents", "acme/kit", "kit"));
     expect(await screen.findByRole("heading", { name: "kit" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
-      "DevSpace/Agents/kit",
+      "DevSpace/Plugins/kit",
     );
   });
 
@@ -103,7 +103,7 @@ describe("Plugin library", () => {
       changedScripts: ["skills/tdd/check.cjs", "skills/tdd/check.test.cjs"],
     });
     ipc.updatePlugin.mockResolvedValue(library([makePlugin({ commit: LATEST })]));
-    renderApp("/agents");
+    renderApp("/plugins");
 
     // Tests aren't counted as scripts.
     expect(await screen.findByText("2 skills · 1 sub-agent · 1 script")).toBeInTheDocument();
@@ -118,7 +118,11 @@ describe("Plugin library", () => {
     expect(
       within(skills).getByText("Uses the GitHub CLI, which has no login in a run"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Never loaded" })).toHaveTextContent("Hooks");
+    const extras = screen.getByRole("region", { name: "Hooks and servers" });
+    expect(extras).toHaveTextContent("runs never get them");
+    expect(extras).toHaveTextContent(
+      "PreToolUse (Bash): bash ${CLAUDE_PLUGIN_ROOT}/hooks/check.sh",
+    );
 
     await user.click(screen.getByRole("button", { name: "Check for updates" }));
     const dialog = await screen.findByRole("dialog", { name: "Updates to kit" });
@@ -139,7 +143,7 @@ describe("Plugin library", () => {
     );
     ipc.downloadPlugin.mockResolvedValue(library([makePlugin()]));
     ipc.removePlugin.mockResolvedValue(library([]));
-    renderApp("/agents/agents/plugins/kit");
+    renderApp("/plugins/agents/kit");
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("doesn't have the pinned version yet");
@@ -151,7 +155,121 @@ describe("Plugin library", () => {
     const dialog = await screen.findByRole("dialog", { name: "Remove kit?" });
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(ipc.removePlugin).toHaveBeenCalledWith("agents", "kit"));
-    expect(await screen.findByRole("heading", { name: "Agents" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Plugins" })).toBeInTheDocument();
+  });
+
+  it("redirects links from when plugins were on the Agents page", async () => {
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    const { router } = renderApp("/agents/agents/plugins/kit/skills/tdd");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/plugins/agents/kit/skills/tdd"),
+    );
+  });
+});
+
+const claudeCode = (plugins: Partial<ClaudeCodePlugin>[] = []) => ({
+  problem: null,
+  marketplace: "~/Library/Application Support/DevSpace/marketplace",
+  plugins: plugins.map((p) => ({
+    name: "kit",
+    on: false,
+    enabled: false,
+    commit: null,
+    other: null,
+    letIn: null,
+    error: null,
+    ...p,
+  })),
+});
+
+describe("Plugins in your own Claude Code", () => {
+  it("switches a plugin on and off from the list", async () => {
+    const user = userEvent.setup();
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    ipc.claudeCodePlugins.mockResolvedValue(claudeCode([{}]));
+    ipc.setClaudeCodePlugin.mockResolvedValueOnce(
+      claudeCode([{ on: true, enabled: true, commit: "0123456" }]),
+    );
+    renderApp("/plugins");
+
+    const toggle = await screen.findByRole("switch", { name: "In Claude Code: kit" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(ipc.setClaudeCodePlugin).toHaveBeenCalledWith("agents", "kit", true),
+    );
+    await waitFor(() => expect(toggle).toBeChecked());
+
+    ipc.setClaudeCodePlugin.mockResolvedValueOnce(claudeCode([{}]));
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(ipc.setClaudeCodePlugin).toHaveBeenCalledWith("agents", "kit", false),
+    );
+    await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
+  it("can't switch on over a plugin of the same name, or without Claude Code", async () => {
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    ipc.claudeCodePlugins.mockResolvedValue(claudeCode([{ other: "kit@elsewhere" }]));
+    renderApp("/plugins/agents/kit");
+    const section = await screen.findByRole("region", { name: "In Claude Code" });
+    expect(await within(section).findByText(/Claude Code has kit@elsewhere/)).toBeInTheDocument();
+    expect(within(section).getByRole("switch")).toBeDisabled();
+  });
+
+  it("shows Claude Code's error, and offers the pinned commit when it has an older one", async () => {
+    const user = userEvent.setup();
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    ipc.claudeCodePlugins.mockResolvedValue(
+      claudeCode([
+        { on: true, enabled: true, commit: "abcdef0", error: "Plugin validation failed" },
+      ]),
+    );
+    ipc.setClaudeCodePlugin.mockResolvedValue(
+      claudeCode([{ on: true, enabled: true, commit: "0123456" }]),
+    );
+    renderApp("/plugins/agents/kit");
+    const section = await screen.findByRole("region", { name: "In Claude Code" });
+    expect(await within(section).findByRole("alert")).toHaveTextContent("Plugin validation failed");
+    expect(section).toHaveTextContent("Claude Code has abcdef0; the pin is 0123456.");
+    await user.click(within(section).getByRole("button", { name: "Give it 0123456" }));
+    await waitFor(() =>
+      expect(ipc.setClaudeCodePlugin).toHaveBeenCalledWith("agents", "kit", true),
+    );
+  });
+
+  it("lets hooks and servers in for the pinned commit after listing what they run", async () => {
+    const user = userEvent.setup();
+    const plugin = makePlugin();
+    ipc.pluginLibrary.mockResolvedValue(library([plugin]));
+    ipc.claudeCodePlugins.mockResolvedValue(claudeCode([{ letIn: LATEST }]));
+    ipc.letInPluginExtras.mockResolvedValue(claudeCode([{ letIn: plugin.commit }]));
+    renderApp("/plugins/agents/kit");
+
+    const section = await screen.findByRole("region", { name: "Hooks and servers" });
+    // Let in at an earlier commit: out again until let in.
+    expect(await within(section).findByText(/the pin has moved since/)).toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "Let them in…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Let kit's hooks and servers in?" });
+    expect(dialog).toHaveTextContent("bash ${CLAUDE_PLUGIN_ROOT}/hooks/check.sh");
+    await user.click(within(dialog).getByRole("button", { name: "Let them in" }));
+    await waitFor(() => expect(ipc.letInPluginExtras).toHaveBeenCalledWith("agents", "kit", true));
+    expect(await within(section).findByText("Let in at 0123456")).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Keep them out" })).toBeInTheDocument();
+  });
+
+  it("says removing a plugin that's on uninstalls it from Claude Code first", async () => {
+    const user = userEvent.setup();
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    ipc.claudeCodePlugins.mockResolvedValue(
+      claudeCode([{ on: true, enabled: true, commit: "0123456" }]),
+    );
+    renderApp("/plugins/agents/kit");
+    await screen.findByText(/Installed from DevSpace/);
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove kit?" });
+    expect(dialog).toHaveTextContent("DevSpace uninstalls it there first");
   });
 });
 
@@ -240,6 +358,7 @@ describe("Agent tab's plugins", () => {
               })),
             ),
             notLoaded: [],
+            extras: { hooks: [], mcpServers: [], lspServers: [] },
           },
         }),
       ]),
@@ -355,17 +474,17 @@ describe("Agent tab's plugins", () => {
       scripts: plugin.contents!.scripts.slice(0, 1),
       usedBy: ["bug-triage"],
     });
-    const { router } = renderApp("/agents/agents/plugins/kit");
+    const { router } = renderApp("/plugins/agents/kit");
 
     const skills = await screen.findByRole("region", { name: "Skills" });
     await user.click(within(skills).getByRole("link", { name: "tdd" }));
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/agents/agents/plugins/kit/skills/tdd"),
+      expect(router.state.location.pathname).toBe("/plugins/agents/kit/skills/tdd"),
     );
     expect(ipc.pluginItem).toHaveBeenCalledWith("agents", "kit", "skills/tdd");
     expect(await screen.findByRole("heading", { name: "tdd" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(
-      "DevSpace/Agents/kit/tdd",
+      "DevSpace/Plugins/kit/tdd",
     );
     expect(screen.getByText("Loaded by")).toBeInTheDocument();
 
@@ -392,5 +511,101 @@ describe("Agent tab's plugins", () => {
     expect(screen.getByRole("article", { name: "check.cjs" })).toHaveTextContent(
       "console.log('ok');",
     );
+  });
+});
+
+const chatState = (p: Partial<ClaudeChatPlugin> = {}): ClaudeChatPlugin => ({
+  name: "kit",
+  on: false,
+  folder: "~/Library/Application Support/DevSpace/chat-skills/kit",
+  export: null,
+  error: null,
+  ...p,
+});
+
+describe("Plugins in Claude chat", () => {
+  it("exports a plugin's skills from the list, then shows what to upload", async () => {
+    const user = userEvent.setup();
+    const plugin = makePlugin();
+    ipc.pluginLibrary.mockResolvedValue(library([plugin]));
+    ipc.claudeChatPlugins.mockResolvedValue([chatState()]);
+    const exported = chatState({
+      on: true,
+      export: {
+        commit: plugin.commit,
+        skills: [
+          { name: "tdd", file: "tdd.zip", problem: null },
+          {
+            name: "babysit",
+            file: null,
+            problem: "It has no description, which claude.ai needs.",
+          },
+        ],
+      },
+    });
+    ipc.setClaudeChatPlugin.mockResolvedValue([exported]);
+    renderApp("/plugins");
+
+    const row = await screen.findByRole("group", { name: "Use in" });
+    expect(within(row).getByRole("switch", { name: "In Claude Code: kit" })).toBeInTheDocument();
+    const toggle = within(row).getByRole("switch", { name: "In Claude chat: kit" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(ipc.setClaudeChatPlugin).toHaveBeenCalledWith("agents", "kit", true),
+    );
+    await waitFor(() => expect(toggle).toBeChecked());
+
+    ipc.claudeChatPlugins.mockResolvedValue([exported]);
+    await user.click(screen.getByRole("link", { name: /kit/ }));
+    const section = await screen.findByRole("region", { name: "In Claude chat" });
+    expect(section).toHaveTextContent("1 skill exported at 0123456");
+    expect(within(section).getByRole("list", { name: "Exported skills" })).toHaveTextContent(
+      "tdd.zip",
+    );
+    expect(within(section).getByRole("list", { name: "Not exported" })).toHaveTextContent(
+      "babysit not exported: It has no description",
+    );
+    await user.click(within(section).getByRole("button", { name: "Show in Finder" }));
+    expect(ipc.revealChatSkills).toHaveBeenCalledWith("agents", "kit");
+    await user.click(within(section).getByRole("button", { name: "Open claude.ai's Skills" }));
+    expect(ipc.openUrl).toHaveBeenCalledWith("https://claude.ai/settings/capabilities");
+  });
+
+  it("offers to export again when the pin has moved, and says removing deletes the zips", async () => {
+    const user = userEvent.setup();
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    ipc.claudeChatPlugins.mockResolvedValue([
+      chatState({
+        on: true,
+        export: { commit: LATEST, skills: [{ name: "tdd", file: "tdd.zip", problem: null }] },
+      }),
+    ]);
+    ipc.setClaudeChatPlugin.mockResolvedValue([chatState({ on: true })]);
+    renderApp("/plugins/agents/kit");
+
+    const section = await screen.findByRole("region", { name: "In Claude chat" });
+    expect(await within(section).findByText(/the pin/)).toHaveTextContent(
+      "Exported at fedcba9; the pin is 0123456.",
+    );
+    await user.click(within(section).getByRole("button", { name: "Export again" }));
+    await waitFor(() =>
+      expect(ipc.setClaudeChatPlugin).toHaveBeenCalledWith("agents", "kit", true),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove kit?" });
+    expect(dialog).toHaveTextContent("remove its skills from claude.ai yourself");
+  });
+
+  it("can't export a plugin with no skills", async () => {
+    const plugin = makePlugin();
+    plugin.contents!.skills = [];
+    ipc.pluginLibrary.mockResolvedValue(library([plugin]));
+    ipc.claudeChatPlugins.mockResolvedValue([chatState()]);
+    renderApp("/plugins/agents/kit");
+    const section = await screen.findByRole("region", { name: "In Claude chat" });
+    expect(await within(section).findByText(/chat takes skills only/)).toBeInTheDocument();
+    expect(within(section).getByRole("switch")).toBeDisabled();
   });
 });

@@ -44,6 +44,7 @@ import {
   boxesOf,
   canResume,
   clientChoices,
+  inputHints,
   onlyChoices,
   moveStep,
   nextStepId,
@@ -941,6 +942,10 @@ function RunPipelineDialog({
     () => clientChoices(pipeline.def, projects.data ?? []),
     [pipeline.def, projects.data],
   );
+  const hints = useMemo(
+    () => inputHints(pipeline.def, projects.data ?? []),
+    [pipeline.def, projects.data],
+  );
   // A client input with one repo to choose starts on it.
   const values = useMemo(() => ({ ...onlyChoices(clients), ...typed }), [clients, typed]);
   const set = (name: string, value: string) => setTyped({ ...typed, [name]: value });
@@ -969,6 +974,9 @@ function RunPipelineDialog({
           </DialogTitle>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
+          {!stepOnly && pipeline.def.description && (
+            <p className="text-xs text-fg-muted">{pipeline.def.description}</p>
+          )}
           {pipeline.def.inputs.map((i) => (
             <div key={i.name} className="flex flex-col gap-1.5">
               <Label htmlFor={`run-${i.name}`}>
@@ -994,12 +1002,41 @@ function RunPipelineDialog({
                     ))}
                   </SelectContent>
                 </Select>
+              ) : hints[i.name]?.options.length && lanes !== i.name ? (
+                <Select
+                  value={values[i.name] || NONE}
+                  onValueChange={(v) => set(i.name, v === NONE ? "" : v)}
+                >
+                  <SelectTrigger id={`run-${i.name}`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE} disabled={i.required}>
+                      {i.required
+                        ? "Choose…"
+                        : hints[i.name].fallback
+                          ? `Default (${hints[i.name].fallback})`
+                          : "None"}
+                    </SelectItem>
+                    {hints[i.name].options.map((o) => (
+                      <SelectItem key={o} value={o}>
+                        {o}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               ) : (
                 <Input
                   id={`run-${i.name}`}
                   value={values[i.name] ?? ""}
+                  placeholder={
+                    hints[i.name]?.fallback ?? hints[i.name]?.placeholder ?? undefined
+                  }
                   onChange={(e) => set(i.name, e.target.value)}
                 />
+              )}
+              {hints[i.name]?.description && (
+                <p className="text-xs text-fg-muted">{hints[i.name].description}</p>
               )}
             </div>
           ))}

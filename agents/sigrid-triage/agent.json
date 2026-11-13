@@ -1,41 +1,12 @@
 {
   "name": "Sigrid triage",
   "description": "Reads Sigrid's findings for the repo, confirms each against the code, groups them by fix and proposes Jira tickets as a tickets file, leaving out what's already ticketed. Changes nothing: the Tickets from Sigrid pipeline creates them after your Continue.",
+  "for": { "clients": ["Chill"] },
   "workspace": "readOnly",
   "context": { "ticket": false, "images": false },
-  "inputs": [
-    {
-      "name": "cover",
-      "label": "Cover",
-      "kind": "choice",
-      "description": "What to look at. Refactoring candidates are only proposed when asked for, three at most.",
-      "options": ["dependencies and security", "reliability", "refactoring", "everything"],
-      "default": "dependencies and security"
-    },
-    {
-      "name": "most",
-      "label": "Most tickets",
-      "kind": "text",
-      "description": "The most tickets to propose, 20 at the very most.",
-      "default": "10"
-    },
-    {
-      "name": "notes",
-      "label": "Notes",
-      "kind": "longText",
-      "description": "Anything for this run, e.g. leave the legacy importer alone."
-    }
-  ],
+  "inputs": [{ "name": "cover", "label": "Cover", "kind": "choice", "description": "What to look at. Refactoring candidates are only proposed when asked for, three at most.", "options": ["dependencies and security", "reliability", "refactoring", "everything"], "default": "dependencies and security" }, { "name": "most", "label": "Most tickets", "kind": "text", "description": "The most tickets to propose, 20 at the very most.", "default": "10" }, { "name": "notes", "label": "Notes", "kind": "longText", "description": "Anything for this run, e.g. leave the legacy importer alone." }],
   "permissions": "readOnly",
-  "connectors": {
-    "sigridRatings": "before",
-    "sigridDependencies": "before",
-    "sigridSecurity": "during",
-    "sigridReliability": "during",
-    "sigridRefactoring": "during",
-    "jiraSearch": "during",
-    "jiraIssue": "during"
-  },
+  "connectors": { "jiraIssue": "during", "jiraSearch": "during", "sigridRatings": "before", "sigridSecurity": "during", "sigridReliability": "during", "sigridDependencies": "before", "sigridRefactoring": "during" },
   "maxTurns": 120,
   "reportFields": ["status", "count", "dropped", "tickets_file"]
 }

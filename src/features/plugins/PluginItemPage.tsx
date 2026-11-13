@@ -8,9 +8,9 @@ import { Markdown } from "@/features/outputs/Markdown";
 import type { ItemFile, PluginItemView } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { ItemRoles, ItemWarnings } from "./PluginLibrary";
-import { pluginPath } from "./model";
+import { pluginPath } from "@/features/agent-editor/model";
 import { splitFrontMatter } from "./pluginItem";
-import { usePluginItem } from "./queries";
+import { usePluginItem } from "@/features/agent-editor/queries";
 
 const KINDS: Record<string, string> = {
   skills: "Skill",
@@ -27,7 +27,7 @@ export function PluginItemCrumb() {
   );
 }
 
-/** `/agents/<project>/plugins/<name>/<kind>/<item>`: how a skill, sub-agent or command works. */
+/** `/plugins/<project>/<name>/<kind>/<item>`: how a skill, sub-agent or command works. */
 export function PluginItemPage() {
   const { projectId = "", name = "", kind = "", item = "" } = useParams();
   const query = usePluginItem(projectId, name, `${kind}/${item}`);

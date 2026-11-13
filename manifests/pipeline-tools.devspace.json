@@ -141,6 +141,44 @@
       ]
     },
     {
+      "id": "summarise-reviews",
+      "name": "Sum up reviews",
+      "kind": "script",
+      "description": "Sums up code-review's reports for a batch of PRs in one report, grouped by verdict, each with its must-fix points and questions for you, so you open only the ones that need you. Reads the reports only.",
+      "command": [
+        "node",
+        "summarise-reviews.js",
+        ["--repo", "{repo}"],
+        ["--prs", "{prs}"],
+        ["--reports", "{reports}"]
+      ],
+      "params": [
+        {
+          "name": "repo",
+          "type": "string",
+          "label": "GitHub repo",
+          "required": true,
+          "placeholder": "owner/name",
+          "description": "As List open PRs' repo field gives it."
+        },
+        {
+          "name": "prs",
+          "type": "string",
+          "label": "PRs",
+          "placeholder": "pr41 pr44",
+          "description": "As List open PRs' prs field gives them."
+        },
+        {
+          "name": "reports",
+          "type": "string",
+          "label": "Reports folder",
+          "required": true,
+          "default": "../../DevSpace/agents/code-review/out/reports",
+          "description": "code-review's reports, from this folder."
+        }
+      ]
+    },
+    {
       "id": "test",
       "name": "Tests",
       "kind": "script",

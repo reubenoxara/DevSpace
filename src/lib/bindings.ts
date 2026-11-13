@@ -267,10 +267,40 @@ export const commands = {
 	downloadPlugin: (projectId: string, name: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("download_plugin", { projectId, name })),
 	/**  What changed since the pin, to review before updating. */
 	checkPluginUpdate: (projectId: string, name: string) => typedError<PluginUpdate, AppError>(__TAURI_INVOKE("check_plugin_update", { projectId, name })),
+	/**
+	 *  Moves the pin, and gives Claude Code the new commit when the plugin is on
+	 *  there (a failure there is kept for the plugin's page; the pin still moves).
+	 */
 	updatePlugin: (projectId: string, name: string, commit: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("update_plugin", { projectId, name, commit })),
+	/**
+	 *  Takes a plugin out of the library, uninstalling it from Claude Code first
+	 *  when it's on there (the page asks before).
+	 */
 	removePlugin: (projectId: string, name: string) => typedError<PluginLibrary_Serialize, AppError>(__TAURI_INVOKE("remove_plugin", { projectId, name })),
 	/**  A downloaded plugin's skill, sub-agent or command, with its files. */
 	pluginItem: (projectId: string, name: string, id: string) => typedError<PluginItemView_Serialize, AppError>(__TAURI_INVOKE("plugin_item", { projectId, name, id })),
+	/**  The library's plugins as the user's own Claude Code has them. */
+	claudeCodePlugins: (projectId: string) => typedError<ClaudeCodeStatus_Serialize, AppError>(__TAURI_INVOKE("claude_code_plugins", { projectId })),
+	/**
+	 *  Switches a plugin on or off in the user's own Claude Code, through Claude
+	 *  Code's CLI. On again when it's on gives Claude Code the pinned commit.
+	 */
+	setClaudeCodePlugin: (projectId: string, name: string, on: boolean) => typedError<ClaudeCodeStatus_Serialize, AppError>(__TAURI_INVOKE("set_claude_code_plugin", { projectId, name, on })),
+	/**
+	 *  Lets a plugin's hooks and servers into the user's own Claude Code at its
+	 *  pinned commit, or keeps them out; a plugin that's on there is rebuilt and
+	 *  updated.
+	 */
+	letInPluginExtras: (projectId: string, name: string, letIn: boolean) => typedError<ClaudeCodeStatus_Serialize, AppError>(__TAURI_INVOKE("let_in_plugin_extras", { projectId, name, letIn })),
+	/**  The library's plugins as Claude chat gets them: exported skills to upload. */
+	claudeChatPlugins: (projectId: string) => typedError<ClaudeChatPlugin_Serialize[], AppError>(__TAURI_INVOKE("claude_chat_plugins", { projectId })),
+	/**
+	 *  Switches a plugin on for Claude chat, exporting its skills as zips to
+	 *  upload to claude.ai, or off, deleting them. DevSpace never uploads.
+	 */
+	setClaudeChatPlugin: (projectId: string, name: string, on: boolean) => typedError<ClaudeChatPlugin_Serialize[], AppError>(__TAURI_INVOKE("set_claude_chat_plugin", { projectId, name, on })),
+	/**  Opens the folder of a plugin's exported skills in Finder. */
+	revealChatSkills: (projectId: string, name: string) => typedError<null, AppError>(__TAURI_INVOKE("reveal_chat_skills", { projectId, name })),
 	/**  Every schedule, one tool's when both ids are given, or one pipeline's. */
 	listSchedules: (projectId: string | null, toolId: string | null, pipelineId: string | null) => typedError<ScheduleView_Serialize[], AppError>(__TAURI_INVOKE("list_schedules", { projectId, toolId, pipelineId })),
 	/**
@@ -1374,6 +1404,42 @@ export type ChatEvent =
 /**  Why there's no answer. */
 { kind: "error"; message: string };
 
+/**  What was exported for a plugin, kept as `export.json` beside the zips. */
+export type ChatExport = ChatExport_Serialize | ChatExport_Deserialize;
+
+/**  What was exported for a plugin, kept as `export.json` beside the zips. */
+export type ChatExport_Deserialize = {
+	commit: string,
+	skills: ChatSkill_Deserialize[],
+};
+
+/**  What was exported for a plugin, kept as `export.json` beside the zips. */
+export type ChatExport_Serialize = {
+	commit: string,
+	skills: ChatSkill_Serialize[],
+};
+
+/**  One skill of a plugin, as chat would get it. */
+export type ChatSkill = ChatSkill_Serialize | ChatSkill_Deserialize;
+
+/**  One skill of a plugin, as chat would get it. */
+export type ChatSkill_Deserialize = {
+	name: string,
+	/**  Its zip's file name, when it was exported. */
+	file?: string | null,
+	/**  Why claude.ai would refuse it, so it wasn't exported. */
+	problem?: string | null,
+};
+
+/**  One skill of a plugin, as chat would get it. */
+export type ChatSkill_Serialize = {
+	name: string,
+	/**  Its zip's file name, when it was exported. */
+	file: string | null,
+	/**  Why claude.ai would refuse it, so it wasn't exported. */
+	problem: string | null,
+};
+
 /**  An account for Settings › Claude accounts: its token as a hint at most. */
 export type ClaudeAccount = ClaudeAccount_Serialize | ClaudeAccount_Deserialize;
 
@@ -1459,6 +1525,97 @@ export type ClaudeAccount_Serialize = {
 	/**  The file's version, for saving. */
 	version: string,
 	displayPath: string,
+};
+
+/**  One library plugin's chat side, for its page. */
+export type ClaudeChatPlugin = ClaudeChatPlugin_Serialize | ClaudeChatPlugin_Deserialize;
+
+/**  One library plugin's chat side, for its page. */
+export type ClaudeChatPlugin_Deserialize = {
+	name: string,
+	/**  Switched on for chat. */
+	on: boolean,
+	/**  The zips' folder, e.g. `~/Library/Application Support/DevSpace/chat-skills/kit`. */
+	folder: string,
+	export?: ChatExport_Deserialize | null,
+	/**  The last export that failed, e.g. after an update. */
+	error?: string | null,
+};
+
+/**  One library plugin's chat side, for its page. */
+export type ClaudeChatPlugin_Serialize = {
+	name: string,
+	/**  Switched on for chat. */
+	on: boolean,
+	/**  The zips' folder, e.g. `~/Library/Application Support/DevSpace/chat-skills/kit`. */
+	folder: string,
+	export: ChatExport_Serialize | null,
+	/**  The last export that failed, e.g. after an update. */
+	error: string | null,
+};
+
+/**  One library plugin as Claude Code has it. */
+export type ClaudeCodePlugin = ClaudeCodePlugin_Serialize | ClaudeCodePlugin_Deserialize;
+
+/**  One library plugin as Claude Code has it. */
+export type ClaudeCodePlugin_Deserialize = {
+	name: string,
+	/**  Installed at user scope from DevSpace's marketplace. */
+	on: boolean,
+	/**  Installed and turned on in Claude Code (it can be turned off there). */
+	enabled: boolean,
+	/**  The short commit Claude Code has, from its version. */
+	commit?: string | null,
+	/**
+	 *  Claude Code has a plugin of this name from another marketplace (its
+	 *  id): DevSpace's isn't installed over it.
+	 */
+	other?: string | null,
+	/**  Its hooks and servers are let in, for this commit (full). */
+	letIn?: string | null,
+	/**  The last thing that failed for it, in Claude Code's words. */
+	error?: string | null,
+};
+
+/**  One library plugin as Claude Code has it. */
+export type ClaudeCodePlugin_Serialize = {
+	name: string,
+	/**  Installed at user scope from DevSpace's marketplace. */
+	on: boolean,
+	/**  Installed and turned on in Claude Code (it can be turned off there). */
+	enabled: boolean,
+	/**  The short commit Claude Code has, from its version. */
+	commit: string | null,
+	/**
+	 *  Claude Code has a plugin of this name from another marketplace (its
+	 *  id): DevSpace's isn't installed over it.
+	 */
+	other: string | null,
+	/**  Its hooks and servers are let in, for this commit (full). */
+	letIn: string | null,
+	/**  The last thing that failed for it, in Claude Code's words. */
+	error: string | null,
+};
+
+/**  Claude Code's side of the plugin library. */
+export type ClaudeCodeStatus = ClaudeCodeStatus_Serialize | ClaudeCodeStatus_Deserialize;
+
+/**  Claude Code's side of the plugin library. */
+export type ClaudeCodeStatus_Deserialize = {
+	/**  Why DevSpace couldn't ask Claude Code (not installed, not on the PATH). */
+	problem?: string | null,
+	/**  DevSpace's marketplace folder, for the page. */
+	marketplace: string,
+	plugins: ClaudeCodePlugin_Deserialize[],
+};
+
+/**  Claude Code's side of the plugin library. */
+export type ClaudeCodeStatus_Serialize = {
+	/**  Why DevSpace couldn't ask Claude Code (not installed, not on the PATH). */
+	problem: string | null,
+	/**  DevSpace's marketplace folder, for the page. */
+	marketplace: string,
+	plugins: ClaudeCodePlugin_Serialize[],
 };
 
 export type CleanupReport = {
@@ -3366,6 +3523,11 @@ export type PluginContents_Deserialize = {
 	scripts: PluginScript[],
 	/**  What the plugin has that never loads: hooks, MCP servers… */
 	notLoaded: string[],
+	/**
+	 *  What its hooks and servers run, listed before they're let into the
+	 *  user's own Claude Code.
+	 */
+	extras: PluginExtras,
 };
 
 export type PluginContents_Serialize = {
@@ -3376,6 +3538,22 @@ export type PluginContents_Serialize = {
 	scripts: PluginScript[],
 	/**  What the plugin has that never loads: hooks, MCP servers… */
 	notLoaded: string[],
+	/**
+	 *  What its hooks and servers run, listed before they're let into the
+	 *  user's own Claude Code.
+	 */
+	extras: PluginExtras,
+};
+
+/**
+ *  What a plugin runs besides its skills, sub-agents and commands: its hooks'
+ *  commands and its MCP and LSP servers, each as one line (`SessionStart:
+ *  bash ${CLAUDE_PLUGIN_ROOT}/start.sh`, `figma: https://mcp.figma.com/mcp`).
+ */
+export type PluginExtras = {
+	hooks: string[],
+	mcpServers: string[],
+	lspServers: string[],
 };
 
 /**  A plugin as the library shows it. */

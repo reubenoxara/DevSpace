@@ -384,6 +384,11 @@ export function makePlugin(overrides: Partial<PluginInfo> = {}): PluginInfo {
         },
       ],
       notLoaded: ["Hooks"],
+      extras: {
+        hooks: ["PreToolUse (Bash): bash ${CLAUDE_PLUGIN_ROOT}/hooks/check.sh"],
+        mcpServers: [],
+        lspServers: [],
+      },
     },
     ...overrides,
   };

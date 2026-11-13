@@ -1,6 +1,6 @@
 // Paths and parsing for a plugin's skill, sub-agent and command pages.
 
-import { pluginPath } from "./model";
+import { pluginPath } from "@/features/agent-editor/model";
 
 /** A skill's, sub-agent's or command's page, from its id (`skills/tdd`). */
 export const pluginItemPath = (projectId: string, name: string, id: string) =>

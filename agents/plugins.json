@@ -35,6 +35,12 @@
       "repo": "janestreet/agent_skills",
       "path": ".",
       "commit": "7c6715c29548a3b39d4a9545c698ee4fd17a7213"
+    },
+    {
+      "name": "skills",
+      "repo": "R44VC0RP/skills",
+      "path": ".",
+      "commit": "0623f2ea9800f277e0e4e89bcc50a5290de3ab0f"
     }
   ]
 }

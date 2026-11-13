@@ -367,6 +367,48 @@ export function clientChoices(def: PipelineDef, projects: Project[]): Record<str
   return choices;
 }
 
+/** What the start form says about an input, from the step param it's the whole value of. */
+export interface InputHint {
+  /** The param's description. */
+  description: string | null;
+  /** Its options, for a choice. */
+  options: string[];
+  /** What it is when left empty. */
+  fallback: string | null;
+  placeholder: string | null;
+}
+
+/**
+ * A hint for each pipeline input that is the whole value of a step's param
+ * (`"in_cover": "{inputs.cover}"`), from the first such param that isn't a
+ * client: what it's for, its choices and what leaving it empty gives. So a
+ * pipeline's start form explains its inputs as the tool's Run form does.
+ */
+export function inputHints(def: PipelineDef, projects: Project[]): Record<string, InputHint> {
+  const hints: Record<string, InputHint> = {};
+  for (const step of def.steps) {
+    const found = projects.find((p) => p.id === step.projectId);
+    const tool = found?.manifest?.tools.find((t) => t.id === step.toolId);
+    if (!tool) continue;
+    for (const param of [...tool.params, ...tool.env]) {
+      if (param.type === "client") continue;
+      const name = /^\{inputs\.([a-z0-9_]+)\}$/.exec(step.inputs[param.name]?.trim() ?? "")?.[1];
+      if (!name || hints[name]) continue;
+      const fallback = Array.isArray(param.default) ? null : (param.default ?? null);
+      hints[name] = {
+        description: param.description ?? null,
+        options:
+          param.type === "enum"
+            ? (param.options ?? []).map((o) => (typeof o === "string" ? o : o.value))
+            : [],
+        fallback: fallback === null || fallback === "" ? null : String(fallback),
+        placeholder: param.placeholder ?? null,
+      };
+    }
+  }
+  return hints;
+}
+
 /** The inputs with just one client to choose, set to it: the start form's starting values. */
 export function onlyChoices(choices: Record<string, string[]>): Record<string, string> {
   return Object.fromEntries(

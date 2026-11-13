@@ -21,6 +21,10 @@ import {
   type RoleKind,
   type SpottedRole_Serialize,
   type PluginLibrary_Serialize,
+  type ClaudeCodeStatus_Serialize,
+  type ClaudeCodePlugin_Serialize,
+  type ClaudeChatPlugin_Serialize,
+  type PluginExtras,
   type PluginItemView_Serialize,
   type ItemFile_Serialize,
   type PluginUpdate,
@@ -362,6 +366,21 @@ export const ipc = {
   updatePlugin: (projectId: string, name: string, commit: string) =>
     unwrap(commands.updatePlugin(projectId, name, commit)),
   removePlugin: (projectId: string, name: string) => unwrap(commands.removePlugin(projectId, name)),
+  /** The library's plugins as the user's own Claude Code has them (`claude plugin list`). */
+  claudeCodePlugins: (projectId: string) => unwrap(commands.claudeCodePlugins(projectId)),
+  /** Installs or uninstalls a plugin in the user's own Claude Code, through its CLI. */
+  setClaudeCodePlugin: (projectId: string, name: string, on: boolean) =>
+    unwrap(commands.setClaudeCodePlugin(projectId, name, on)),
+  /** Lets a plugin's hooks and servers into the user's own Claude Code at its pinned commit. */
+  letInPluginExtras: (projectId: string, name: string, letIn: boolean) =>
+    unwrap(commands.letInPluginExtras(projectId, name, letIn)),
+  /** The library's plugins as Claude chat gets them: skills exported as zips to upload. */
+  claudeChatPlugins: (projectId: string) => unwrap(commands.claudeChatPlugins(projectId)),
+  /** Exports a plugin's skills for Claude chat, or deletes the export. Never uploads. */
+  setClaudeChatPlugin: (projectId: string, name: string, on: boolean) =>
+    unwrap(commands.setClaudeChatPlugin(projectId, name, on)),
+  revealChatSkills: (projectId: string, name: string) =>
+    unwrap(commands.revealChatSkills(projectId, name)),
 
   listSchedules: (filter: { projectId?: string; toolId?: string; pipelineId?: string } = {}) =>
     unwrap(
@@ -567,6 +586,10 @@ export type PluginLibrary = PluginLibrary_Serialize;
 export type PluginItemView = PluginItemView_Serialize;
 export type ItemFile = ItemFile_Serialize;
 export type PluginInfo = PluginInfo_Serialize;
+export type ClaudeCodeStatus = ClaudeCodeStatus_Serialize;
+export type ClaudeCodePlugin = ClaudeCodePlugin_Serialize;
+export type { PluginExtras };
+export type ClaudeChatPlugin = ClaudeChatPlugin_Serialize;
 export type PluginItem = PluginItem_Serialize;
 export type { PluginScript, RefusedScript };
 export type SpottedRole = SpottedRole_Serialize;

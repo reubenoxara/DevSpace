@@ -38,6 +38,7 @@ describe("Apps", () => {
       "Triage",
       "Scripts",
       "Agents",
+      "Plugins",
       "Pipelines",
       "Runs",
       "Schedules",
