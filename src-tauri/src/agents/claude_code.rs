@@ -142,6 +142,8 @@ pub struct Installed {
     pub version: Option<String>,
     pub scope: Option<String>,
     pub enabled: bool,
+    /// The project it's installed for, at project or local scope.
+    pub project_path: Option<String>,
 }
 
 impl Installed {
@@ -348,13 +350,51 @@ pub struct ClaudeCodePlugin {
     pub enabled: bool,
     /// The short commit Claude Code has, from its version.
     pub commit: Option<String>,
-    /// Claude Code has a plugin of this name from another marketplace (its
-    /// id): DevSpace's isn't installed over it.
-    pub other: Option<String>,
+    /// Plugins of this name Claude Code has from other marketplaces. One at
+    /// user scope (or a scope DevSpace doesn't know) stops DevSpace's being
+    /// installed; one for a single project doesn't.
+    pub other: Vec<OtherInstall>,
     /// Its hooks and servers are let in, for this commit (full).
     pub let_in: Option<String>,
     /// The last thing that failed for it, in Claude Code's words.
     pub error: Option<String>,
+}
+
+/// A plugin of the same name that Claude Code has from another marketplace.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherInstall {
+    /// `name@marketplace`.
+    pub id: String,
+    /// Claude Code's scope: `user`, `project`, `local`, or `unknown`.
+    pub scope: String,
+    /// The project it's installed for, at project or local scope.
+    pub project: Option<String>,
+    /// Whether it stops DevSpace's copy being installed: anything but a
+    /// one-project install (project or local scope) would load beside it in
+    /// every session.
+    pub blocks: bool,
+}
+
+impl OtherInstall {
+    fn from(i: &Installed) -> OtherInstall {
+        let scope = i.scope.clone().unwrap_or_else(|| "unknown".into());
+        let one_project = matches!(scope.as_str(), "project" | "local");
+        OtherInstall {
+            id: i.id.clone(),
+            project: i.project_path.clone().filter(|_| one_project),
+            blocks: !one_project,
+            scope,
+        }
+    }
+
+    /// Where it is, for messages: `user scope`, `project scope in /path`.
+    fn place(&self) -> String {
+        match &self.project {
+            Some(p) => format!("{} scope in {p}", self.scope),
+            None => format!("{} scope", self.scope),
+        }
+    }
 }
 
 /// Claude Code's side of the plugin library.
@@ -383,13 +423,14 @@ pub fn states(
             });
             let other = installed
                 .iter()
-                .find(|i| {
+                .filter(|i| {
                     let (name, market) = i.split();
                     name == pin.name
                         && market != MARKETPLACE
                         && i.scope.as_deref() != Some("synced")
                 })
-                .map(|i| i.id.clone());
+                .map(OtherInstall::from)
+                .collect();
             ClaudeCodePlugin {
                 name: pin.name.clone(),
                 on: ours.is_some(),
@@ -436,7 +477,8 @@ pub fn is_let_in(let_in: &BTreeMap<String, String>, pin: &Pin) -> bool {
 
 /// Switches a plugin on: builds its copy, validates it and installs it (or,
 /// when Claude Code has it already, gives it the new copy). Refused when
-/// Claude Code has a plugin of the same name from another marketplace.
+/// Claude Code has a plugin of the same name from another marketplace for
+/// more than one project (one project's own install is left beside it).
 pub fn switch_on(
     cli: &Cli,
     market: &Marketplace,
@@ -452,9 +494,11 @@ pub fn switch_on(
         &BTreeMap::new(),
     )
     .remove(0);
-    if let Some(other) = mine.other {
+    if let Some(other) = mine.other.iter().find(|o| o.blocks) {
         return Err(format!(
-            "Claude Code already has `{other}`, a plugin of the same name from another marketplace. Uninstall it there first to use DevSpace's."
+            "Claude Code already has `{}` at {}, a plugin of the same name from another marketplace. Uninstall it there first to use DevSpace's.",
+            other.id,
+            other.place()
         ));
     }
     market.build(store, pin, let_in)?;
@@ -639,20 +683,28 @@ mod tests {
                 version: Some("1.2.0-devspace-7c6715c".into()),
                 scope: Some("user".into()),
                 enabled: true,
+                ..Default::default()
             },
             Installed {
                 id: "figma@claude-plugins-official".into(),
                 version: Some("2.2.157".into()),
                 scope: Some("user".into()),
                 enabled: true,
+                ..Default::default()
             },
             Installed {
                 id: "other@synced".into(),
                 scope: Some("synced".into()),
                 ..Default::default()
             },
+            Installed {
+                id: "tdd@claude-plugins-official".into(),
+                scope: Some("project".into()),
+                project_path: Some("/Users/me/JobHunter".into()),
+                ..Default::default()
+            },
         ];
-        let pins = [pin("kit"), pin("figma"), pin("other")];
+        let pins = [pin("kit"), pin("figma"), pin("other"), pin("tdd")];
         let let_in = BTreeMap::from([("kit".to_string(), pins[0].commit.clone())]);
         let errors = BTreeMap::from([("other".to_string(), "boom".to_string())]);
         let s = states(&pins, &installed, &let_in, &errors);
@@ -660,8 +712,30 @@ mod tests {
         assert_eq!(s[0].commit.as_deref(), Some("7c6715c"));
         assert!(is_let_in(&let_in, &pins[0]));
         assert!(!s[1].on);
-        assert_eq!(s[1].other.as_deref(), Some("figma@claude-plugins-official"));
-        assert!(!s[2].on && s[2].other.is_none());
+        assert_eq!(
+            s[1].other,
+            [OtherInstall {
+                id: "figma@claude-plugins-official".into(),
+                scope: "user".into(),
+                project: None,
+                blocks: true,
+            }]
+        );
+        assert_eq!(s[1].other[0].place(), "user scope");
+        assert!(!s[2].on && s[2].other.is_empty());
+        assert_eq!(
+            s[3].other,
+            [OtherInstall {
+                id: "tdd@claude-plugins-official".into(),
+                scope: "project".into(),
+                project: Some("/Users/me/JobHunter".into()),
+                blocks: false,
+            }]
+        );
+        assert_eq!(
+            s[3].other[0].place(),
+            "project scope in /Users/me/JobHunter"
+        );
         assert_eq!(s[2].error.as_deref(), Some("boom"));
     }
 
@@ -762,8 +836,20 @@ esac
             r#"[{"id":"kit@someone-else","version":"1.0.0","scope":"user","enabled":true}]"#,
         );
         let err = switch_on(&cli, &market, &store, &p, false).unwrap_err();
-        assert!(err.contains("kit@someone-else"), "{err}");
+        assert!(err.contains("`kit@someone-else` at user scope"), "{err}");
         assert!(!fs::read_to_string(&log).unwrap().contains("install"));
+
+        // One project's own install stays beside DevSpace's.
+        write(
+            &tmp.path().join("installed.json"),
+            r#"[{"id":"kit@someone-else","version":"1.0.0","scope":"project","enabled":false,"projectPath":"/Users/me/JobHunter"}]"#,
+        );
+        switch_on(&cli, &market, &store, &p, false).unwrap();
+        let calls = fs::read_to_string(&log).unwrap();
+        assert!(
+            calls.contains("plugin install kit --marketplace"),
+            "{calls}"
+        );
 
         fs::remove_file(tmp.path().join("installed.json")).unwrap();
         write(&tmp.path().join("fail"), "");

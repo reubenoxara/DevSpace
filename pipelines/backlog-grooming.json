@@ -1,0 +1,118 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Backlog grooming",
+  "description": "Takes a snapshot of every ticket in the repo's Jira project with the PRs that name them, then proposes grooming: merging duplicates, moving tickets to the status their work is at, into the right epic or to the right person, and comments, plus questions for design. Waits for your review (Request changes rejects a proposal, and later runs remember it), then previews every change and makes them once you press Continue. Nothing is deleted, and no summary or description is edited. The status report is off unless you set it to on.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Repo",
+      "required": true
+    },
+    {
+      "name": "status_report",
+      "label": "Status report",
+      "required": false
+    },
+    {
+      "name": "focus",
+      "label": "Look for",
+      "required": false
+    },
+    {
+      "name": "most",
+      "label": "Most proposals",
+      "required": false
+    },
+    {
+      "name": "notes",
+      "label": "Notes for this run",
+      "required": false
+    }
+  ],
+  "for": {
+    "repos": [
+      "Chill_Frontend"
+    ]
+  },
+  "steps": [
+    {
+      "id": "snapshot",
+      "projectId": "pipeline-tools",
+      "toolId": "board-snapshot",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      }
+    },
+    {
+      "id": "groom",
+      "projectId": "agents",
+      "toolId": "backlog-groom",
+      "after": [
+        "snapshot"
+      ],
+      "inputs": {
+        "client": "{inputs.client}",
+        "in_board": "{snapshot.board}",
+        "in_focus": "{inputs.focus}",
+        "in_most": "{inputs.most}",
+        "in_status_report": "{inputs.status_report}",
+        "in_notes": "{inputs.notes}"
+      },
+      "gate": {
+        "manual": false,
+        "review": true,
+        "condition": null
+      }
+    },
+    {
+      "id": "preview-changes",
+      "projectId": "pipeline-tools",
+      "toolId": "preview-changes",
+      "after": [
+        "groom"
+      ],
+      "inputs": {
+        "client": "{inputs.client}",
+        "file": "{groom.changes_file}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": {
+          "step": "groom",
+          "field": "changes",
+          "op": "isNot",
+          "value": "0"
+        }
+      }
+    },
+    {
+      "id": "update",
+      "projectId": "pipeline-tools",
+      "toolId": "update-tickets",
+      "after": [
+        "preview-changes"
+      ],
+      "inputs": {
+        "client": "{inputs.client}",
+        "file": "{groom.changes_file}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": {
+          "step": "groom",
+          "field": "changes",
+          "op": "isNot",
+          "value": "0"
+        }
+      }
+    }
+  ]
+}

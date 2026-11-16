@@ -20,13 +20,20 @@ import type { ClaudeCodePlugin, ClaudeCodeStatus, PluginExtras, PluginInfo } fro
 import { shortCommit as short } from "@/features/agent-editor/model";
 import { useLetInPluginExtras, useSetClaudeCodePlugin } from "./queries";
 
+type OtherInstall = ClaudeCodePlugin["other"][number];
+
+/** Where Claude Code has it: `user scope`, `project scope in /path`. */
+const place = (o: OtherInstall) =>
+  o.project ? `${o.scope} scope in ${o.project}` : `${o.scope} scope`;
+
 /** Why the switch can't be flipped, if it can't. */
 function blocked(plugin: PluginInfo, status: ClaudeCodeStatus | undefined) {
   if (!plugin.downloaded) return "Download it first.";
   if (status?.problem) return status.problem;
   const state = status?.plugins.find((p) => p.name === plugin.name);
-  if (state?.other)
-    return `Claude Code has ${state.other}, a plugin of the same name from another marketplace: uninstall it there to use DevSpace's.`;
+  const other = state?.other.find((o) => o.blocks);
+  if (other)
+    return `Claude Code has ${other.id} at ${place(other)}, a plugin of the same name from another marketplace: uninstall it there to use DevSpace's.`;
   return null;
 }
 
@@ -157,6 +164,21 @@ export function ClaudeCodeSection({
         </div>
       )}
       {why && !state?.on && plugin.downloaded && <p className="text-sm text-warning">{why}</p>}
+      {state?.other
+        .filter((o) => !o.blocks)
+        .map((o) => (
+          <p key={`${o.id} ${o.project ?? ""}`} className="text-sm text-fg-muted">
+            Claude Code also has <span className="font-mono text-xs text-fg">{o.id}</span> at{" "}
+            {o.scope} scope
+            {o.project && (
+              <>
+                {" "}
+                in <span className="font-mono text-xs text-fg">{o.project}</span>
+              </>
+            )}
+            : sessions there load that copy too.
+          </p>
+        ))}
       {state?.error && (
         <p role="alert" className="flex items-start gap-2 text-sm text-error">
           <CircleAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />

@@ -1380,7 +1380,7 @@ Decisions while building (2026-11-11):
 - **Letting in is per commit**: the `claudeCodeLetIn` setting keeps each plugin's let-in commit. When the pin moves, the hooks and servers are out again until the user reads them and lets them in. The page lists each hook as `Event (matcher): command` and each server as `name: command args` or its URL, from the default files and the manifest's fields. A let-in copy is the whole plugin as published (real files only), with DevSpace's hook added to its `hooks` list; a skills-only repository has none to let in.
 - **The session-start hook** is a file in the copy (`devspace/session-hook.json`, `SessionStart` with matcher `startup`), named by the copy's plugin.json.
 - **The CLI's environment** is the login shell's, with `CLAUDE_CODE_OAUTH_TOKEN` dropped, and `CLAUDE_CONFIG_DIR` dropped when it points into DevSpace's data folder (an account's), so it's always the user's own config. stdin is closed, `-y` is never passed, and each call has 2 minutes.
-- **Refusals**: a plugin of the same name that Claude Code has from another marketplace (claude.ai's synced ones aside), and a marketplace called `devspace` that's another folder, are refused with Claude Code's command to remove them; nothing is overwritten.
+- **Refusals**: a plugin of the same name that Claude Code has from another marketplace at user scope (claude.ai's synced ones aside; one installed for a single project, at project or local scope, is left beside DevSpace's and named on the page with its scope and project), and a marketplace called `devspace` that's another folder, are refused with Claude Code's command to remove them; nothing is overwritten.
 - **Claude chat: tried, then removed** (2026-11-13). From 2026-11-11 each plugin also had an **In Claude chat** switch that exported its skills as zips (`agents::chat_skills`, `chat-skills/<plugin>/<skill>.zip` in the data folder) for the user to upload in Settings › Capabilities › Skills. It worked, but uploading by hand, and again after every update, was too much friction. It's gone: the module, its three commands, the switch and the Plugins page's Chat column. Plugins are for Claude Code only (the terminal and the desktop app's Code tab, which read the same `~/.claude`). Anything left from it on this Mac, the `claudeChatPlugins` setting and `chat-skills/`, is no longer read. **Revisit later**: what was found on 2026-11-13, from Anthropic's docs:
   - Nothing lets a program add a skill to a claude.ai account on a Team plan. The Anthropic API's `/v1/skills` doesn't sync to claude.ai, and the Plugins API (`ce-plugins-2026-09-01`, Admin API key) is Enterprise only.
   - Chat and Cowork take plugins from a GitHub marketplace (Customize › Plugins › Add marketplace, with Sync automatically). DevSpace could push its `marketplace/` folder to a private repo and Chat would follow each push. Turned down: it's fragile, every teammate would have to set it up, and it breaks "DevSpace doesn't push".
@@ -1607,6 +1607,273 @@ Tasks:
 - A comparison of code-review and one variant over the ten PRs runs twice running, and both times every PR is reviewed.
 - Its results show, for each PR, whether the verdict matched and whether the report named what was planted, without opening a report.
 - Each review can take up to 80 turns, so ten PRs across two versions is twenty agent runs: the estimate shown before the comparison starts is close to what it cost.
+
+### Phase 33: Team locks
+
+> **Asked for by the user (2026-11-13).** Nothing built yet. The choices marked _proposed_ still need the user.
+
+Concurrency keys (Phase 21) stop runs overlapping on one Mac only: they live in each Mac's own `devspace.db`. Once teammates run DevSpace on their own Macs, nothing stops two of them running the same pipeline at once. The case that started this is **Figma to Jira Tickets**: `push.js` already leaves alone any ticket changed in Jira since the pull, so a second push doesn't overwrite the first, but both teammates spend a review on the same batch, and two pushes seconds apart can both create the same new ticket or page epic (the "created since the pull" check runs once, when push starts). Any pipeline that writes to something shared has the same problem (Tickets from Sigrid, Tickets from a plan, a schedule set up on two Macs). The user wants this for any pipeline, not just Figma's, so it belongs in DevSpace rather than in each tool.
+
+**The store:** an S3 bucket the team shares (or anything S3-compatible, such as R2 or MinIO, by endpoint), set up in a new **Settings › Team**: bucket, region, endpoint, prefix, an access key and secret, and the name teammates see ("Sam"). Kept in DevSpace's clients folder as `team.env` (`600`, masked like every secret, on every agent's deny list already; `team` becomes a reserved name, and the file isn't listed as a stray). A **Test** button takes and releases a test lock. Each teammate's key needs only `s3:GetObject` and `s3:PutObject` on `<bucket>/<prefix>locks/*`, plus `s3:ListBucket` on the bucket limited to that prefix: without it, S3 answers a lock that doesn't exist with 403 rather than 404, and DevSpace can't tell "free" from "not allowed".
+
+**How a lock works:**
+
+- One object per key, `locks/<sha256 of the key>.json`, holding who has it, the pipeline's name, the key, when it was taken and last renewed, when it expires, and the pipeline run's id. No inputs beyond what's in the key, and no reports or output.
+- **Take:** `PUT` with `If-None-Match: *`; S3 lets only one writer win. If the object exists but is released or expired, take it with `If-Match: <its ETag>`, so two teammates taking over an expired lock can't both win.
+- **Renew and release:** `PUT` with `If-Match` on the ETag DevSpace got back. Release writes `released: true` rather than deleting, so it needs no conditional delete.
+- Calls go through curl with `--aws-sigv4` and the key on stdin (`-K -`), as the connectors do: no AWS SDK or new crates. Clocks: `expires` is compared with S3's own `Date` header, not the Mac's clock.
+
+**What's locked:** a pipeline file gets `concurrency`, as tools have (`key`, `whenEmpty`), plus `team: true`, e.g. Figma to Jira Tickets: `{ "key": "figma-to-jira/{inputs.client}", "team": true }`. Without `team` it's a local key, which pipelines don't have today either. Tools' and runner agents' `concurrency` take `team` too (_proposed_: after pipelines).
+
+**When it's held:** _proposed:_
+
+- The start form says so before you start ("Sam has had this since 10:42"). Starting anyway makes a pipeline run that waits, with the reason, and starts by itself when the lock is free (checked every 30 s). A scheduled firing with `skip_if_running` skips instead.
+- A pipeline run holds its lock from start until it ends (finished, failed or stopped), through Continue and review gates: for Figma, the lock has to cover pull to push.
+- **Lease:** a lock expires 15 minutes after its last renewal. The coordinator renews it while steps run; the app renews it every 5 minutes while open, for its own pipeline runs waiting at a gate. A Mac that sleeps or quits at a gate lets the lock go.
+- **Before every step**, the coordinator renews the lock. If it was lost (expired and taken), the step doesn't start: "Sam took the team lock at 14:02. Start again." This matters most before a `publishes` step.
+- **Take over:** the pipeline run's page names the holder, and offers Take over (with a confirm) for when their Mac has gone and you can't wait for the lease to run out.
+- **Store unreachable:** a run with a team key doesn't start, saying why. It fails closed, with no override.
+- Home lists a run waiting on a teammate under running and queued, with who holds the lock.
+
+**Rules that change:** `AGENTS.md`'s "No network calls from the app" gains the team store's lock calls, only when Settings › Team is set up, and only to the bucket named there. "DevSpace doesn't push" stands: lock objects are DevSpace's own, not client repos, Jira or GitHub.
+
+Open questions for the user:
+
+- ~~Which store~~ **Decided (the user, 2026-11-13): S3.** Weighed against refs in a team GitHub repo, R2, Upstash Redis, Postgres (Neon, Supabase) and Jira: all cost about nothing at a team's usage (S3 about $0.10 a month for ~20k writes), and GitHub refs would have been the least to build, but would have needed DevSpace to write to GitHub. The store still sits behind a trait, so R2 or MinIO work by endpoint.
+- **Not a connector.** Connectors are reads served to runner agents during a run; the lock store is DevSpace's own, used only by the coordinator and the app, and no agent or run ever gets its key. It lives in Settings › Team.
+- One key per teammate, or one shared key? One each lets a key be revoked without affecting the rest. The holder's name is what they typed in Settings either way: this is trust within the team, not authentication.
+- The lease: 15 minutes means a lock waiting at a gate on a closed laptop is lost. A longer lease (hours) keeps it but leaves teammates waiting on a laptop that's gone, with Take over as the way out.
+- Do the keys count as client data? A key such as `figma-to-jira/chill_frontend` names a repo, and goes to the team's own bucket.
+
+Tasks:
+
+- [x] Terraform for the AWS side, `infra/team-locks/` (the user asked, 2026-11-13): the bucket (private, TLS only, old locks expire), a `devspace-team-locks` group with the policy above, and a `devspace-lock-<name>` user per teammate. No access keys in Terraform, so its state holds no secrets: each key is made with `aws iam create-access-key`. `terraform validate` passes; not yet applied.
+- [ ] The lock store behind a trait (take, renew, release, read), with a fake for tests like `FakeLaunchctl`, and curl's SigV4 calls; an ignored test against a real bucket
+- [ ] Settings › Team: the fields, `team.env`, masking, Test
+- [ ] `concurrency` on pipeline files (local and `team`), validation, the schema and the editor
+- [ ] Pipeline runs waiting on a lock (status, reason, the 30 s check), taking it when they start, releasing it when they end
+- [ ] Renewing: the coordinator before each step, the app for runs at a gate; a lost lock stops the next step
+- [ ] Take over on the pipeline run's page; the holder on the start form and Home
+- [ ] `team: true` on Figma to Jira Tickets
+- [ ] `AGENTS.md`'s network rule and its Pipelines section
+- [ ] Later: `team` on tools' and runner agents' keys, taken by the runner when a run leaves the queue
+
+**Done when:**
+
+- Two DevSpaces pointing at the same bucket (two data folders on one Mac will do): the second Figma to Jira Tickets waits, names who it's waiting for, and starts by itself when the first ends.
+- A lock taken over while the first waits at Continue stops the first's push, with the reason.
+- With the bucket unreachable, the pipeline doesn't start, and says why.
+
+### Phase 34: Agent teams inside one run
+
+> **Asked for by the user (2026-11-14).** A draft: nothing is built and nothing is agreed. The choices marked _proposed_ still need the user. Step 0 may show the rest isn't needed.
+
+Claude Code's **agent teams** (experimental, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, https://code.claude.com/docs/en/agent-teams) let a lead session start **teammates**. Each teammate is a full Claude Code session with its own context. Teammates message each other by name (`SendMessage`) and share a task list with dependencies, which they claim themselves. Sub-agents are different: they only hand a result back to the agent that started them. The docs' best fits are review and investigation, where peers check each other's work, for example competing explanations of a bug that teammates try to rule out.
+
+**Native teams don't fit DevSpace's runs as they are:**
+
+- **No teammates in `-p`.** The docs say that in non-interactive mode with `-p`, Agent SDK sessions included, Claude doesn't spawn teammates, and a named sub-agent runs as an ordinary sub-agent. Every run and App chat starts through `agents::guard` with `-p` and `stream-json`.
+- **Running interactive Claude Code in the PTY instead** would lose everything DevSpace builds on `stream-json`: refusals, reads, the session graph, Spend, rate-limit pauses and report status. A teammate's permission prompts would go to a lead session nobody is watching.
+- **Guardrails don't reach teammates.** Teammates ignore a definition's `skills`, so ticked plugin skills wouldn't reach them. The docs don't say how the sandbox applies to them.
+- **The team's state is somewhere DevSpace can't read.** Its mailbox and task list are under `~/.claude/teams/` and `~/.claude/tasks/`, which with an account's `CLAUDE_CONFIG_DIR` means inside `claude-config/`. DevSpace never reads that folder, so it couldn't show the team.
+
+**What earlier phases decided.** Phases 9–15 decided that "agents talking to each other live across runs (shared state between sandboxes) is out; collaboration is sub-agents inside one run, or pipelines across runs". Phases 15 and 23 (orchestrators) were then removed because every example was a plan that could be drawn in advance, and a pipeline does that visibly. This phase keeps both decisions:
+
+- **A team is one run.** It has one worktree, one sandbox profile, one run folder and one report, with several Claude Code sessions inside it. Nothing is shared across runs or sandboxes.
+- **It is only for work that can't be drawn in advance:** peers who challenge each other's findings while they work. Fan-out drawn in advance stays a pipeline's **for each**, and independent axes stay sub-agents.
+- **It has to earn its place in Evaluate.** If a team version of an agent doesn't beat its sub-agent version on the agent's test set, the phase is removed, as Phase 23 was.
+
+#### Step 0: try what `-p` already has
+
+The docs say a named sub-agent can be messaged with `SendMessage` without forming a team. If that works under `-p`, an orchestrator can give a reviewer another round with a peer's finding ("standards-reviewer flagged `x.ts:40`; is it in scope?"), and the reviewer's context is kept. Sub-agents still can't message each other, but the orchestrator can pass findings between them, which may be enough.
+
+- [ ] Check under `-p` with DevSpace's guardrails that an orchestrator can `SendMessage` a named sub-agent it started and that its context is kept. `SendMessage` isn't in any allow list today, so it's added for the test only
+- [ ] If it works: let an agent tick it (an `extraTools` rule, or a setting such as `followUpSubagents`), then try a second-round prompt on bug-triage and compare in Evaluate. If that's enough, stop here
+
+#### Shape (_proposed_), if step 0 isn't enough
+
+- **Defining a team.** `agent.json` gains `team`: `{ "members": ["hypothesis", "skeptic"], "maxMembers": 3, "maxWakes": 6, "maxCostUsd": 5 }`. Members are files in the agent's own `subagents/`, with the same frontmatter (`tools`, `model`, `effort`), so a member is a sub-agent that may also be started as a teammate. The canvas draws members as peers of the lead, joined to each other, and the settings form edits `team`. A team needs `permissions: readOnly` at first, because members share one worktree. Teams run on Claude Code only, not pi.
+- **The lead starts members.** The lead is the agent's own session. It starts a member with `team_spawn(member, prompt)`, only from `members` and at most `maxMembers` at once. DevSpace runs each member as its own `claude -p` session through `agents::guard`, with the same flags, settings, deny list, sandbox, plugins (members get their ticked skills, which native teammates wouldn't), connectors and account as the lead. Members can't start members.
+- **Coordination goes through DevSpace.** A small set of tools: `team_send(to, text)`, `team_inbox()`, `team_tasks()`, `team_add_task(title, after)`, `team_claim(id)` and `team_done(id, note)`. They are served by the connector process DevSpace already gives every run as its only MCP server (`DevSpace __connector`, started with `--team <run> --member <name>` per session), so DevSpace knows who is calling and one member can't send as another or finish another's task. It also adds no new process or network. State lives in the run folder, `runs/<id>/team/` (`tasks.json`, `messages.jsonl`), never in `~/.claude`. _Alternative:_ files in a shared writable folder, as Phase 15's requests were, which is simpler but lets members forge each other's entries.
+- **Waking members.** A member whose turn ends with mail or an unclaimed task waiting is resumed with `--resume <session> -p <its new messages>`, as review's Request changes and App chats already resume sessions. A member with nothing waiting is idle. A member's message to the lead wakes the lead. The team ends when the lead's turn ends with every member idle and no open tasks. The lead writes the report as usual, with `reportFields`.
+- **Caps.** The caps are members at once, wakes per member, spend for the whole run (from each session's `session.json`) and the run's wall-clock limit. Past a cap DevSpace stops the members and resumes the lead once to write up what it has, with `status: incomplete: team cap`, which shows as "report incomplete" (`Run.reportStatus`) and on Home. Nobody waits on a question in the middle of a run.
+- **Messages are data.** The prompt and each delivered message say so. No member can reach the user, approve anything, or change another's tools. Messages are masked like the report when the run ends.
+- **Account slots.** _Proposed:_ every live member session takes a slot on the run's account, so Settings' limits and rate-limit pauses hold. A member waiting for a slot is queued inside the run, and the run's output says why.
+- **Native teams stay off.** DevSpace's settings passed with `--settings` set `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` to `"0"`, so the user's own setting can't change how a run delegates.
+- **Seeing a team.** Each member's session log sits beside the lead's in the agent's `agentLogs`, and `agentlogs::sessions` matches all of them to the run. The session graph draws members as peers with messages as packets on the edges between them (Phase 9 left team collapse out until runs needed it). The run page gets a **Team** tab with members, status and wakes, the task list, and the messages in order. `refusals.json` and `reads.json` say which member made each call, as they already do for sub-agents.
+- **If Claude Code adds teams to `-p`:** compare the native version with this one against the guardrails above (skills, sandbox, where the state lives), and swap if it holds them. The team hooks (`TeammateIdle`, `TaskCreated`, `TaskCompleted`) would then be how DevSpace keeps the caps.
+
+**First agent:** bug-triage, with `hypothesis` members that each try to prove one explanation and a `skeptic` that tries to break theirs. Next could be codebase-review or security-auditor, with reviewers who check each other's findings.
+
+Open questions for the user:
+
+- Is step 0 enough? If a second round through the orchestrator gives most of the gain, the rest is a lot to build and keep up.
+- MCP tools through the connector process, or files in a shared folder?
+- Does every member session take an account slot, or does the whole team take one?
+- Members that edit code (jira-pickup splitting frontend from backend) would each need a worktree and a lead that merges their branches. Out of this phase?
+- How much better does a team need to be in Evaluate to stay: a better match on the expected cause, and at what extra cost?
+
+Tasks:
+
+- [ ] Step 0 (above)
+- [ ] `team` in `agent.json`: types, validation (members are files in `subagents/`, `readOnly`, Claude Code only), the schema, the settings form and the canvas
+- [ ] The team tools in the connector process, keyed by run and member, with `runs/<id>/team/`
+- [ ] Agent mode: `team_spawn` starting member sessions through `agents::guard`, waking with `--resume`, idle and the end, caps, and the lead's write-up past a cap
+- [ ] Account slots for member sessions
+- [ ] `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` set to `"0"` in DevSpace's settings
+- [ ] Session matching and the graph for members; `refusals.json` and `reads.json` by member; the run page's Team tab
+- [ ] A team version of bug-triage, and an Evaluate comparison against its sub-agent version
+- [ ] Tests: agent mode with a stand-in `claude` (spawn, a message waking a member, a claimed task, a member unable to send as another, each cap, the end), and the tools refusing a member outside `members`
+- [ ] `AGENTS.md`: teams under runner agents
+
+**Done when:**
+
+- A bug-triage team run on a test-set ticket starts two hypothesis members and a skeptic. They exchange messages and claim tasks, and the lead writes the report. All of it is visible in the Team tab and the graph, within the caps, with every member's refused calls in the Refused tab.
+- A run past a cap ends with "report incomplete" and the lead's write-up.
+- The Evaluate comparison is in, and the user has decided whether teams stay.
+
+### Phase 35: Backlog grooming
+
+> **Asked for by the user (2026-11-16); its choices agreed the same day (see Decided); stages 1 and 2 built the same day.** Stage 1 ran once on CDC (2026-11-16). After reading that report the user asked for the agent's actions to be made once they sign them off, so stage 2 was built straight away rather than after a few weeks of reports. Not yet run with stage 2.
+>
+> **Changed with the user later the same day** (after the first report): grooming must actually groom, so the agent now proposes **merges, status moves, epics and assignments** as well as links and comments, still made only after Approve and Continue; **nothing is deleted** (Cancelled instead); and it covers **all of CDC**, not only the Figma tickets. Where the text below says link only, frontend only or `component = DEV`, this replaces it.
+
+The user asked for a product or project manager agent that merges duplicate tickets and prioritises them. They first asked about adding it to **Figma to Jira Tickets**, and it was kept out of that pipeline (2026-11-16):
+
+- **Merging fights the Figma sync.** Every Figma ticket is tied to its node by a fixed label (`figma-block-<node-id>`). The duplicate is in Figma, so it is fixed there. (Corrected 2026-11-16: the sync leaves Cancelled tickets alone (`JIRA_IGNORED_STATUSES`), so a duplicate merged by cancelling it stays merged. What it does undo is a move between To Do and Backlog, which it sets from Figma, and a major design change reopens a Done ticket.)
+- **A batch is the wrong scope.** `figma-review` already reads the whole batch and skips "a duplicate of another ticket in the batch". What it can't see is the rest of the board: hand-written tickets, tickets from Sigrid or a plan, and Figma tickets from earlier runs.
+- **Another step slows every push.** A second agent run and a second report before Continue, and a longer hold on the team lock (Phase 33).
+
+So grooming is its own pipeline over the whole board, on a schedule, built like **Tickets from Sigrid**: one step reads, an agent proposes and its proposal waits for review, and later a script of the user's writes to Jira after Continue. DevSpace still never writes to Jira itself.
+
+**Related, separate:** give `figma-review` the Jira search read, so it skips a new ticket that looks like one already on the board and asks design about it. That catches a duplicate before it's made. _Proposed_, a small change to its `agent.json` and `SKILL.md`.
+
+#### The board snapshot
+
+A script in `../Workflows/pipeline-tools`, `board-snapshot.js` (`board-snapshot` in `pipeline-tools.devspace.json`), reads the repo's Jira project (`JIRA_PROJECT`, `CDC` for Chill_Frontend, taken from Chill's `client.env`) with the user's login (`envFromClients`, as `create-tickets.js` takes it), and the clone's PRs with the user's `gh` (`REPO_DIR`), and writes `out/board-<PROJECT>.json` (mode 600). It reads only.
+
+- **Which tickets:** everything not Done, plus what was Done in the last 90 days (`--days`), so a component that repeats finished work is caught. Oldest first (no rank, with no build order), through the v2 search so descriptions come as wiki markup, paged until there are no more, 1000 at most.
+- **Which PRs:** the clone's open PRs and those merged in the same days, each with the ticket keys in its title and branch. Without a clone, or if `gh` fails, the snapshot has none and says why.
+- **Frontend only:** CDC holds both CMS-Frontend's and CMS-Backend's tickets, and only frontend tickets are groomed. Nothing in Jira marks a ticket as frontend, but every frontend ticket is made by the Figma pipeline and every backend ticket by hand. So a `--jql` option adds a filter that the pipeline sets to `component = DEV` (Chill CMS's `JIRA_COMPONENT`, which `push.js` gives every ticket and page epic it makes). JQL can't match a label by its start, so the snapshot also marks each ticket `figma: true` when it has a `figma-` label (`figma-atom-…`, `figma-block-…`, `figma-page-…`) or is a page epic (`Page - …`).
+- **Each ticket:** key, summary, type, status, its category and when it last changed (`statuscategorychangedate`), priority, labels, components, epic, links (with the other ticket's status), assignee, created, updated, resolved, `figma`, its "What to build" text (600 characters), how many acceptance criteria, its questions for design, and the start of its description (500 characters, without images). Values of secret-looking variables in the script's environment are masked.
+- **One ticket per line, one PR per line**, so the agent can Grep for a key and Read a part at a time: Claude Code's Read cuts lines over 2000 characters, which is why the excerpts are short.
+- **Fields:** `board` (the file's path), `count`, `figma` (how many the Figma pipeline made), `project`, `prs`. The report names the tickets without `figma`, for the check in the tasks.
+- **Why a script and not the agent's Jira search:** `jira_search` returns at most 50 tickets and no paging, and leaves out labels, components and links. Reading a board of a few hundred tickets one `jira_issue` call at a time would take most of a run. A snapshot is also what the Figma pipeline's pull step does, and it makes the run repeatable for Evaluate.
+
+#### The agent, `agents/backlog-groom`
+
+- **Workspace:** `none`: the snapshot has the PRs, so it needs no worktree. Runs on one repo never overlap (`concurrency`: `backlog-groom/{client}`), since each reads and writes the memory. **For:** Chill_Frontend (`for.repos`) to start. A repo with no `JIRA_PROJECT` gets a report saying so.
+- **A `DEV` ticket without `figma: true`** (someone gave a hand-made ticket the component) is left alone and listed in the report under "Looks like backend", so it can be checked. It's never proposed as a duplicate or for tidying.
+- **Inputs:**
+  - `board` (file): the snapshot.
+  - `focus` (choice): `everything` (the default), `duplicates`, `hygiene`.
+  - `most` (text, default `15`): the most proposals in one report.
+  - `notes` (long text): e.g. "the header blocks are being redesigned, leave them alone".
+  - `status_report` (choice, `off` or `on`, default `off`): adds the weekly status report (below). A choice because agent inputs have no on/off kind (`AgentInputKind` is text, long text, choice or file). The Run form, the pipeline's start form and a schedule all show it as a picker.
+- **Reads (During):** `jiraIssue` (a likely duplicate's full description and comments) and `jiraSearch`. No GitHub reads (the PRs are in the snapshot) and no roadmap read while there's no build order.
+- **Plugins:** pstack's `unslop` only, for the wording of reasons and comments. No installed skill does backlog grooming. mattpocock-skills' `triage` is closest, but it labels GitHub issues and signs its comments as AI, so the agent's own `SKILL.md` carries the know-how and borrows triage's outcomes (needs info, ready to build, won't do).
+- **What it looks for:**
+  - **Duplicates.** Two Figma components that are the same thing to build. Each pair comes with the evidence, which one to keep, a `Relates` link and a question for design. Desktop and Mobile tickets for one page, and variants that differ in what's built, aren't pairs.
+  - **Hygiene.** Out of step with a PR (open with a merged PR, or Done with only an open one); stalled (In Progress with no assignee, or not updated in 21 days); stale (To Do not updated in 60 days); unclear (no "What to build" and no criteria); waiting on design (questions older than 14 days); blocked by something now Done.
+- **Hands off what other tools own:**
+  - **Figma tickets** (Chill CMS's component or a `figma-` label): never their description or status, which the sync rewrites on the next push. Only a link or a comment. A duplicate pair of Figma tickets becomes a question for design, not a merge.
+  - **Sigrid tickets** (label `sigrid`): only links. Their `Sigrid:` line stays as it is.
+- **Remembers what the user said no to.** The agent reads `reports/<name>.memory.json` (beside its report) at the start and writes it at the end: each proposal it made with a stable id (`dup:CDC-12+CDC-40`, `stale:CDC-7`), whether it was taken up, and when. A proposal the user rejected doesn't come back unless one of its tickets was updated after the rejection. Request changes at the review gate is how the user rejects ("CDC-12 and CDC-40 are different pages"), and it resumes the session, which updates the memory. Approve doesn't run the agent again, so the next run takes whatever the last one proposed and nobody rejected as taken up (`accepted`): it isn't proposed again in full, only listed under "Still open from earlier" while it's still true.
+- **What it writes:** its report (Summary, Duplicates, Out of step with a PR, Stalled, Stale, Unclear, Blocked by something finished, Questions for design, Still open from earlier, Left alone, Looks like backend, Cut), the memory file, and a changes file beside the report (`reports/<name>.changes.json`, written even when empty) for stage 2. Changes are a `Relates` link or a comment, each with its proposal's id. Fields: `status`, `count`, `duplicates`, `stale`, `changes_file`, `shipped`, `status_file`. With no worktree the run is named after the repo, so the files are `reports/chill_frontend.*`.
+- **Rules:** plain British English, no mention of how it was written, never a secret, as `figma-review` and `sigrid-triage` have.
+
+#### The weekly status report (off by default)
+
+Asked for by the user (2026-11-16), **behind a toggle**: `status_report`, off unless a run or schedule turns it on. With it off, the agent reads and writes nothing for it, so grooming runs cost the same as without it.
+
+With it on, the agent also writes `reports/<name>.status.md`, separate from the grooming report so it can be forwarded on its own. It covers the frontend tickets only, and the period since the last run that had it on (kept in the memory file), else the last 7 days:
+
+- **Shipped:** tickets that moved to Done, and CMS-Frontend PRs merged (from the snapshot), each PR with the ticket it names.
+- **Blocked:** tickets blocked by one that isn't Done, and for how long.
+- **Waiting on design:** tickets whose "Questions for design" section (added by `push.js` from `figma-review`) is still there, oldest first, with how long each has waited.
+- **Out of step:** a PR merged while its ticket is still open, or a ticket in Done whose PR never merged.
+
+It reads facts and doesn't judge: no forecasts, no talk of who is slow. Nothing is sent anywhere. The user reads it and forwards it if they want to. It is client data, kept on this Mac like the other reports.
+
+For this, the snapshot takes each ticket's `resolutiondate` and `statuscategorychangedate` (when it last changed status, read without the changelog), its questions for design as their own list, and the PRs. The report's fields `shipped` and `status_file` are empty when the toggle is off. The memory's `statusUntil` is where the next period starts.
+
+#### The pipeline, `pipelines/backlog-grooming.json` (**Backlog grooming**)
+
+Stage 1, report only:
+
+1. **Snapshot** (`pipeline-tools/board-snapshot`).
+2. **Groom** (`backlog-groom`, `{snapshot.board}`, `{inputs.status_report}`), gated for **review**. The pipeline's `status_report` input is off by default.
+
+Stage 2 (built 2026-11-16, at the user's request after the first report):
+
+3. **Preview changes** (`pipeline-tools/preview-changes`): `update-tickets.js --preview`, which writes `out/changes-preview.json` (not `create-tickets.js`'s `out/preview.json`, so the two pipelines can't overwrite each other's preview) for **Before you continue**. Skipped when `{groom.changes}` (entries in the changes file) is 0.
+4. **Apply changes** (`pipeline-tools/update-tickets`): `publishes`, waits for Continue, and applies only what its preview showed, refusing a changes file that changed since.
+
+`update-tickets.js` makes six kinds of change (2026-11-16, widened from links and comments): **merge** (the duplicate to Cancelled with resolution Duplicate where the transition asks for one, a Duplicate link to the ticket kept, a comment), **move** (through the workflow's own transition; to Cancelled only with a comment; never a Figma ticket between To Do and Backlog), **epic**, **assign** (by display name, one match among assignable people, or unassign), **link** (`Relates`) and **comment**. Moves, epics and assignments may carry a comment. Setting Priority comes back with the build order. Every key must be in the repo's project, at most 30 changes; what's already done or not possible is marked in the preview and left alone; a change whose ticket's status, epic or assignee changed between the preview and Continue is left alone and listed; one that fails doesn't stop the rest; a comment that says how it was written (Claude, AI, a language model) is refused. It never deletes a ticket or edits a summary or description. It never closes, moves, edits a description or deletes a ticket. Closing a duplicate stays with the user, who has the link to follow.
+
+Weekly on a schedule (`skip_if_running`), once a few runs by hand read well. A run still waiting for review skips the next firing, so reports never pile up unseen.
+
+Decided with the user (2026-11-16):
+
+- **CDC first**, Chill's project, where the Figma tickets go.
+- **Priority only, when there is an order.** Jira's Priority field and the board's order (rank, set through the Agile API) are different things. Nothing changes the rank.
+- **No build order for now.** The agent finds duplicates and tidy-up jobs only: no "next to build", no roadmap read and no Priority changes. If the build order comes back later, it uses the Blocks links, a roadmap the user names and Priority (not rank).
+- **Frontend tickets only** (_replaced the same day, below_). CDC holds both CMS-Frontend's and CMS-Backend's tickets. Grooming covers the frontend's.
+- **Link only** (_replaced the same day, below_). `update-tickets.js` never closes a duplicate. It adds a link, and closing stays with the user. Built as a `Relates` link rather than Jira's Duplicate type (2026-11-16): until design merges the components, both are still real in Figma, and Duplicate would say one ticket is redundant. The next Figma run settles which one goes.
+- **The agent's actions are made once the user signs them off** (2026-11-16, after the first report). Two sign-offs: Approve at the review gate (or Request changes, to reject some), then Continue after the preview shows exactly what will be posted. The agent still never writes to Jira itself; the user's own script does, as for Tickets from Sigrid.
+- **Grooming makes real changes** (2026-11-16, after the first report: "I need the backlog groomed! this means merging, moving tickets etc"). The user picked merging duplicates, moving status, moving into an epic and assigning, and cancelling rather than deleting.
+- **All of CDC** (2026-11-16): frontend and backend, the codebase-review tickets too. The snapshot no longer filters on `component = DEV`; `figma` marks the tickets the Figma sync keeps, and only those get its limits.
+- **Request changes is how the user rejects a proposal.** It resumes the agent's session with the feedback, and the agent records the rejection in its memory file. The preview has no way to untick a proposal.
+- **Frontend means made by the Figma pipeline.** Nothing else marks a ticket as frontend, and backend tickets are written by hand. The snapshot filters on `component = DEV`, and the agent checks for a `figma-` label (above).
+
+**What that means for the agent.** Every ticket it grooms is a Figma ticket, so the hands-off rule covers all of them: it never proposes a change to a description or status, only links and comments. A duplicate is two Figma components that are the same thing, so it always becomes a question for design rather than a link to follow. Its most useful finds are then likely to be:
+
+- duplicate components across Figma runs, for design to merge in Figma,
+- tickets still open whose CMS-Frontend PR has merged,
+- In Progress tickets with no assignee, or not updated in weeks,
+- To Do tickets that `figma-review` left with open questions for design that nobody has answered.
+
+The first few reports will show whether that's enough to keep running every week. If most weeks have nothing in them, it runs monthly or by hand instead.
+
+Found while building (2026-11-16):
+
+- **`githubSearch` is code search only** (`search/code`), so the agent couldn't find merged PRs with it. The snapshot reads the PRs with `gh` instead, as `list-prs.js` does, so the agent needs no GitHub reads and no worktree.
+- **Descriptions come through the v2 search** (`2/search/jql`): v3 sends them as Atlassian's document format, while the Figma tickets' sections (`h3. What to build`, `h3. Acceptance criteria`, `h3. Questions for design`, from `chill-cms/lib/description.js`) are wiki markup.
+- **Approve doesn't resume the agent**, only Request changes does, so "taken up" is worked out on the next run (above).
+- **The first report read as if the agent had acted** (the user, 2026-11-16): nothing said it was only proposals. The report now opens with **What happens next**: that nothing has changed in Jira yet, the exact links and comments Continue would post, and that Request changes drops one. Proposals in the changes file are marked `Link to post:` or `Comment to post:`, the rest `For you:`.
+- **109 of CDC's 311 `DEV` tickets weren't made by the Figma pipeline** (first run): the 73 codebase-review tickets, infrastructure tasks, and some frontend tickets (bugs, QA test tickets, tickets from before the pipeline). The agent left them out, as designed, so frontend bugs and early tickets aren't groomed. Still to decide how to take those in.
+- **The plan's 1500-character excerpt was too long** for one ticket per line, so the snapshot keeps the sections the agent needs (what to build, criteria count, questions) and a shorter excerpt.
+- **The agent missed duplicates a person sees at a glance** (the user, 2026-11-16, with Jira's list of `Page - Car-Policy-Documents-…`): with 300-odd tickets read a part at a time, it never set every summary beside every other. The 16 policy documents pages were really one page per insurer (Jira's list cuts the name off), 32 tickets for one build, two with PRs; and the snapshot also held Figma tickets with the same summary as hand-made Stories (`Block - Section/Explore Chill`, `Cards/Product`, `Insurer Banner/Type 1`). The snapshot now compares every summary with every other itself (words in common, a typo allowed, Desktop, Mobile and epics kept apart, sub-tasks left out) and lists the groups as `similar` before the tickets: 35 on CDC. The agent decides on every group: a duplicate to merge, **variants** of one build (merged into the default ticket as one proposal when none has work of its own, else a question), or separate, each said in a line. The changes file holds 60 changes now, so a group of variants fits beside the rest.
+- **Done tickets without a resolution were missing** (the agent, first run): the query took Done tickets by `resolved`, which at least 50 Done tickets don't have. It takes them by `statusCategoryChangedDate` now.
+
+Tasks:
+
+- [x] The user: which board, Priority or rank, closing duplicates, how to reject (2026-11-16)
+- [x] The user: no build order for now, frontend tickets only (2026-11-16)
+- [x] The user: what marks a frontend ticket on CDC (nothing but its source: the Figma pipeline, 2026-11-16)
+- [x] Check on the first snapshot how many `DEV` tickets have no `figma-` label: 109 of 311, including the codebase-review tickets and some frontend bugs (above)
+- [x] The user: whether frontend tickets made by hand should be groomed too (everything on CDC, 2026-11-16)
+- [x] Merges, moves, epics and assignments in `update-tickets.js` with tests, the snapshot over all of CDC with its statuses, and the agent's `SKILL.md` for them
+- [x] `board-snapshot.js` with tests, and `board-snapshot` in `pipeline-tools.devspace.json`
+- [x] `agents/backlog-groom`: `agent.json` and `SKILL.md` (duplicates, hygiene, frontend only, the hands-off rules, the memory file, the changes file, the report's fields)
+- [x] `pipelines/backlog-grooming.json`, stage 1, passing the test that checks committed pipelines
+- [x] The status report behind `status_report`: the snapshot's extra fields and the agent's section of `SKILL.md`
+- [ ] A run each way, with the status report off and on
+- [ ] Three runs by hand on CDC, and a test set for Evaluate from one: pairs the user marks as real duplicates and not
+- [ ] A weekly schedule
+- [x] `similar` groups in the snapshot and the agent deciding on each, with variants; Done tickets by when they went Done (2026-11-16)
+- [x] Stage 2: `update-tickets.js` with `--preview` and tests, `preview-changes` and `update-tickets` in the manifest (`publishes`, `preview`), and the pipeline's last two steps
+- [x] The report's What happens next section and `changes` field
+- [ ] A run through to Continue on CDC, checking the links and comments in Jira match the preview
+- [ ] `figma-review`: the Jira search read and the duplicate question (the related change above)
+- [x] `AGENTS.md`: the agent and the pipeline, where the others are named
+
+**Done when:**
+
+- A run on CDC reports at most `most` proposals, all on frontend tickets, each with its evidence, and leaves Figma and Sigrid tickets' content alone.
+- A second run doesn't propose what the user rejected in the first, unless one of its tickets has changed since.
+- With `status_report` off, no status file is written and no PR search is made. With it on, the status file covers the period since the last run that had it on.
+- In stage 2, nothing reaches Jira before Continue, the changes match the preview, and no ticket is closed, moved or rewritten.
 
 ### Later, maybe: running target code in a container sandbox
 

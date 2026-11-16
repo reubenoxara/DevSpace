@@ -1,0 +1,3 @@
+bucket_name = "oxara-devspace-locks"
+region      = "eu-west-2"
+teammates   = ["reuben"]

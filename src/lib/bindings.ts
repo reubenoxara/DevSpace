@@ -1495,10 +1495,11 @@ export type ClaudeCodePlugin_Deserialize = {
 	/**  The short commit Claude Code has, from its version. */
 	commit?: string | null,
 	/**
-	 *  Claude Code has a plugin of this name from another marketplace (its
-	 *  id): DevSpace's isn't installed over it.
+	 *  Plugins of this name Claude Code has from other marketplaces. One at
+	 *  user scope (or a scope DevSpace doesn't know) stops DevSpace's being
+	 *  installed; one for a single project doesn't.
 	 */
-	other?: string | null,
+	other: OtherInstall_Deserialize[],
 	/**  Its hooks and servers are let in, for this commit (full). */
 	letIn?: string | null,
 	/**  The last thing that failed for it, in Claude Code's words. */
@@ -1515,10 +1516,11 @@ export type ClaudeCodePlugin_Serialize = {
 	/**  The short commit Claude Code has, from its version. */
 	commit: string | null,
 	/**
-	 *  Claude Code has a plugin of this name from another marketplace (its
-	 *  id): DevSpace's isn't installed over it.
+	 *  Plugins of this name Claude Code has from other marketplaces. One at
+	 *  user scope (or a scope DevSpace doesn't know) stops DevSpace's being
+	 *  installed; one for a single project doesn't.
 	 */
-	other: string | null,
+	other: OtherInstall_Serialize[],
 	/**  Its hooks and servers are let in, for this commit (full). */
 	letIn: string | null,
 	/**  The last thing that failed for it, in Claude Code's words. */
@@ -3030,6 +3032,41 @@ export type Offer_Serialize = {
 	allowed: boolean,
 	/**  Something to know before allowing it. */
 	caution: string | null,
+};
+
+/**  A plugin of the same name that Claude Code has from another marketplace. */
+export type OtherInstall = OtherInstall_Serialize | OtherInstall_Deserialize;
+
+/**  A plugin of the same name that Claude Code has from another marketplace. */
+export type OtherInstall_Deserialize = {
+	/**  `name@marketplace`. */
+	id: string,
+	/**  Claude Code's scope: `user`, `project`, `local`, or `unknown`. */
+	scope: string,
+	/**  The project it's installed for, at project or local scope. */
+	project?: string | null,
+	/**
+	 *  Whether it stops DevSpace's copy being installed: anything but a
+	 *  one-project install (project or local scope) would load beside it in
+	 *  every session.
+	 */
+	blocks: boolean,
+};
+
+/**  A plugin of the same name that Claude Code has from another marketplace. */
+export type OtherInstall_Serialize = {
+	/**  `name@marketplace`. */
+	id: string,
+	/**  Claude Code's scope: `user`, `project`, `local`, or `unknown`. */
+	scope: string,
+	/**  The project it's installed for, at project or local scope. */
+	project: string | null,
+	/**
+	 *  Whether it stops DevSpace's copy being installed: anything but a
+	 *  one-project install (project or local scope) would load beside it in
+	 *  every session.
+	 */
+	blocks: boolean,
 };
 
 export type Output = {

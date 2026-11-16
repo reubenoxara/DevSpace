@@ -1,0 +1,51 @@
+{
+  "name": "Backlog grooming",
+  "description": "Reads a snapshot of the whole board and proposes the grooming it needs: merging duplicates, moving tickets to the status, epic or person their work is at, and comments, each with its evidence. The pipeline's Update tickets step makes them once you approve and press Continue; it changes nothing in Jira itself, deletes nothing and edits no description. Remembers what you rejected. With the status report on, also writes the week's status.",
+  "for": { "repos": ["Chill_Frontend"] },
+  "workspace": "none",
+  "context": { "ticket": false, "images": false },
+  "inputs": [
+    {
+      "name": "board",
+      "label": "Board snapshot",
+      "kind": "file",
+      "description": "board-CDC.json from the Board snapshot step: Workflows/pipeline-tools/out/board-<PROJECT>.json.",
+      "required": true
+    },
+    {
+      "name": "focus",
+      "label": "Look for",
+      "kind": "choice",
+      "description": "Duplicates to merge, tidying (tickets out of step with their PRs, stalled, stale, without an epic or unclear), or both.",
+      "options": ["everything", "duplicates", "hygiene"],
+      "default": "everything"
+    },
+    {
+      "name": "most",
+      "label": "Most proposals",
+      "kind": "text",
+      "description": "The most proposals in one report, 30 at the very most.",
+      "default": "15"
+    },
+    {
+      "name": "status_report",
+      "label": "Status report",
+      "kind": "choice",
+      "description": "On also writes a status report for the period since the last one: shipped, blocked, waiting on design, out of step.",
+      "options": ["off", "on"],
+      "default": "off"
+    },
+    {
+      "name": "notes",
+      "label": "Notes",
+      "kind": "longText",
+      "description": "Anything for this run, e.g. \"the header blocks are being redesigned, leave them alone\"."
+    }
+  ],
+  "permissions": "readOnly",
+  "connectors": { "jiraIssue": "during", "jiraSearch": "during" },
+  "plugins": [{ "name": "pstack", "only": ["skills/unslop"] }],
+  "maxTurns": 120,
+  "reportFields": ["status", "count", "changes", "duplicates", "stale", "changes_file", "shipped", "status_file"],
+  "concurrency": { "key": "backlog-groom/{client}" }
+}

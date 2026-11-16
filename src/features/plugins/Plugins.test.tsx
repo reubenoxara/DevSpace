@@ -175,7 +175,7 @@ const claudeCode = (plugins: Partial<ClaudeCodePlugin>[] = []) => ({
     on: false,
     enabled: false,
     commit: null,
-    other: null,
+    other: [],
     letIn: null,
     error: null,
     ...p,
@@ -211,11 +211,43 @@ describe("Plugins in your own Claude Code", () => {
 
   it("can't switch on over a plugin of the same name, or without Claude Code", async () => {
     ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
-    ipc.claudeCodePlugins.mockResolvedValue(claudeCode([{ other: "kit@elsewhere" }]));
+    ipc.claudeCodePlugins.mockResolvedValue(
+      claudeCode([
+        { other: [{ id: "kit@elsewhere", scope: "user", project: null, blocks: true }] },
+      ]),
+    );
     renderApp("/plugins/agents/kit");
     const section = await screen.findByRole("region", { name: "In Claude Code" });
-    expect(await within(section).findByText(/Claude Code has kit@elsewhere/)).toBeInTheDocument();
+    expect(
+      await within(section).findByText(/Claude Code has kit@elsewhere at user scope/),
+    ).toBeInTheDocument();
     expect(within(section).getByRole("switch")).toBeDisabled();
+  });
+
+  it("can switch on beside one project's own install, naming the project", async () => {
+    ipc.pluginLibrary.mockResolvedValue(library([makePlugin()]));
+    ipc.claudeCodePlugins.mockResolvedValue(
+      claudeCode([
+        {
+          other: [
+            {
+              id: "kit@elsewhere",
+              scope: "project",
+              project: "/Users/me/JobHunter",
+              blocks: false,
+            },
+          ],
+        },
+      ]),
+    );
+    renderApp("/plugins/agents/kit");
+    const section = await screen.findByRole("region", { name: "In Claude Code" });
+    await waitFor(() =>
+      expect(section).toHaveTextContent(
+        "Claude Code also has kit@elsewhere at project scope in /Users/me/JobHunter",
+      ),
+    );
+    await waitFor(() => expect(within(section).getByRole("switch")).toBeEnabled());
   });
 
   it("shows Claude Code's error, and offers the pinned commit when it has an older one", async () => {

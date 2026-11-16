@@ -3,7 +3,7 @@
   "id": "pipeline-tools",
   "root": "../../Workflows/pipeline-tools",
   "name": "Pipeline tools",
-  "description": "Lists that a pipeline's for-each box runs its steps over: a repo's open pull requests, and Jira tickets made from a plan.",
+  "description": "Lists that a pipeline's for-each box runs its steps over: a repo's open pull requests, and Jira tickets made from a plan. Also a snapshot of a Jira board for backlog grooming, and the changes it proposes.",
   "tools": [
     {
       "id": "list-prs",
@@ -179,6 +179,92 @@
       ]
     },
     {
+      "id": "board-snapshot",
+      "name": "Board snapshot",
+      "kind": "script",
+      "description": "Takes a snapshot of the repo's Jira project for the backlog grooming agent: every ticket not Done and those Done lately, one per line, with the clone's open and recently merged PRs. Reads Jira and gh; writes nothing to either.",
+      "command": [
+        "node",
+        "board-snapshot.js",
+        ["--jql", "{jql}"],
+        ["--days", "{days}"]
+      ],
+      "envFromClients": ["JIRA_URL", "JIRA_PROJECT", "JIRA_EMAIL", "JIRA_API_TOKEN", "REPO_DIR"],
+      "params": [
+        {
+          "name": "client",
+          "type": "client",
+          "label": "Repo",
+          "required": true,
+          "description": "Its Jira site and project (JIRA_URL, JIRA_PROJECT) are read, and its clone (REPO_DIR) for the PRs."
+        },
+        {
+          "name": "jql",
+          "type": "string",
+          "label": "Only tickets matching",
+          "placeholder": "component = DEV",
+          "description": "JQL added to the project's query. Left empty, every ticket in the project."
+        },
+        {
+          "name": "days",
+          "type": "number",
+          "label": "Days back",
+          "placeholder": "90",
+          "description": "How far back Done tickets and merged PRs go, 1 to 365."
+        }
+      ]
+    },
+    {
+      "id": "preview-changes",
+      "name": "Preview changes",
+      "kind": "script",
+      "description": "What Update tickets would do from a changes file (merges, status moves, epics, assignments, links and comments on existing tickets), and which are already done or not possible, written to its preview. Reads Jira; writes nothing to it.",
+      "command": ["node", "update-tickets.js", "{file}", "--preview"],
+      "envFromClients": ["JIRA_URL", "JIRA_PROJECT", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+      "params": [
+        {
+          "name": "client",
+          "type": "client",
+          "label": "Repo",
+          "required": true,
+          "description": "Its Jira site and project (JIRA_URL, JIRA_PROJECT): every ticket changed must be in it."
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "label": "Changes file",
+          "required": true,
+          "description": "The JSON list of changes, e.g. the backlog grooming agent's changes_file field."
+        }
+      ]
+    },
+    {
+      "id": "update-tickets",
+      "publishes": true,
+      "preview": "out/changes-preview.json",
+      "name": "Update tickets",
+      "kind": "script",
+      "description": "Makes the changes in a changes file on existing Jira tickets (merging a duplicate into the ticket kept, moving status, epic or assignee, links and comments), only as Preview changes showed them, leaving alone what's already done or changed since. Never deletes a ticket or edits its summary or description.",
+      "command": ["node", "update-tickets.js", "{file}"],
+      "envFromClients": ["JIRA_URL", "JIRA_PROJECT", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+      "params": [
+        {
+          "name": "client",
+          "type": "client",
+          "label": "Repo",
+          "required": true,
+          "description": "Its Jira site and project (JIRA_URL, JIRA_PROJECT): every ticket changed must be in it."
+        },
+        {
+          "name": "file",
+          "type": "string",
+          "label": "Changes file",
+          "required": true,
+          "description": "The JSON list of changes, e.g. the backlog grooming agent's changes_file field."
+        }
+      ]
+    },
+    {
       "id": "test",
       "name": "Tests",
       "kind": "script",
@@ -192,5 +278,9 @@
       "format": "dotenv"
     }
   ],
-  "outputs": [{ "label": "Tickets preview", "glob": "out/preview.json" }]
+  "outputs": [
+    { "label": "Tickets preview", "glob": "out/preview.json" },
+    { "label": "Board snapshots", "glob": "out/board-*.json" },
+    { "label": "Changes preview", "glob": "out/changes-preview.json" }
+  ]
 }
