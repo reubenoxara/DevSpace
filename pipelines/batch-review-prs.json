@@ -14,11 +14,6 @@
       "required": true
     }
   ],
-  "for": {
-    "clients": [
-      "Chill"
-    ]
-  },
   "forEach": [
     {
       "id": "each-pr",
@@ -31,6 +26,11 @@
       "max": 20
     }
   ],
+  "for": {
+    "repos": [
+      "Chill_Frontend"
+    ]
+  },
   "steps": [
     {
       "id": "find",
@@ -38,8 +38,8 @@
       "toolId": "list-prs",
       "after": [],
       "inputs": {
-        "client": "{inputs.client}",
-        "author": "{inputs.author}"
+        "author": "{inputs.author}",
+        "client": "{inputs.client}"
       },
       "gate": {
         "manual": false,
@@ -71,8 +71,8 @@
         "each-pr"
       ],
       "inputs": {
-        "repo": "{find.repo}",
         "prs": "{find.prs}",
+        "repo": "{find.repo}",
         "reports": "../../DevSpace/agents/code-review/out/reports"
       },
       "gate": {
