@@ -570,7 +570,7 @@ describe("a report", () => {
     );
   });
 
-  it("submits the draft review as the chosen event, confirmed", async () => {
+  it("submits the draft review as the chosen event with the text written there, confirmed", async () => {
     const user = userEvent.setup();
     mockCodeReview({ appFiles: { [RESULT_PATH]: { text: draftResult(), version: "r1" } } });
     ipc.startRun.mockResolvedValue(
@@ -592,7 +592,12 @@ describe("a report", () => {
     );
 
     const submit = screen.getByRole("region", { name: "Submit review" });
-    expect(within(submit).getByText("middleware")).toBeInTheDocument();
+    const text = within(submit).getByRole("textbox", { name: "Review text" });
+    expect(text).toHaveValue("Two small things on the **middleware**.");
+    await user.clear(text);
+    await user.type(text, "Good to go, **thanks**.");
+    await user.click(within(submit).getByRole("tab", { name: "Preview" }));
+    expect(within(submit).getByText("thanks").tagName).toBe("STRONG");
     await user.click(within(submit).getByRole("radio", { name: "Approve" }));
     await user.click(within(submit).getByRole("button", { name: "Submit" }));
 
@@ -612,6 +617,12 @@ describe("a report", () => {
         true,
       ),
     );
+    const saved = ipc.writeAppFile.mock.calls.find(([, , path]) => path === RESULT_PATH);
+    expect(saved?.[4]).toBe("r1");
+    expect(JSON.parse(saved?.[3] ?? "")).toEqual({
+      ...JSON.parse(draftResult()),
+      body: "Good to go, **thanks**.",
+    });
     expect(await within(submit).findByRole("link", { name: "Open run" })).toHaveAttribute(
       "href",
       "/runs/submit-1",
@@ -639,7 +650,8 @@ describe("a report", () => {
     expect(screen.queryByText("Draft review on GitHub")).not.toBeInTheDocument();
   });
 
-  it("won't submit review text that mentions Claude", async () => {
+  it("won't submit review text that mentions Claude until it's edited out", async () => {
+    const user = userEvent.setup();
     mockCodeReview({
       appFiles: {
         [RESULT_PATH]: {
@@ -657,6 +669,12 @@ describe("a report", () => {
       "Looks fine.",
     );
     expect(within(submit).getByRole("button", { name: "Submit" })).toBeDisabled();
+
+    const text = within(submit).getByRole("textbox", { name: "Review text" });
+    await user.clear(text);
+    await user.type(text, "Looks fine.");
+    expect(within(submit).queryByRole("list", { name: "Attribution" })).not.toBeInTheDocument();
+    expect(within(submit).getByRole("button", { name: "Submit" })).toBeEnabled();
   });
 });
 

@@ -174,3 +174,16 @@ export function parseDraftResult(text: string | null | undefined): DraftResult |
         : null,
   };
 }
+
+/**
+ * The result file's text with its review text replaced, every other field
+ * kept as `post-review.ts` wrote it: `submit-review.ts` submits the draft with
+ * the result's `body`, so this is how the text is changed before submitting.
+ */
+export function withDraftBody(text: string, body: string): string {
+  const raw: unknown = JSON.parse(text);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("The draft's result file isn't a JSON object.");
+  }
+  return `${JSON.stringify({ ...raw, body }, null, 2)}\n`;
+}

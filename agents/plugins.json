@@ -41,6 +41,12 @@
       "repo": "R44VC0RP/skills",
       "path": ".",
       "commit": "0623f2ea9800f277e0e4e89bcc50a5290de3ab0f"
+    },
+    {
+      "name": "prune-tests",
+      "repo": "caldoai/skills",
+      "path": ".",
+      "commit": "d5b68dace378219890d821adb3685538e2c69b04"
     }
   ]
 }

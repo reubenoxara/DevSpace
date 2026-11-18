@@ -94,6 +94,7 @@ import {
   eventLabel,
   repoFromUrl,
   REVIEW_EVENTS,
+  withDraftBody,
 } from "./review";
 import type { DraftResult, ParsedReport, PlacedComment, ReviewEvent, ReviewState } from "./types";
 
@@ -577,11 +578,13 @@ function ReportView({
         </TabsList>
 
         <TabsContent value="review" className="flex max-w-4xl flex-col gap-8">
-          {!readOnly && result && !result.submitted && (
+          {!readOnly && result && !result.submitted && draft.data && (
             <SubmitReview
+              key={result.reviewId}
               app={app}
               name={info.name}
               result={result}
+              file={draft.data}
               sha={sha}
               onFinished={() => void refetchDraft()}
             />
@@ -860,18 +863,23 @@ function LinkButton({ onClick, children }: { onClick: () => void; children: Reac
 /**
  * Submits the draft review on GitHub as a comment, an approval or a request
  * for changes, through code-review's `submit-review.ts`, with the review text
- * the draft was created with.
+ * written here, as GitHub's Finish your review does. It starts as the text the
+ * draft was created with; a changed text is saved into the result file first,
+ * which is where `submit-review.ts` reads it.
  */
 function SubmitReview({
   app,
   name,
   result,
+  file,
   sha,
   onFinished,
 }: {
   app: AppSummary;
   name: string;
   result: DraftResult;
+  /** The result file as read, for saving a changed review text into it. */
+  file: AppFileText;
   /** The commit this round of the report reviewed. */
   sha: string;
   onFinished: () => void;
@@ -888,6 +896,9 @@ function SubmitReview({
     },
   });
   const [event, setEvent] = useState<ReviewEvent>("COMMENT");
+  const [text, setText] = useState(result.body);
+  const [view, setView] = useState("write");
+  const write = useWriteAppFile(app);
   const [confirming, setConfirming] = useState(false);
   const [started, setStarted] = useState<Run | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -899,7 +910,7 @@ function SubmitReview({
   const going = last && isActive(last) ? last : null;
   const now = useNow(!!going);
 
-  const hits = attributionLines(result.body);
+  const hits = attributionLines(text);
   const blocked = !tool
     ? `This App's tool ${SUBMIT_REVIEW.projectId}/${SUBMIT_REVIEW.toolId} wasn't found.`
     : null;
@@ -908,6 +919,13 @@ function SubmitReview({
     if (!tool) return;
     setSubmitting(true);
     void (async () => {
+      if (text !== result.body) {
+        await write.mutateAsync({
+          path: draftResultPath(name),
+          text: withDraftBody(file.text, text),
+          version: file.version,
+        });
+      }
       const path = await ipc.appFilePath(app.projectId, app.id, draftResultPath(name));
       const run = await start.mutateAsync({
         tool,
@@ -942,18 +960,40 @@ function SubmitReview({
         )}
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <span className="font-mono text-xs text-fg-muted">Review text</span>
-        <div className="rounded-sm border border-border bg-bg px-3 py-2 text-sm">
-          {result.body.trim() ? (
-            <Markdown text={result.body} />
-          ) : (
-            <p className="text-fg-muted">
-              No review text: only the draft's comments are submitted.
-            </p>
-          )}
-        </div>
-      </div>
+      <Tabs value={view} onValueChange={setView} className="flex flex-col gap-2">
+        <TabsList aria-label="Review text" className="h-9">
+          <TabsTrigger value="write" className="h-8">
+            Write
+          </TabsTrigger>
+          <TabsTrigger value="preview" className="h-8">
+            Preview
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="write" className="pt-0">
+          <Textarea
+            aria-label="Review text"
+            value={text}
+            rows={5}
+            readOnly={!!going}
+            placeholder="Leave a comment"
+            onChange={(e) => setText(e.target.value)}
+          />
+        </TabsContent>
+        <TabsContent value="preview" className="pt-0">
+          <div className="min-h-24 rounded-sm border border-border bg-bg px-3 py-2 text-sm">
+            {text.trim() ? (
+              <Markdown text={text} />
+            ) : (
+              <p className="text-fg-muted">Nothing to preview.</p>
+            )}
+          </div>
+        </TabsContent>
+        <p className="text-xs text-fg-muted">
+          {text.trim()
+            ? "Shown at the top of your review. Starts as the draft's text."
+            : "No review text: only the draft's comments are submitted."}
+        </p>
+      </Tabs>
 
       {hits.length > 0 && (
         <div
@@ -963,8 +1003,7 @@ function SubmitReview({
           <ShieldAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />
           <div className="min-w-0">
             <span className="font-medium">
-              It mentions Claude, Anthropic or AI, so it can't be submitted. Change the draft on
-              GitHub, or create a new one.
+              It mentions Claude, Anthropic or AI, so it can't be submitted. Edit the review text.
             </span>
             <ul aria-label="Attribution" className="mt-1 flex flex-col gap-0.5 font-mono text-xs">
               {hits.map((h, i) => (
@@ -1022,8 +1061,8 @@ function SubmitReview({
             <span className="font-mono text-fg">
               {result.repo}#{result.pr}
             </span>{" "}
-            as <span className="font-medium text-fg">{eventLabel(event)}</span>, with the review
-            text shown on the page.
+            as <span className="font-medium text-fg">{eventLabel(event)}</span>,{" "}
+            {text.trim() ? "with the review text above." : "with no review text."}
           </DialogBody>
           <DialogFooter>
             <Button onClick={() => setConfirming(false)}>Cancel</Button>
