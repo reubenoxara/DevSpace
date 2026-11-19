@@ -1,3 +1,5 @@
+> **Archived (2026-11-19), not maintained.** This was DevSpace's build plan, Phases 0–35. Open work is now tickets in `.scratch/` (where each open task went: `.scratch/plan-migration/mapping.md`), decisions are in `docs/adr/`, and terms in `GLOSSARY.md`. Agents: don't read this file for current work; parts of it contradict the code.
+
 # DevSpace plan
 
 DevSpace is a macOS desktop app, styled like Vercel's dark dashboard, for running and managing automation scripts (`../Workflows`, `../QA-Automation`) and coding agents (`../Agents/jira-pickup`, `../Agents/code-review`). See `AGENTS.md` for the stack, architecture and rules.

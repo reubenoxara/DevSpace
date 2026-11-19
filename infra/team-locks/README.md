@@ -1,6 +1,6 @@
 # Team locks on S3
 
-The AWS side of DevSpace's team locks (`plan.md`, Phase 33): a private S3 bucket and an IAM user for each teammate, allowed only to read, write and list lock objects under one prefix.
+The AWS side of DevSpace's team locks (`docs/adr/0014-team-locks-in-s3.md`, tickets in `.scratch/team-locks/`): a private S3 bucket and an IAM user for each teammate, allowed only to read, write and list lock objects under one prefix.
 
 Run it yourself, with your own AWS admin login. DevSpace never runs Terraform and never reads `~/.aws`.
 

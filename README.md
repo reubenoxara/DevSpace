@@ -32,7 +32,7 @@ pnpm tauri dev      # run it with hot reload
 pnpm tauri build    # DevSpace.app and the .dmg, in src-tauri/target/release/bundle/
 ```
 
-See `AGENTS.md` for the architecture, checks and conventions, and `plan.md` for how it was built.
+See `AGENTS.md` for the architecture, checks and conventions, the open work in `.scratch/`, and why the big decisions went the way they did in `docs/adr/`. `docs/plan-history.md` is the archived plan it was built from.
 
 ## Add a workspace
 

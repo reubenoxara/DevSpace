@@ -1,4 +1,4 @@
-# DevSpace's team locks (plan.md, Phase 33): one private bucket, and an IAM
+# DevSpace's team locks (docs/adr/0014-team-locks-in-s3.md): one private bucket, and an IAM
 # user per teammate that can read and write lock objects under the prefix and
 # nothing else. No access keys are made here, so the state holds no secrets.
 
