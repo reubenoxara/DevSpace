@@ -1,3 +1,8 @@
+/**
+ * Scripts: every project's tools from the scanned manifests, and the projects whose manifests
+ * have errors (listed with them; none of their tools can be opened). A tool's own page is
+ * `ToolPage`.
+ */
 import { useState } from "react";
 import { Link } from "react-router";
 import {

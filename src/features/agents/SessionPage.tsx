@@ -1,3 +1,8 @@
+/**
+ * Agent sessions: the Runs page's Agent sessions view (`AgentSessions`), a run's sessions
+ * (`RunSessions`), and this page, one session replayed with its graph, timeline, inspector and
+ * playhead.
+ */
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";

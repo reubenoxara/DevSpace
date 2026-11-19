@@ -1,5 +1,7 @@
 //! SQLite storage. The schema lives in `migrations.rs`; `PRAGMA user_version`
-//! records how many migrations have been applied.
+//! records how many migrations have been applied. The database is
+//! `devspace.db` in the data folder (`~/Library/Application Support/DevSpace`),
+//! in WAL mode; run logs are files beside it, under `runs/<run-id>/`.
 
 mod migrations;
 

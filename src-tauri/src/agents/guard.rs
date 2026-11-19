@@ -3,9 +3,11 @@
 //! guardrails live here once, so a new one reaches both:
 //!
 //! - DevSpace's settings (deny list, sandbox, attribution off) and only the
-//!   user's own settings besides them, never a worktree's `.claude/settings*`
-//!   (a repo or a PR under review could add allow rules or hooks)
-//! - no MCP servers but the ones DevSpace names, and no claude.ai connectors
+//!   user's own settings besides them (`--setting-sources user`), never a
+//!   worktree's `.claude/settings*` (a repo or a PR under review could add
+//!   allow rules or hooks)
+//! - no MCP servers but the ones DevSpace names (`--strict-mcp-config`), and
+//!   no claude.ai connectors
 //! - Claude Code's built-in deny list (`DENIED_TOOLS`: timers, the web,
 //!   find's writing options) whatever else the caller refuses
 //! - `stream-json` out, so every call is seen

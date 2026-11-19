@@ -1,5 +1,6 @@
-//! Moving a folder to the user's Trash, so a deletion can be undone in
-//! Finder (Put Back), through `NSFileManager`.
+//! Moving a folder or file to the user's Trash, so a deletion can be undone
+//! in Finder (Put Back), through `NSFileManager`. Deleting a runner agent, a
+//! client, a repo, a Claude account or a pipeline file goes this way.
 
 use std::path::{Path, PathBuf};
 

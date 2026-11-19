@@ -1,3 +1,9 @@
+/**
+ * The Agents page: runner agents under `/agents/<project>/<id>` (grouped by who they're for),
+ * the ones with problems, and the custom tool library under `/agents/<project>/tools/<file>`.
+ * An agent's Agent tab (`AgentTab`) edits its canvas, settings form, skill, sub-agents, extra
+ * skills and guardrails, with a diff before saving; New agent is `NewAgentDialog`.
+ */
 import { Link, useSearchParams } from "react-router";
 import { Bot, ChevronRight, CircleAlert, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";

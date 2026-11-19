@@ -1,3 +1,8 @@
+/**
+ * Every schedule. New schedule picks an agent, a script or a pipeline (grouped; tools that ask
+ * questions and pipelines with problems are shown but can't be picked), then opens the same
+ * editor as a tool's Schedules tab or the pipeline's page.
+ */
 import { useState } from "react";
 import { CalendarClock, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";

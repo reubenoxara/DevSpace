@@ -4,7 +4,15 @@
 //!
 //! Globs are matched by walking only the folders a pattern can reach, without
 //! following symlinks and never entering a `private` folder, so `accounts/` is
-//! never listed even by `**/*`.
+//! never listed even by `**/*`. Hidden and `node_modules` folders aren't
+//! entered either.
+//!
+//! Files are grouped by the first ticket key in their name (`ABC-123`,
+//! `NOTICKET-154`), and `name.roundN.ext` folds under `name.ext` as an earlier
+//! round. Text is read up to 2 MB, images become `data:` URLs, and PDFs and
+//! other files open in their default app. Links in Markdown open in the
+//! browser through `open_url` (http and https only); the window never
+//! navigates.
 
 pub mod preview;
 pub mod worktrees;

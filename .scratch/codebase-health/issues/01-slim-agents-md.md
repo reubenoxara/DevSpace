@@ -4,7 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** needs-triage
+**Status:** done
 
-- [ ] `AGENTS.md` is a fraction of its size and still states every rule
-- [ ] Nothing removed from it is lost: each paragraph is now a module doc comment, an ADR or the glossary
+- [x] `AGENTS.md` is a fraction of its size and still states every rule
+- [x] Nothing removed from it is lost: each paragraph is now a module doc comment, an ADR or the glossary
+
+## Comments
+
+Done 2026-11-19: `AGENTS.md` cut from 68 KB to 22 KB. Every rule kept (wording tightened, `*PASSWD*` added to match the masking code). Detail moved into module doc comments in 54 files (comments only, checked line by line), each area's section now a few lines naming its modules. Stale comments fixed on the way: `apps::mod` (UI folder), `runs::runner` (launchd), `lib.rs` (embedded service), `schedule::launchd` (repair).

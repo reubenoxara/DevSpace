@@ -9,7 +9,14 @@
 //!   Jira (`JIRA_URL`).
 //! - GitHub through `gh api -X GET` with the user's own gh login, only inside
 //!   the client's repository.
-//! - Figma through curl with the client's `FIGMA_TOKEN` on stdin.
+//! - Figma through curl with the client's `FIGMA_TOKEN` on stdin: files,
+//!   frames and frame images.
+//! - Confluence pages and searches, only on the client's Confluence host.
+//! - Slack threads and channels' messages, from a fixed list of read methods
+//!   with the user's `SLACK_TOKEN`; never a method that posts.
+//! - The client's staging Postgres (`DATABASE_URL`): one read-only statement
+//!   at a time through `psql`, in a read-only transaction with a timeout, the
+//!   login in psql's environment, never argv.
 //! - Sigrid through curl with the user's `SIGRID_TOKEN` on stdin, `GET` only,
 //!   only the repo's own customer and system (`sigrid`).
 //! - Google Sheets and Docs through curl with the user's read-only OAuth
@@ -18,6 +25,11 @@
 //!
 //! The agent gets results, never a token, and the client's secret values are
 //! masked in every result.
+//!
+//! The same reads are also made by the runner before a run starts, from
+//! what the ticket links (and the repo's own Sigrid ratings and findings),
+//! saved for the agent and listed in its skill as "Fetched before the run".
+//! A repo reads only the services it's connected to (`clients::connections`).
 
 use std::fs;
 use std::io::{BufRead, Write};

@@ -2,6 +2,10 @@
 //! request id is its run's id: the runner posts it, and when it's clicked
 //! macOS hands the click to the app (launching it if needed), whose delegate
 //! opens that run.
+//!
+//! The click becomes `Navigate { path: "/runs/<id>" }` (`lib.rs`), which is
+//! also kept for `take_navigation` in case the click launched the app before
+//! its page had loaded.
 
 use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};

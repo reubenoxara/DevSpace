@@ -1,4 +1,6 @@
-//! Workspace folders: the folders the user added for DevSpace to scan.
+//! Workspace folders: the folders the user added for DevSpace to scan, kept in
+//! SQLite's `workspaces` table. Adding or removing one rescans and restarts the
+//! file watcher (`commands::watch_workspaces`).
 
 use std::path::Path;
 

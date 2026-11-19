@@ -1,5 +1,11 @@
 //! The agent's git worktrees, read only: git runs with optional locks off, so
-//! even `status` doesn't refresh the index, and nothing is ever written there.
+//! even `status` doesn't refresh the index, and nothing is ever written there
+//! (`--no-optional-locks` and `GIT_OPTIONAL_LOCKS=0`).
+//!
+//! Each worktree shows its branch or detached commit, the commits ahead of its
+//! base (`origin/HEAD`, else `origin/main`, `origin/master`, `origin/develop`),
+//! its uncommitted files, and the diff from the merge base to the files as they
+//! are now.
 
 use std::collections::BTreeMap;
 use std::fs;

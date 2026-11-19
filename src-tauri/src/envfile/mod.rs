@@ -4,6 +4,11 @@
 //!
 //! Unchanged lines (comments, blank lines, odd lines, entries) are written back
 //! byte for byte; only entries that were set are rewritten.
+//!
+//! Values with a single quote or a line break are refused, since neither reader
+//! could take them back. Files are written through a temporary file and a
+//! rename, with the mode the caller gives (`600` for every secret file), and a
+//! symbolic link is never replaced.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};

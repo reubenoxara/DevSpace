@@ -7,10 +7,28 @@
 //! into the client's repository and makes a detached worktree there, and
 //! writes the PR's diff, so the agent never needs GitHub or the network.
 //!
+//! A key alone finds the one open PR with the key in its title or branch, and
+//! a PR with no ticket gets `NOTICKET-<n>` as a stand-in key.
+//!
+//! What the runner writes to the agent's `out/pulls/`, each named
+//! `<owner>__<repo>-<KEY>-pr<n>` (also the run's lock, so two reviews of one
+//! PR never overlap), files `600`:
+//!
+//! - `.json`: the PR's view, its review threads with whether each is resolved
+//!   or outdated, and the user's own login as `viewer`.
+//! - `-images/`: the images in its description, conversation and threads
+//!   ([`save_images`]), each listed beside its comment.
+//! - `.diff` and `.sha` (the commit reviewed), and `.since.diff` for a
+//!   follow-up review.
+//!
+//! The agent reads `out/pulls/` but can't write there, and the worktree is
+//! reset after the run.
+//!
 //! A PR reviewed before gets a follow-up review of the commits since (unless
-//! Full review is ticked), with the earlier report kept as `roundN`; Revise
-//! folds the notes into the existing report without fetching or reviewing
-//! again. Everything here reads: nothing is pushed, posted or commented.
+//! its `FULL` input is on), with the earlier report kept as `roundN`; with no
+//! new commits nothing runs. `REVISE` folds the notes into the existing report
+//! without fetching or reviewing again. Everything here reads: nothing is
+//! pushed, posted or commented.
 
 use std::fs;
 use std::io::Write;
@@ -751,7 +769,8 @@ const MAX_IMAGE_BYTES: &str = "10485760";
 /// threads into `dir` (made afresh), and lists each one's file beside its
 /// comment (`images`; the description's are `body_images`). The rendered
 /// HTML is taken out again. Only GitHub's own image hosts are fetched, and
-/// only files that are images (PNG, JPEG, GIF or WebP) are kept. Returns how
+/// only files that are images by their first bytes (PNG, JPEG, GIF or WebP)
+/// are kept, at most [`MAX_IMAGES`] of 10 MB each, as files `600`. Returns how
 /// many were saved and how many couldn't be.
 pub fn save_images(setup: &Setup, pr: &mut Value, dir: &Path) -> (usize, usize) {
     let _ = fs::remove_dir_all(dir);

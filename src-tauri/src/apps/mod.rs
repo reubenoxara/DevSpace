@@ -1,15 +1,19 @@
 //! Apps: agents with a UI of their own, built into DevSpace. An App is a
 //! folder, `apps/<id>/app.json`, found through a manifest's `apps` glob: it
 //! names the App, its icon, the runner agents of its project it runs and the
-//! tools it uses (`project/tool`). Its UI is a feature folder in the frontend
-//! (`src/apps/<id>/`), registered by id.
+//! tools it uses (`project/tool`). Its pages are React beside it, in
+//! `apps/<id>/ui/` (imported as `@apps/<id>/ui`, built into DevSpace like
+//! `src/`), registered by id in `src/apps/registry.ts`. An App's runs are
+//! ordinary runs, started from the frontend with the Run form's rules and the
+//! queue, and only for its own agents and tools.
 //!
 //! This is the App kit's backend: finding Apps (with what's wrong with each),
 //! the App's own data folder (`apps/<id>/out/`, client data like the agents'
 //! `out/`, git-ignored), read and written by path inside it only, and its
 //! agents' reports and PR files, read-only. Paths are relative, `/`-separated,
 //! each part letters, digits, `.`, `_` and `-` without a leading dot, and
-//! never through a symbolic link.
+//! never through a symbolic link. Writes are versioned: a write names the
+//! version it read, and a file changed since is a conflict.
 
 pub mod chat;
 pub mod github;

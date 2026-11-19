@@ -1,3 +1,9 @@
+/**
+ * The app shell: the sidebar (Home with the needs-you count, Apps with each App beneath it,
+ * Scripts, Agents, Plugins, Pipelines, Runs, Schedules, Settings), the top bar's breadcrumbs
+ * from each route's `handle.crumb`, and the page outlet. Routes are in `routes.tsx`; DevSpace
+ * opens on Home. Navigation asked for by a notification click or the menu bar arrives here.
+ */
 import { useEffect } from "react";
 import { Outlet, useNavigate } from "react-router";
 import { ipc } from "@/lib/ipc";

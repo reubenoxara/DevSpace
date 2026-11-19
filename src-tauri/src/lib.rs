@@ -1,3 +1,19 @@
+//! DevSpace's app: setup, the commands and events exported to TypeScript, and
+//! the entry points `main.rs` hands DevSpace's modes to (`__run`, `__schedule`,
+//! `__agent`, `__pipeline`…).
+//!
+//! In setup everything is `manage`d before the main window and the menu bar
+//! are created, since both read state straight away. The main window is made
+//! here rather than by Tauri (`create: false` in `tauri.conf.json`, where its
+//! settings still live) to install the new-window handler: a link that would
+//! open a window opens in the default browser. The CSP's `frame-src 'none'`
+//! lets the window load no frames.
+//!
+//! Closing the window hides it and the Dock icon (activation policy
+//! `Accessory`), keeping DevSpace in the menu bar; the Dock icon, Open
+//! DevSpace and a notification click show it again. Quit exits and stops App
+//! chats; runs carry on in their own runners.
+
 mod agentlogs;
 mod agents;
 mod apps;
@@ -391,9 +407,8 @@ pub fn hide_main_window(app: &tauri::AppHandle) {
 
 /// The main window, from its entry in `tauri.conf.json` (`create: false`), so
 /// it can handle new-window requests: a link that would open a new window
-/// (`target="_blank"`, `window.open`, such as "open on GitHub" in an embedded
-/// service) opens in the default browser instead, and DevSpace never opens a
-/// second webview.
+/// (`target="_blank"`, `window.open`) opens in the default browser instead,
+/// and DevSpace never opens a second webview.
 fn create_main_window(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let config = app
         .config()

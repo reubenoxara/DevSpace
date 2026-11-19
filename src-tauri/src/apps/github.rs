@@ -7,7 +7,8 @@
 //! (`gh repo view`, `gh pr list`), the clients' repos only, with the
 //! login-shell environment as runs have it, no shell, a timeout per call and
 //! a few repos at a time. The result is kept in memory for five minutes
-//! (`WaitingPullsCache`), and only one read runs at a time.
+//! (`WaitingPullsCache`) unless the user refreshes, and only one read runs at a
+//! time.
 //!
 //! Only `REPO_DIR` and `JIRA_PROJECT` are taken from a repo's values; nothing
 //! else of them is kept, logged or returned.

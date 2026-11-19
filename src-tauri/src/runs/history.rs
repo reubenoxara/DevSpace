@@ -1,6 +1,7 @@
 //! Keeping run history in check: deleting a run with its log folder, and the
 //! retention cleanup DevSpace runs at start-up and when the setting changes.
-//! Runs that haven't finished are never deleted.
+//! Runs that haven't finished are never deleted. By default runs are kept 90
+//! days, and at most 500 per tool; only folders named like run ids are removed.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};

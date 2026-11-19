@@ -1,5 +1,7 @@
 //! Tauri command handlers. Keep these thin: validate input, call into a
-//! module, convert errors to `AppError`.
+//! module, convert errors to `AppError`. Each one is listed in `lib.rs`, so
+//! `tauri-specta` exports it to `src/lib/bindings.ts`, and the frontend calls
+//! it only through `src/lib/ipc.ts`.
 
 pub mod accounts;
 pub mod agentlogs;

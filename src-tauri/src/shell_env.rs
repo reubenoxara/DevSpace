@@ -4,6 +4,9 @@
 //!
 //! The environment is kept in memory and handed to runners as their process
 //! environment; it is never written to disk, since shells often export tokens.
+//! It's read once in the background at start-up, with a 5 second timeout. If
+//! that fails, runs use DevSpace's own environment and Settings shows why.
+//! Schedules' plists get the same `PATH` (`schedule::launchd`).
 
 use std::collections::BTreeMap;
 use std::io::Read;

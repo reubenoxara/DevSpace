@@ -1,5 +1,9 @@
 //! Parsing and validation. Every problem is reported as `field.path: message`
-//! so the Tools page can say exactly what to fix.
+//! (e.g. `tools[0].params[1].flag: …`) so the Tools page can say exactly what
+//! to fix: among them placeholders that aren't declared, params the command
+//! doesn't use, and programs given as paths (`./run.sh`) that are missing or
+//! not executable. A manifest with `services` is refused, saying DevSpace no
+//! longer runs them. A test keeps every file in `manifests/` valid.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::PermissionsExt;

@@ -8,8 +8,18 @@
 //!   MODEL                     a default model (e.g. `opus`); empty for Claude Code's
 //!   EFFORT                    a default effort (`EFFORTS`); empty for Claude Code's
 //!   ADDED                     when the token was saved (YYYY-MM-DD, local)
-//!   FAILOVER                  1 when a queued run may move onto it, else 0
+//!   FAILOVER                  1 when a queued run may move onto it, else 0 (on when missing)
+//!   DEFAULT                   1 on the one account runs use when nothing names one
 //! ```
+//!
+//! The user runs `claude setup-token` in their own terminal and pastes the
+//! token, so it's never in a run's output. Tokens last a year from `ADDED`;
+//! Home warns `EXPIRY_WARNING_DAYS` before. The default account is a flag on
+//! its file, not in the database, so agent mode reads it on its own; only
+//! runner agents and App chats use it, never the hand-written tools. Without
+//! one, runs use Claude Code's own login, whose queue slot is `default`, so
+//! no account may have that name. Models are picked from one list, `MODELS`,
+//! everywhere a model is chosen.
 //!
 //! A run gives Claude Code the token as `CLAUDE_CODE_OAUTH_TOKEN` and a
 //! config folder of the account's own (`claude-config/<name>/` in the data

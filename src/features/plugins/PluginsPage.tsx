@@ -1,3 +1,10 @@
+/**
+ * The Plugins page: the plugin library, each plugin's page under `/plugins/<project>/<name>`
+ * with its In Claude Code switch (on the list too) and its hooks and servers (let in or kept
+ * out), and each skill, sub-agent and command under `/plugins/<project>/<name>/<kind>/<item>`:
+ * its `SKILL.md` rendered and the other files in its folder. Old
+ * `/agents/<project>/plugins/…` links redirect here.
+ */
 import { Navigate, useParams } from "react-router";
 import { Puzzle } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";

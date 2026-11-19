@@ -17,9 +17,29 @@
 //! `expand_box`), so gates, reviews, Retry and Skip work on each copy as on
 //! any step. Steps wired after the box wait for every item.
 //!
+//! Inside a box a step comes after steps in the same box only; outside,
+//! steps and boxes wire after the box, never after a step in it. The box has
+//! a `pipeline_steps` row of its own: running until every item's steps are
+//! done, then succeeded or failed (see `box_outcomes`). Items all start at
+//! once by default, within the queue's limits; `one_at_a_time` starts an
+//! item's first steps after every step of the item before, so a failure
+//! stops the rest until it's retried, unless `carry_on` (they then wait only
+//! for the item before to have ended, `copy.after_ended`). A file can't hold
+//! `copy`, and a step in a box can't run on its own.
+//!
+//! A step's gate can ask for review (runner agents only, `can_resume`):
+//! once it succeeds it waits for Approve, or Request changes with feedback,
+//! which resumes the agent's own session with it and the same inputs. Each
+//! decision is kept in `pipeline_decisions` with its feedback and how long
+//! it waited. A pipeline's `for` is checked against the inputs its steps
+//! take whole as a client when it starts (`client_inputs`), and by the
+//! coordinator for each step's client (`pipeline_refusal`).
+//!
 //! Definitions are files in the repo, `<id>.json` in the folder a manifest's
 //! `pipelines` names (`files`), so they can be shared like agents; pipeline
-//! runs live in SQLite with the definition they ran. Each pipeline run is driven
+//! runs live in SQLite (`pipeline_runs`, `pipeline_steps`) with the definition
+//! they ran. The `pipelines` table from migration 7 is no longer used. Each
+//! pipeline run is driven
 //! by `DevSpace __pipeline <id> --db <path>` (`coordinator`), detached like
 //! runs, so quitting DevSpace doesn't stop it.
 

@@ -2,6 +2,24 @@
 //! built from what DevSpace already records. Nothing here approves,
 //! continues or starts anything: each row names the page where it's
 //! answered. The menu bar counts the same `needs_you` list.
+//!
+//! Needs you lists, ranked by `rank`, then oldest first: Claude accounts paused after
+//! a rate limit, pipeline steps waiting for Continue or review, failed and
+//! lost runs not yet opened, runner agent runs with refused calls not yet
+//! looked at, succeeded runner agent runs whose report says `incomplete`, and
+//! Claude account tokens and the Sigrid token within 30 days of their year.
+//! A run counts for [`RECENT_DAYS`] after it ended.
+//!
+//! The only state Home adds is two marks on `runs`: `seen_at`, set when a
+//! finished run's page shows ([`mark_seen`]), and `refusals_seen_at`, set
+//! when its Refused tab opens ([`mark_refusals_seen`]). Runs that had ended
+//! before those columns were added count as seen.
+//!
+//! The rest of the summary: running and queued runs with why they wait, each
+//! Claude account's runs and pause, enabled schedules firing later today
+//! (local time, through `localtime_r`/`mktime`), and this week since Monday
+//! 00:00 local time. Runs and pipelines change in their own processes and send
+//! no event, so the page re-reads the summary every few seconds.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};

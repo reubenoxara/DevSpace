@@ -1,4 +1,8 @@
 //! Hiding secret values in run output before it is written to the log.
+//!
+//! The secrets are the values of secret-looking variables (see
+//! [`SECRET_WORDS`]) in the run's environment and in the tool's dotenv
+//! `configFiles`. Each is replaced by `••••`.
 
 use std::path::Path;
 

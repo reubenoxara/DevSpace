@@ -1,5 +1,15 @@
 //! Tool manifests: the `devspace.json` format, validation, scanning workspace
 //! folders, and the in-memory registry the commands read from.
+//!
+//! A manifest describes one project: a folder of related tools that share
+//! clients, config files and outputs. The user's manifests are kept together
+//! in this repo's `manifests/` folder as `<id>.devspace.json`, each with a
+//! `root` naming its tool folder, so the tool repos stay untouched; every
+//! other path in a manifest is relative to that root.
+//!
+//! The scan lives in memory ([`Registry`]), never in SQLite. A project with
+//! any error is listed with its errors, and none of its tools can be opened
+//! or run. The Rust types in `types.rs` are the format's source of truth.
 
 pub mod command;
 pub mod scan;

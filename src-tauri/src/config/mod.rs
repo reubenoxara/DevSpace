@@ -5,7 +5,14 @@
 //!
 //! Secret values never leave this module: a dotenv view carries at most the last
 //! four characters of a secret, and a JSON file with a secret-looking key isn't
-//! sent at all.
+//! sent at all. A hint is given only for values of 12 characters or more.
+//!
+//! The tools' own secrets stay in these files (DevSpace's clients are
+//! `crate::clients`). Saves take `set`/`remove` changes and the version the
+//! editor opened; a file changed on disk since is a conflict. A new client file
+//! (for a `clients/*.env`-style entry) is made from the folder's
+//! `*.env.example`, else from an existing client's file, with every value
+//! emptied.
 
 use std::collections::HashMap;
 use std::fs;

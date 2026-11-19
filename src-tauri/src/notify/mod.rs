@@ -1,6 +1,7 @@
 //! Notifications when a run ends. The runner sends them, so they arrive with
-//! DevSpace closed (schedules overnight). Failed runs notify unless turned
-//! off; successful ones only for tools the user picked.
+//! DevSpace closed (schedules overnight). Failed and lost runs notify unless
+//! turned off; successful ones only for tools the user picked (the
+//! `notifications` setting, tools as `project/tool`). Cancelled runs never do.
 //!
 //! From a bundled DevSpace.app they go through macOS's UserNotifications as
 //! DevSpace, named by the run's id, so clicking one opens that run (`un.rs`).

@@ -21,6 +21,38 @@
 //! - A lock per agent and ticket, so two runs never share a worktree.
 //! - The session is logged as `stream-json` (the Agent view reads it), and the
 //!   report is checked for its fields and for Claude/AI mentions.
+//! - With `onlyNamedSubagents`, the agent hands work only to its own named
+//!   sub-agents and its plugins': Claude Code's built-in ones are denied by
+//!   name ([`BUILTIN_AGENTS`]), since an allow list can't narrow the Agent tool.
+//! - git reads that name the worktree (`git -C <worktree> log`) are allowed by
+//!   that run's exact worktree path ([`worktree_git_rules`]); plugin scripts
+//!   the agent ticks by their exact path with their interpreter
+//!   (`Bash(node <path>:*)`).
+//! - A runner agent's `harness` is Claude Code (the default) or pi (`pi.rs`).
+//!
+//! What the user gives before a run (the agent's `inputs`: notes, a choice, a
+//! file) reaches it as `inputs.json` in a folder of the run's own under its
+//! `out/inputs/`, with copies of the files given ([`prepare_inputs`]); a file
+//! that looks like a login or a key is refused.
+//!
+//! The run's folder (`DEVSPACE_RUN_DIR`, [`RUN_DIR_ENV`]) keeps what the run
+//! page shows, each written only into a folder the runner made:
+//!
+//! - `report.md`, a copy of the report, so the page shows this run's report
+//!   even after a later run replaces it.
+//! - `refusals.json`, every refusal in the session log, its sub-agents' too,
+//!   with which made each, so the Refused tab's count matches the session's;
+//!   Allow (`allow.rs`) reads it.
+//! - `reads.json` (`reads.rs`), `session.json` (the session id and cost, so a
+//!   pipeline step can resume it) and `version.txt` (`versions.rs`).
+//! - `fields.json`, for later pipeline steps ([`RUN_FIELDS`]): a ticket run's
+//!   worktree, branch, repository and ticket link, and the PR description
+//!   file the agent wrote beside its report (`prFile`). Never a secret.
+//!
+//! A run that resumes its session (`DEVSPACE_RESUME_SESSION` and
+//! `DEVSPACE_RESUME_MESSAGE`, set by a pipeline's Request changes) keeps the
+//! worktree and the commits on it. A fresh run on a ticket starts again from
+//! origin, keeping an earlier run's commits on a `-kept-` branch of their own.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -172,7 +204,11 @@ impl RunChoice {
 /// Where agent mode keeps the run's session id and cost, in the run's folder.
 pub const RUN_SESSION: &str = "session.json";
 
-/// The variable the runner sets to the run's folder for agent mode.
+/// The variable the runner sets to the run's folder, for every run. A runner
+/// agent keeps a copy of its report there; a script's `report.md` there gives
+/// its pipeline step's fields and the run page's Report tab (masked when the
+/// run ends, removed if it isn't a plain file: `runs::runner::mask_report`).
+/// Only a runner agent's run is trusted for `fields.json`.
 pub const RUN_DIR_ENV: &str = "DEVSPACE_RUN_DIR";
 
 /// The copy of the report kept in the run's folder.
@@ -2161,7 +2197,9 @@ pub(crate) struct ClaudeChoice {
 /// login (the same order as `runs::slots::account_for`). A name is one of
 /// DevSpace's accounts, else a `login.sh` login in the client's tool folder.
 /// Then the model and effort: the run's, else `agent.json`'s, else the
-/// account's defaults, else Claude Code's.
+/// account's defaults, else Claude Code's. A DevSpace account reaches Claude
+/// Code as `CLAUDE_CODE_OAUTH_TOKEN` with `CLAUDE_CONFIG_DIR`, and pi as the
+/// same token with `PI_CLAUDE_CODE_CONFIG_DIR`.
 pub(crate) fn choose_claude(
     store: &crate::clients::Store,
     def: &AgentDef,

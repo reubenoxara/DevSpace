@@ -3,6 +3,24 @@
 //! schedule is a LaunchAgent (`launchd.rs`) that starts `DevSpace __schedule
 //! <id>` (`fire.rs`), so schedules fire with DevSpace closed and their runs
 //! show up in history like any other.
+//!
+//! Schedules are rows in SQLite (`schedules`). A [`Shape`] is only what
+//! launchd can say itself: every N minutes (`StartInterval`), or hourly,
+//! daily, weekdays and given weekdays (`StartCalendarInterval`). There is no
+//! cron parser, and a new shape must be one launchd can express.
+//!
+//! An interactive tool can't be scheduled, and a tool with `confirm` needs
+//! its warning accepted in the editor (`confirmed`); `fire` checks both again
+//! when it fires, as the tool may have changed. With `skip_if_running`, a
+//! firing while the schedule's last run (or, for a pipeline, its last
+//! pipeline run, still running or waiting for the user) hasn't ended is
+//! skipped and `last_skipped_at` is set.
+//!
+//! A pipeline's schedule keeps its [`PipelineTarget`] in `pipeline_json`:
+//! the pipeline's id, its inputs and the lanes input, or a Jira ticket query
+//! (`pipelines::query`). Its pipeline runs carry the schedule
+//! (`pipeline_runs.schedule_id`), and one that can't start is a failed
+//! pipeline run with its `reason`.
 
 pub mod fire;
 pub mod launchd;

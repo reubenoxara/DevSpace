@@ -1,3 +1,8 @@
+/**
+ * Shared TanStack Query hooks for what several features read over IPC (app info, workspaces,
+ * projects), and the listener that re-reads projects on `ProjectsChanged`. Feature-only queries
+ * live in each feature's own `queries.ts`.
+ */
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ipc } from "./ipc";

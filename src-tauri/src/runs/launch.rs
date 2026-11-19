@@ -1,5 +1,13 @@
 //! The app's side of a run: starting the detached runner, stopping it,
 //! streaming its log to the run view and passing keystrokes to it.
+//!
+//! [`start`] checks the inputs with `manifest::command::build` (the same
+//! function as the Run form's preview), records the run and starts the runner
+//! in its own session (`setsid`), so quitting DevSpace never kills a job.
+//! [`stream`] sends the log as base64 chunks and status changes over a Tauri
+//! channel until the run view closes; reopening the app reattaches to a run
+//! that's still going. [`stop`] sends `SIGTERM` to the process group, then
+//! `SIGKILL` after 10 seconds.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};

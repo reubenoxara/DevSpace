@@ -1,6 +1,16 @@
 //! Runs: one execution of a tool. The app creates the row and starts a detached
 //! runner (`DevSpace __run <id>`, see `runner.rs`), which owns the process,
 //! writes `output.log` and records how it ended. Both sides share the SQLite row.
+//!
+//! Every run goes this way, whether started from the UI, the menu bar or a
+//! schedule. There is no separate sidecar binary, so launchd plists can name
+//! the app's own executable. A command is always an argv array, never run
+//! through `sh -c` with the user's input in it.
+//!
+//! A run the user stopped is `cancelled` whatever its exit code ([`mark_ended`]);
+//! one whose runner disappeared is marked `lost` by [`reconcile`], which runs at
+//! start-up and whenever runs are listed. History pages newest first with a
+//! `(created_at, id)` cursor ([`list`]).
 
 pub mod concurrency;
 pub mod history;

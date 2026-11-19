@@ -4,6 +4,27 @@
 //! The plist runs `<DevSpace binary> __schedule <id> --db <path>` and carries
 //! only `PATH`, `SHELL` and `HOME`: the schedule reads the rest of the login
 //! shell's environment when it fires, so no secret is ever written here.
+//! Its output goes to `schedules/<id>.log` in the data folder.
+//!
+//! [`Agents`] writes, loads, removes and repairs agents only through the
+//! [`Launchctl`] trait; tests use `FakeLaunchctl`, so they never touch the
+//! real LaunchAgents. On start-up DevSpace repairs every agent (missing, not
+//! loaded, or naming another binary or `PATH`) and removes agents for
+//! deleted schedules; plists that aren't DevSpace's are left alone.
+//!
+//! Which binary an agent runs: the DevSpace that started last, the dev build
+//! or an installed DevSpace.app alike (see [`Agents::plist`]). So
+//! `pnpm tauri dev` runs schedules (and Run now) with the dev code, and
+//! opening the installed app takes them back. While the dev build owns them
+//! their notifications come through `osascript`, and a `cargo clean` leaves
+//! them naming a missing binary until DevSpace next starts. Updating the app
+//! keeps its path, so updates need no extra step.
+//!
+//! Plists carry `AssociatedBundleIdentifiers: com.oxara.devspace`. macOS
+//! ignores it while DevSpace is ad-hoc signed (no Team ID), so System
+//! Settings shows each schedule as a plain "DevSpace" background item from
+//! an unidentified developer; with Developer ID signing it shows DevSpace's
+//! name and icon.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -274,7 +295,7 @@ impl Agents {
     }
 
     /// Makes the LaunchAgents match the schedules: enabled ones written and
-    /// loaded (moving to this binary only if theirs is gone), disabled ones and
+    /// loaded (moving to this binary if they name another), disabled ones and
     /// agents for deleted schedules removed.
     pub fn repair(&self, schedules: &[Schedule], env: &PlistEnv) -> RepairReport {
         let mut report = RepairReport::default();

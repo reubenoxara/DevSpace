@@ -1,3 +1,10 @@
+/**
+ * Settings: workspace folders, app details, run limits, history and notifications, and the
+ * sections in sub-folders: `clients/` (Settings › Clients, a client's page under
+ * `/settings/clients/<client>`, a repo's under `/settings/clients/<client>/<repo>`, Import from
+ * tools under `/settings/import-clients`), `connectors/` (`/settings/connectors/<service>`: each
+ * service's login and which repos are set up) and `accounts/` (`/settings/claude-accounts`).
+ */
 import type { ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Page } from "@/components/ui/page";

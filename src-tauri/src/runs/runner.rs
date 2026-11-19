@@ -1,12 +1,17 @@
 //! The runner: `DevSpace __run <id> --db <path>`, started detached by the app
-//! (or, later, by launchd). It owns one run from start to finish, so the run
+//! (or by a schedule's `DevSpace __schedule`, a pipeline's coordinator…). It
+//! owns one run from start to finish, so the run
 //! survives DevSpace quitting:
 //!
-//! - starts the command in a PTY, in its own session and process group;
+//! - waits as `queued` while its concurrency keys are held or, for an agent
+//!   run, until it has a slot (`slots.rs`);
+//! - starts the command in a PTY; the tool leads its own session, so its pid
+//!   is its process group;
 //! - writes its output, with secrets masked, to `output.log`;
 //! - feeds keystrokes and resizes from `input.fifo` into the PTY;
 //! - on SIGTERM/SIGINT/SIGHUP, stops the run's process group;
-//! - records the exit code and how the run ended.
+//! - records the pid, the exit code and how the run ended, then sends the
+//!   run's notification (`notify::after_run`).
 
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
@@ -30,7 +35,12 @@ pub const RUNNER_ARG: &str = "__run";
 
 /// Recorded with a run's environment: the names (never the values) of the
 /// variables its tool takes from DevSpace's clients (`envFromClients`),
-/// comma-separated. The runner takes it out and sets those it finds.
+/// comma-separated. The runner takes it out and sets those it finds: the
+/// logins, then, when the tool has a `client` param naming a repo in the store,
+/// its client's and its own values, only keys with a value, before env inputs
+/// and `setEnv` (which win). The values never reach SQLite, the window or a
+/// plist. Node's `process.loadEnvFile` keeps a variable already set, so these
+/// win over a script's own `.env`.
 pub const FROM_CLIENTS_ENV: &str = "DEVSPACE_ENV_FROM_CLIENTS";
 
 /// How long to wait for the last output after the process exits. Longer only

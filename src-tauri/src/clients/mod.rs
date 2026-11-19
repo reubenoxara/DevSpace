@@ -13,7 +13,14 @@
 //! earlier one. Every repo is in a client's folder. Phase 16's flat files
 //! (`<NAME>.env` and `shared.env` beside `logins.env`, from a store that was
 //! never grouped) are never read, moved or deleted: the list names them
-//! (`stray_files`) so the user can move them into a client by hand.
+//! (`stray_files`) so the user can move them into a client by hand. They
+//! aren't repos and `shared.env` gives nothing to the logins, so no run gets
+//! their values.
+//!
+//! Each level has its known keys, grouped by service (`LOGIN_GROUPS`,
+//! `CLIENT_GROUPS`, `REPO_GROUPS`); anything else is kept and shown as Other.
+//! Names are unique ignoring case (repos across every client), letters,
+//! digits, `_` and `-` ([`valid_name`]), and never one of `RESERVED`.
 //!
 //! A repo's name is what runs, schedules and the manifests' `client` params
 //! store, so it's unique across the store ignoring case, and "client" in

@@ -4,6 +4,12 @@
 //! does (a detached runner), with the `schedule` trigger. Whatever happens is
 //! one line in the schedule's log, and a problem that stops the run is also a
 //! failed run in history, so it isn't missed.
+//!
+//! What stops a tool's run: its project or tool gone, manifest errors, the
+//! tool now interactive, a `confirm` the schedule didn't accept, or inputs
+//! that no longer fit. A pipeline's schedule starts one pipeline run, or one
+//! per lane (with a ticket query, one per ticket picked), each with its
+//! coordinator detached; one that can't start is a failed pipeline run.
 
 use std::collections::BTreeMap;
 use std::fs;

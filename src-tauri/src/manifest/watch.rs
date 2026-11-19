@@ -1,4 +1,9 @@
 //! Rescans when a manifest or client file changes in a workspace folder.
+//!
+//! What counts is a manifest, a `.env` file (client lists come from them) or a
+//! runner agent's `agent.json`; a rescan sends `ProjectsChanged` to the
+//! frontend. The folders watched are the workspace folders plus the folder of
+//! any project with runner agents outside them (`commands::watch_paths`).
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;

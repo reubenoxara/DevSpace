@@ -4,6 +4,12 @@
 //! names, up to 1 MB, are read, written or moved to the Trash; never a
 //! symbolic link. Every save names the version of the file it saw, and a file
 //! that changed since is a conflict.
+//!
+//! Files are written in serde's pretty JSON layout, so Prettier skips the
+//! repo's `pipelines/` folder. New pipelines go in the first project's folder,
+//! named after the pipeline; deleting moves the file to the Trash, and its
+//! past runs keep the definition they ran. A test checks every committed
+//! pipeline against the manifests.
 
 use std::fs;
 use std::io::Read;

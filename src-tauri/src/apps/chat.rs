@@ -13,8 +13,16 @@
 //! - The runner's settings: DevSpace's clients, the accounts' config folders,
 //!   Claude logins, the manifests' config files and private paths denied;
 //!   attribution off; the sandbox on with no network for commands.
-//! - The Claude account becomes the token and config folder as in a run, and
-//!   Claude Code strips secrets from the commands it runs.
+//! - It's started through `agents::guard`, as runs are: `--setting-sources user`
+//!   (never the worktree's own `.claude/` settings), no MCP servers, and
+//!   `--add-dir` for the agent's `pulls/`, `reports/` and `tickets/`.
+//! - The Claude account is the chat's own once its session exists (sessions
+//!   live in the account's config folder), else the review's last run's, else
+//!   the client's. It becomes the token and config folder as in a run, and
+//!   Claude Code strips secrets from the commands it runs (the scrub is on).
+//! - Wording it suggests for the PR follows the agent's voice guide (the
+//!   App names it, e.g. `skills/review-comments.md`), read into the system
+//!   prompt on every turn.
 //! - What's streamed and saved has every secret masked, as run output does.
 //!
 //! The chat is a file in the App's data folder, `{ sessionId, account,

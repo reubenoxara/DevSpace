@@ -7,6 +7,15 @@
 //! binary in agent mode: `DevSpace __agent <id> --manifest <path> --client
 //! <client> [--target <KEY|prN>]`. So an agent run is an ordinary run: in
 //! Runs, stoppable, schedulable, notified, with its output masked.
+//!
+//! An agent's folder (in this repo's `agents/`) holds `agent.json`,
+//! `SKILL.md`, `subagents/<name>.md` (named sub-agents) and `skills/<name>.md`
+//! (extra skills); its `out/` holds client data (tickets, reports, pulls,
+//! inputs, logs) and is git-ignored. Beside the agents are the custom tool
+//! library (`tools/`, `tools.rs`) and the plugin library (`plugins.json`,
+//! `plugins.rs`). Runner agents are DevSpace's own, so DevSpace creates and
+//! edits them (`edit.rs`); jira-pickup and code-review's hand-written scripts
+//! stay in their own repos.
 
 pub mod allow;
 pub mod claude_code;

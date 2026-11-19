@@ -1,3 +1,7 @@
+/**
+ * Builders for test data (`makeRun`, `makeProject`, `makeTool`…), each a valid default with
+ * overrides. Use them with `ipc-mock` and `renderApp()` from `render.tsx`.
+ */
 import type {
   AppSummary,
   HomeSummary,

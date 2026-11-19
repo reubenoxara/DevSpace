@@ -1,3 +1,8 @@
+/**
+ * Pipelines: this list (`/pipelines`), a pipeline's editor with its canvas and step inspector
+ * (`PipelinePage`, `/pipelines/<id>`) and a pipeline run's page (`PipelineRunPage`,
+ * `/pipelines/runs/<id>`).
+ */
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Plus, Workflow } from "lucide-react";

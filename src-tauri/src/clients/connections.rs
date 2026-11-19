@@ -5,6 +5,14 @@
 //! like every other setting, without the database. A repo whose file has no
 //! such line yet gets the services it already has every setting for, and
 //! start-up writes that down once ([`Store::write_missing_connections`]).
+//! A new repo starts connected to nothing (`CONNECTORS=''`). A tool's own
+//! client file, outside the store, has no connections and reads what it has
+//! settings for.
+//!
+//! A service's settings are split by level: `repo_keys` on the repo,
+//! `client_keys` on its client (shared by its other repos, so disconnecting
+//! never clears them). The repo's and the client's settings forms leave
+//! these to the Connectors section.
 
 use std::collections::{BTreeMap, BTreeSet};
 

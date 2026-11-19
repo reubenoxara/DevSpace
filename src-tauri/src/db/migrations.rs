@@ -1,5 +1,8 @@
 //! Append-only list of schema migrations. Never edit one that has shipped;
 //! add a new entry instead. Timestamps are ISO 8601 UTC text.
+//!
+//! The dev app applies a new migration as soon as it's compiled, so one counts
+//! as shipped once `pnpm tauri dev` has run it.
 
 pub const MIGRATIONS: &[&str] = &[
     // 1: initial schema

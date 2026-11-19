@@ -15,8 +15,14 @@
 //!   links are never followed or copied.
 //! - Scripts in a skill's folder (`validate-findings.cjs`) are listed; the ones
 //!   an agent ticks (`plugins[].tools`) are allowed in its runs by the run
-//!   copy's exact path and their interpreter, and run inside the agent's
-//!   sandbox. DevSpace itself never runs them.
+//!   copy's exact path and their interpreter (`Bash(node <path>:*)`), and run
+//!   inside the agent's sandbox. DevSpace itself never runs them.
+//! - The Plugins page reads one skill's, sub-agent's or command's files for
+//!   its page ([`item_files`]): real files only, never through a symbolic link
+//!   or into a hidden folder, 256 KB a file. It also lists what a plugin's
+//!   hooks and servers would run, before the user lets them into the copy
+//!   built for their own Claude Code ([`build_for_claude_code`],
+//!   `claude_code.rs`).
 
 use std::collections::BTreeSet;
 use std::fs;

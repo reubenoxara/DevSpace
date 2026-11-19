@@ -1,3 +1,9 @@
+/**
+ * One tool's page, for a script (`/tools/<project>/<tool>`) or a runner agent
+ * (`/agents/<project>/<tool>`): Overview, Agent (runner agents only, from
+ * `features/agent-editor`), Run, Runs, Schedules, Config and Outputs (when the manifest names
+ * config files and outputs).
+ */
 import type { ReactNode } from "react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router";
 import { Bell, BellRing, Play, SearchX, Star, TriangleAlert } from "lucide-react";

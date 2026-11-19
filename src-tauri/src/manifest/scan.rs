@@ -3,6 +3,10 @@
 //! A manifest is a file named `devspace.json` (beside the tool it describes) or
 //! `<name>.devspace.json` (usually kept together in one folder, with `root`
 //! pointing at each tool).
+//!
+//! Each workspace folder is searched up to `MAX_DEPTH` folders deep, without
+//! following symlinks, skipping hidden folders, `SKIP_DIRS` and any folder
+//! a manifest marks `private` ([`find_manifests`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;

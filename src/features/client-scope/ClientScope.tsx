@@ -1,3 +1,8 @@
+/**
+ * `for`: who an agent, pipeline or tool is for. The For field (`ClientScopeField`), the
+ * lists' grouping by client (`scope.ts`) and their client filter (`ClientFilter`); tools' pickers
+ * are narrowed to the repos it allows.
+ */
 import { useId } from "react";
 import { Link } from "react-router";
 import { TriangleAlert, X } from "lucide-react";

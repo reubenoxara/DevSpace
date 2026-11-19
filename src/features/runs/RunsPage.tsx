@@ -1,3 +1,8 @@
+/**
+ * The runs feature: the Run form (`RunForm`, params from the manifest, with the live command
+ * preview), a run's page with its live terminal fed from the run log (`RunPage`, `Terminal`), and
+ * run history (`RunHistory`, shared by this page and each tool's Runs tab, filters in the URL).
+ */
 import { useSearchParams } from "react-router";
 import { QueueStrip } from "./QueueStrip";
 import { Page } from "@/components/ui/page";
