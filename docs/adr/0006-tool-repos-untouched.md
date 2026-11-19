@@ -1,0 +1,3 @@
+# DevSpace keeps its own config for the tools it wraps; their repos are never changed
+
+The tools DevSpace runs (the Workflows scripts, QA automation, the hand-written agents) live in their own repos and stay unaware of DevSpace. Their manifests live in DevSpace's `manifests/` with a `root` pointing at the tool's folder, and DevSpace's own runner agents live in its `agents/`. A tool needing a change gets it in its own repo, under that repo's rules. This goes against the usual "a tool carries its own config", on purpose: DevSpace can be added, changed or removed without touching any tool, and no client repo ever gains a DevSpace file. (A `devspace.json` inside a tool's folder is still read, for tools that choose to carry one.)

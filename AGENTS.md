@@ -211,6 +211,20 @@ The Outputs tab lists files matching the manifest's `outputs` globs by walking o
 
 Worktrees (from the manifest's `worktrees`) are read with `git --no-optional-locks` and `GIT_OPTIONAL_LOCKS=0`, so nothing in them is written, not even the index: branch or detached commit, commits ahead of `origin/HEAD` (else `origin/main`, `master`, `develop`), uncommitted files, and the diff from the merge base to the working tree.
 
+## Agent skills
+
+### Issue tracker
+
+Local markdown: features and their tickets under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five defaults (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) as each ticket's `Status:` line, plus `done`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
 ## Rules
 
 These are the user's requirements. Keep them intact.
