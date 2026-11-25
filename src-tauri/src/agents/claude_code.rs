@@ -575,18 +575,22 @@ mod tests {
         let c = "7c6715c29548a3b39d4a9545c698ee4fd17a7213";
         assert_eq!(
             plugins::claude_code_version(Some("1.2.0"), c),
-            "1.2.0-devspace-7c6715c"
+            "1.2.0-devspace-7c6715c.2"
         );
         assert_eq!(
             plugins::claude_code_version(Some("2.0.1-beta"), c),
-            "2.0.1-devspace-7c6715c"
+            "2.0.1-devspace-7c6715c.2"
         );
         assert_eq!(
             plugins::claude_code_version(None, c),
-            "0.0.0-devspace-7c6715c"
+            "0.0.0-devspace-7c6715c.2"
         );
         assert_eq!(
             plugins::commit_from_version("1.2.0-devspace-7c6715c").as_deref(),
+            Some("7c6715c")
+        );
+        assert_eq!(
+            plugins::commit_from_version("1.2.0-devspace-7c6715c.2").as_deref(),
             Some("7c6715c")
         );
         assert_eq!(plugins::commit_from_version("2.2.157"), None);
@@ -608,15 +612,26 @@ mod tests {
         assert!(!dir.join("server.js").exists());
         let m = manifest(&dir);
         assert_eq!(m["name"], "kit");
-        assert_eq!(m["version"], "1.2.0-devspace-7c6715c");
+        assert_eq!(m["version"], "1.2.0-devspace-7c6715c.2");
         assert!(m["mcpServers"].is_null());
         assert_eq!(m["hooks"], "./devspace/session-hook.json");
         let hook = fs::read_to_string(dir.join("devspace/session-hook.json")).unwrap();
-        assert!(
-            hook.contains(r#"kit (7c6715c) loaded from DevSpace"#),
-            "{hook}"
-        );
-        assert!(hook.contains("SessionStart"));
+        let hook: Value = serde_json::from_str(&hook).unwrap();
+        let command = hook["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
+            let out = std::process::Command::new(shell)
+                .args(["-c", command])
+                .output()
+                .unwrap();
+            let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                printed["systemMessage"],
+                "\x1b[96mkit\x1b[39m (7c6715c) loaded from \x1b[94mDevSpace\x1b[39m",
+                "{shell}"
+            );
+        }
 
         let catalog: Value = serde_json::from_str(
             &fs::read_to_string(market.dir.join(".claude-plugin/marketplace.json")).unwrap(),
@@ -625,7 +640,7 @@ mod tests {
         assert_eq!(catalog["name"], "devspace");
         assert_eq!(catalog["plugins"][0]["name"], "kit");
         assert_eq!(catalog["plugins"][0]["source"], "./plugins/kit");
-        assert_eq!(catalog["plugins"][0]["version"], "1.2.0-devspace-7c6715c");
+        assert_eq!(catalog["plugins"][0]["version"], "1.2.0-devspace-7c6715c.2");
     }
 
     #[test]

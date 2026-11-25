@@ -1635,20 +1635,32 @@ fn extras(dir: &Path, manifest: &Value) -> PluginExtras {
     out
 }
 
+/// DevSpace's own revision of the copies it builds for Claude Code. Bump it
+/// whenever what DevSpace adds to a copy changes (the session hook, the
+/// manifest it writes): Claude Code caches a plugin by version, so a copy
+/// rebuilt at the same version is never picked up.
+const COPY_REVISION: u32 = 2;
+
 /// The version DevSpace gives a plugin it builds for Claude Code: the
-/// plugin's own `x.y.z` (else `0.0.0`) and the pinned commit, so Claude Code
-/// sees a new version whenever the pin moves (`1.2.0-devspace-7c6715c`).
+/// plugin's own `x.y.z` (else `0.0.0`), the pinned commit and
+/// `COPY_REVISION`, so Claude Code sees a new version whenever the pin moves
+/// or DevSpace's part of the copy changes (`1.2.0-devspace-7c6715c.2`).
 pub fn claude_code_version(version: Option<&str>, commit: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     let base = version
         .and_then(|v| re(&RE, r"^\d+\.\d+\.\d+").find(v))
         .map_or("0.0.0", |m| m.as_str());
-    format!("{base}-devspace-{}", &commit[..7.min(commit.len())])
+    format!(
+        "{base}-devspace-{}.{COPY_REVISION}",
+        &commit[..7.min(commit.len())]
+    )
 }
 
-/// The short commit in a version `claude_code_version` made.
+/// The short commit in a version `claude_code_version` made, with or without
+/// the revision (copies built before it have none).
 pub fn commit_from_version(version: &str) -> Option<String> {
-    let (_, short) = version.rsplit_once("-devspace-")?;
+    let (_, rest) = version.rsplit_once("-devspace-")?;
+    let short = rest.split_once('.').map_or(rest, |(c, _)| c);
     (short.len() >= 7 && short.chars().all(|c| c.is_ascii_hexdigit())).then(|| short.into())
 }
 
@@ -1657,10 +1669,14 @@ const SESSION_HOOK_FILE: &str = "devspace/session-hook.json";
 
 /// DevSpace's one `SessionStart` hook: it prints which plugin loaded, at which
 /// commit, and nothing else. The name and commit are checked (letters, digits,
-/// `.`, `_`, `-`; hex), so nothing in them needs quoting.
+/// `.`, `_`, `-`; hex), so nothing in them needs quoting. The plugin's name is
+/// bright cyan and `DevSpace` bright blue, in the terminal's own palette; each
+/// resets only the foreground (`39`), so Claude Code's dimming of the line stays.
+/// JSON carries the escapes as `\u001b`; `printf %s` prints them untouched,
+/// where some shells' `echo` would turn them into raw bytes and break the JSON.
 fn session_hook(pin: &Pin) -> Value {
     let message = format!(
-        "{} ({}) loaded from DevSpace",
+        "\x1b[96m{}\x1b[39m ({}) loaded from \x1b[94mDevSpace\x1b[39m",
         pin.name,
         &pin.commit[..7.min(pin.commit.len())]
     );
@@ -1670,7 +1686,7 @@ fn session_hook(pin: &Pin) -> Value {
         "hooks": {
             "SessionStart": [{
                 "matcher": "startup",
-                "hooks": [{ "type": "command", "command": format!("echo '{output}'") }]
+                "hooks": [{ "type": "command", "command": format!("printf '%s\\n' '{output}'") }]
             }]
         }
     })
