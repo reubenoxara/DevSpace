@@ -1,5 +1,5 @@
 // Build the draft review from what the user approved. Ported from
-// code-review's `ui/github.ts` (`buildReview` and `ATTRIBUTION`): keep both in
+// code-review's `ui/github.ts` (`buildReview`, `CREDIT` and `MENTIONS`): keep both in
 // step with it, since its `post-review.ts` checks the same thing again before
 // anything reaches GitHub.
 
@@ -16,16 +16,46 @@ import type {
   ReviewState,
 } from "./types";
 
-// Nothing that leaves the laptop may mention Claude, Anthropic or AI. Keep this
-// in step with ATTRIBUTION in code-review's ui/github.ts (and jira-pickup's
-// agent-pickup.sh).
-export const ATTRIBUTION = /claude|anthropic|co-authored-by|generated with|\bai\b|\bllm\b/i;
+// Nothing that leaves the laptop may credit Claude, Anthropic or AI with the
+// writing. A review may name them only where the PR's own diff does (code that
+// calls Claude is reviewed in its own words); the phrases that credit a tool
+// are refused everywhere. Keep this in step with code-review's ui/github.ts,
+// whose post-review.ts and submit-review.ts check the same against the PR's
+// diff before anything reaches GitHub. The words match jira-pickup's
+// agent-pickup.sh, which allows none of them.
+export const CREDIT = /co-authored-by|generated with/i;
+export const MENTIONS = {
+  claude: /claude/i,
+  anthropic: /anthropic/i,
+  ai: /\bai\b/i,
+  llm: /\bllm\b/i,
+} as const;
+export type Mention = keyof typeof MENTIONS;
 
-/** The lines of `text` that mention Claude, Anthropic or AI, trimmed. */
-export function attributionLines(text: string): string[] {
+/** The words of MENTIONS that `text` uses: what a review of it may use too. */
+export function mentionsIn(text: string): Set<Mention> {
+  return new Set((Object.keys(MENTIONS) as Mention[]).filter((word) => MENTIONS[word].test(text)));
+}
+
+/** The words of MENTIONS the PR's diff uses, in its paths or lines. */
+export function diffMentions(files: DiffFile[]): Set<Mention> {
+  const text = files
+    .flatMap((f) => [f.path, f.oldPath, ...f.hunks.flatMap((h) => h.rows.map((r) => r.text))])
+    .join("\n");
+  return mentionsIn(text);
+}
+
+/**
+ * The lines of `text` that would credit Claude, Anthropic or AI, or name them
+ * where the PR doesn't (`allowed` is what its diff names), trimmed.
+ */
+export function attributionLines(text: string, allowed: ReadonlySet<Mention>): string[] {
+  const flagged = (line: string) =>
+    CREDIT.test(line) ||
+    (Object.keys(MENTIONS) as Mention[]).some((w) => !allowed.has(w) && MENTIONS[w].test(line));
   return text
     .split("\n")
-    .filter((line) => ATTRIBUTION.test(line))
+    .filter(flagged)
     .map((line) => line.trim());
 }
 
@@ -35,7 +65,7 @@ export interface Built {
   replies: ReviewReply[];
   /** Approved comments that can't be sent yet, e.g. a moved line not confirmed. */
   problems: string[];
-  /** Lines that would mention Claude, Anthropic or AI. */
+  /** Lines that would credit Claude, Anthropic or AI, or name them where the PR doesn't. */
   hits: string[];
 }
 
@@ -103,9 +133,10 @@ export function buildReview(
     .map((q) => q.prText.trim());
   const body = [state.summary.trim(), ...asked, ...offDiff].filter(Boolean).join("\n\n");
 
+  const allowed = diffMentions(files);
   const hits: string[] = [];
   const check = (where: string, text: string) => {
-    for (const line of attributionLines(text)) hits.push(`${where}: ${line}`);
+    for (const line of attributionLines(text, allowed)) hits.push(`${where}: ${line}`);
   };
   check("review text", body);
   for (const c of inline) check(`${c.path}:${c.line}`, c.body);

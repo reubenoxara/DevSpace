@@ -533,7 +533,9 @@ describe("a report", () => {
     await user.click(await screen.findByRole("button", { name: /Create draft review/ }));
 
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(/mentions Claude, Anthropic or AI/)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/mentions Claude, Anthropic or AI where the PR doesn.t/),
+    ).toBeInTheDocument();
     expect(within(dialog).getByRole("list", { name: "Attribution" })).toHaveTextContent(
       "web/middleware.ts:12: Claude thinks so",
     );

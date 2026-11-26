@@ -66,7 +66,8 @@ export function DraftReviewDialog({
           {hits.length > 0 && (
             <Notice tone="error" icon={ShieldAlert}>
               <span className="font-medium">
-                It mentions Claude, Anthropic or AI, so it can't be posted:
+                It mentions Claude, Anthropic or AI where the PR doesn't, or credits them, so it
+                can't be posted:
               </span>
               <ul aria-label="Attribution" className="mt-1 flex flex-col gap-0.5 font-mono text-xs">
                 {hits.map((h) => (

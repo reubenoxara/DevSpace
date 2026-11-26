@@ -93,11 +93,13 @@ import { conversationOf } from "./threads";
 import {
   attributionLines,
   buildReview,
+  diffMentions,
   draftReview,
   eventLabel,
   repoFromUrl,
   REVIEW_EVENTS,
   withDraftBody,
+  type Mention,
 } from "./review";
 import type { DraftResult, ParsedReport, PlacedComment, ReviewEvent, ReviewState } from "./types";
 
@@ -307,6 +309,7 @@ function ReportView({
     : null;
   const lastPost = (postRuns.data ?? []).find(isDraftRun) ?? null;
 
+  const allowed = useMemo(() => diffMentions(files), [files]);
   const built = useMemo(
     () => buildReview(placed, report.questions, files, state, sha),
     [placed, report.questions, files, state, sha],
@@ -606,6 +609,7 @@ function ReportView({
               result={result}
               file={draft.data}
               sha={sha}
+              allowed={allowed}
               onFinished={() => void refetchDraft()}
             />
           )}
@@ -893,6 +897,7 @@ function SubmitReview({
   result,
   file,
   sha,
+  allowed,
   onFinished,
 }: {
   app: AppSummary;
@@ -902,6 +907,8 @@ function SubmitReview({
   file: AppFileText;
   /** The commit this round of the report reviewed. */
   sha: string;
+  /** The words the PR's diff uses, which the review text may use too. */
+  allowed: ReadonlySet<Mention>;
   onFinished: () => void;
 }) {
   const tool = appTool(app, `${SUBMIT_REVIEW.projectId}/${SUBMIT_REVIEW.toolId}`);
@@ -930,7 +937,7 @@ function SubmitReview({
   const going = last && isActive(last) ? last : null;
   const now = useNow(!!going);
 
-  const hits = attributionLines(text);
+  const hits = attributionLines(text, allowed);
   const blocked = !tool
     ? `This App's tool ${SUBMIT_REVIEW.projectId}/${SUBMIT_REVIEW.toolId} wasn't found.`
     : null;
@@ -1023,7 +1030,8 @@ function SubmitReview({
           <ShieldAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} />
           <div className="min-w-0">
             <span className="font-medium">
-              It mentions Claude, Anthropic or AI, so it can't be submitted. Edit the review text.
+              It mentions Claude, Anthropic or AI where the PR doesn't, or credits them, so it can't
+              be submitted. Edit the review text.
             </span>
             <ul aria-label="Attribution" className="mt-1 flex flex-col gap-0.5 font-mono text-xs">
               {hits.map((h, i) => (

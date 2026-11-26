@@ -3,9 +3,11 @@ import { DIFF } from "./testing";
 import { parseDiff, place } from "./diff";
 import { emptyState } from "./names";
 import {
-  ATTRIBUTION,
   attributionLines,
   buildReview,
+  CREDIT,
+  diffMentions,
+  MENTIONS,
   draftReview,
   isEmpty,
   parseDraftResult,
@@ -180,6 +182,30 @@ describe("buildReview", () => {
     ]);
   });
 
+  it("lets a comment name Claude where the PR's own diff does, but never credit it", () => {
+    const claudeFiles = parseDiff(
+      DIFF.replace("const D = 5;", "const D = await runClaude(prompt);"),
+    );
+    expect(diffMentions(claudeFiles)).toEqual(new Set(["claude"]));
+    const built = buildReview(
+      COMMENTS.map((c) => place(c, claudeFiles)),
+      [],
+      claudeFiles,
+      state({
+        summary: "Looks fine apart from the token check",
+        comments: {
+          inline: { status: "approved", body: "could runClaude throw a typed error?" },
+          reply: { status: "approved", body: "an AI suggested this\nGenerated with Claude" },
+        },
+      }),
+      "abc123",
+    );
+    expect(built.hits).toEqual([
+      "reply at web/new.ts:1: an AI suggested this",
+      "reply at web/new.ts:1: Generated with Claude",
+    ]);
+  });
+
   it("flags an approved comment left empty", () => {
     const built = buildReview(
       COMMENTS,
@@ -219,9 +245,11 @@ describe("the draft", () => {
   });
 
   it("checks the same words as code-review's own check", () => {
-    for (const ok of ["maintain", "said", "claimed"]) expect(ATTRIBUTION.test(ok)).toBe(false);
-    for (const bad of ["Claude", "anthropic", "an AI", "LLM", "Generated with"]) {
-      expect(ATTRIBUTION.test(bad)).toBe(true);
+    const any = (text: string) =>
+      CREDIT.test(text) || Object.values(MENTIONS).some((m) => m.test(text));
+    for (const ok of ["maintain", "said", "claimed"]) expect(any(ok)).toBe(false);
+    for (const bad of ["Claude", "anthropic", "an AI", "LLM", "Generated with", "Co-Authored-By"]) {
+      expect(any(bad)).toBe(true);
     }
   });
 });
@@ -257,8 +285,11 @@ describe("the draft review's result file", () => {
   });
 
   it("lists the lines that mention Claude", () => {
-    expect(attributionLines("Fine.\n  Generated with Claude  \nok")).toEqual([
+    expect(attributionLines("Fine.\n  Generated with Claude  \nok", new Set())).toEqual([
       "Generated with Claude",
     ]);
+    expect(
+      attributionLines("Fine.\nask Claude\nGenerated with Claude", new Set(["claude"])),
+    ).toEqual(["Generated with Claude"]);
   });
 });
