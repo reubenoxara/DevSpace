@@ -1,0 +1,108 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Sigrid",
+  "description": "Runs Sigrid triage on Chill's backend and frontend at once, covering everything Sigrid reports: vulnerable dependencies, security, reliability and refactoring in any file. Each repo's proposed tickets wait for your review; then each repo's tickets are previewed and created once you continue, one repo after the other, because Create tickets makes only what it last previewed. 20 tickets per repo at most (Create tickets' limit): run it again for the rest, since tickets already made from Sigrid, open or closed, aren't proposed again.",
+  "inputs": [
+    {
+      "name": "notes",
+      "label": "Notes for this run",
+      "required": false
+    },
+    {
+      "name": "epic",
+      "label": "Epic for the tickets",
+      "required": false
+    }
+  ],
+  "forEach": [
+    {
+      "id": "each-file",
+      "after": [
+        "triage-backend",
+        "triage-frontend"
+      ],
+      "items": "{triage-backend.tickets_file} {triage-frontend.tickets_file}",
+      "oneAtATime": true,
+      "carryOn": true,
+      "max": 2
+    }
+  ],
+  "for": {
+    "repos": [
+      "Chill_Backend",
+      "Chill_Frontend"
+    ]
+  },
+  "steps": [
+    {
+      "id": "triage-backend",
+      "projectId": "agents",
+      "toolId": "sigrid-triage",
+      "after": [],
+      "inputs": {
+        "client": "Chill_Backend",
+        "in_cover": "everything",
+        "in_most": "20",
+        "in_notes": "Refactoring candidates count like any other finding: propose them in any file, however long since it last changed, and not only three. {inputs.notes}"
+      },
+      "gate": {
+        "manual": false,
+        "review": true,
+        "condition": null
+      }
+    },
+    {
+      "id": "triage-frontend",
+      "projectId": "agents",
+      "toolId": "sigrid-triage",
+      "after": [],
+      "inputs": {
+        "client": "Chill_Frontend",
+        "in_cover": "everything",
+        "in_most": "20",
+        "in_notes": "Refactoring candidates count like any other finding: propose them in any file, however long since it last changed, and not only three. {inputs.notes}"
+      },
+      "gate": {
+        "manual": false,
+        "review": true,
+        "condition": null
+      }
+    },
+    {
+      "id": "preview-tickets",
+      "projectId": "pipeline-tools",
+      "toolId": "preview-tickets",
+      "after": [],
+      "inputs": {
+        "client": "Chill_Backend",
+        "epic": "{inputs.epic}",
+        "file": "{each-file.item}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      },
+      "in": "each-file"
+    },
+    {
+      "id": "create",
+      "projectId": "pipeline-tools",
+      "toolId": "create-tickets",
+      "after": [
+        "preview-tickets"
+      ],
+      "inputs": {
+        "client": "Chill_Backend",
+        "epic": "{inputs.epic}",
+        "file": "{each-file.item}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": null
+      },
+      "in": "each-file"
+    }
+  ]
+}
