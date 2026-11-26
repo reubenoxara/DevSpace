@@ -4,10 +4,11 @@
 //! <id>` (`fire.rs`), so schedules fire with DevSpace closed and their runs
 //! show up in history like any other.
 //!
-//! Schedules are rows in SQLite (`schedules`). A [`Shape`] is only what
-//! launchd can say itself: every N minutes (`StartInterval`), or hourly,
-//! daily, weekdays and given weekdays (`StartCalendarInterval`). There is no
-//! cron parser, and a new shape must be one launchd can express.
+//! Schedules are rows in SQLite (`schedules`), listed by `position`: the
+//! order the user dragged them into, new ones last ([`move_to`]). A [`Shape`]
+//! is only what launchd can say itself: every N minutes (`StartInterval`), or
+//! hourly, daily, weekdays and given weekdays (`StartCalendarInterval`).
+//! There is no cron parser, and a new shape must be one launchd can express.
 //!
 //! An interactive tool can't be scheduled, and a tool with `confirm` needs
 //! its warning accepted in the editor (`confirmed`); `fire` checks both again
@@ -158,6 +159,8 @@ pub struct ScheduleInput {
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const COLUMNS: &str = "id, project_id, tool_id, name, shape_json, inputs_json, enabled, \
     skip_if_running, confirmed, created_at, updated_at, last_skipped_at, pipeline_json";
+/// The order schedules are listed in.
+const ORDER: &str = "ORDER BY position, created_at, id";
 
 fn row_to_schedule(row: &Row) -> rusqlite::Result<Schedule> {
     let shape: String = row.get(4)?;
@@ -196,7 +199,7 @@ pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<Schedule>> {
     .optional()
 }
 
-/// A pipeline's schedules, oldest first.
+/// A pipeline's schedules, in order.
 pub fn list_for_pipeline(conn: &Connection, pipeline_id: &str) -> rusqlite::Result<Vec<Schedule>> {
     Ok(list(conn, None)?
         .into_iter()
@@ -204,17 +207,44 @@ pub fn list_for_pipeline(conn: &Connection, pipeline_id: &str) -> rusqlite::Resu
         .collect())
 }
 
-/// Oldest first. `tool` narrows to one tool as `(project_id, tool_id)`.
+/// In order. `tool` narrows to one tool as `(project_id, tool_id)`.
 pub fn list(conn: &Connection, tool: Option<(&str, &str)>) -> rusqlite::Result<Vec<Schedule>> {
     let (filter, args): (&str, Vec<&str>) = match tool {
         Some((p, t)) => ("WHERE project_id = ?1 AND tool_id = ?2", vec![p, t]),
         None => ("", vec![]),
     };
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM schedules {filter} ORDER BY created_at, id"
-    ))?;
+    let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM schedules {filter} {ORDER}"))?;
     stmt.query_map(rusqlite::params_from_iter(args), row_to_schedule)?
         .collect()
+}
+
+/// Moves a schedule to just before or after `target` in the order every
+/// schedule is listed in. False when either is gone.
+pub fn move_to(conn: &Connection, id: &str, target: &str, after: bool) -> rusqlite::Result<bool> {
+    let mut ids: Vec<String> = conn
+        .prepare(&format!("SELECT id FROM schedules {ORDER}"))?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(from) = ids.iter().position(|x| x == id) else {
+        return Ok(false);
+    };
+    if id == target {
+        return Ok(true);
+    }
+    let moved = ids.remove(from);
+    let Some(to) = ids.iter().position(|x| x == target) else {
+        return Ok(false);
+    };
+    ids.insert(to + usize::from(after), moved);
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare("UPDATE schedules SET position = ?2 WHERE id = ?1")?;
+        for (position, id) in ids.iter().enumerate() {
+            stmt.execute(params![id, position as i64])?;
+        }
+    }
+    tx.commit()?;
+    Ok(true)
 }
 
 /// Inserts or updates; returns the schedule's id.
@@ -254,8 +284,10 @@ pub fn save(conn: &Connection, input: &ScheduleInput) -> rusqlite::Result<String
             let id = runs::new_id();
             conn.execute(
                 "INSERT INTO schedules (id, project_id, tool_id, name, shape_json, inputs_json,
-                                        enabled, skip_if_running, confirmed, pipeline_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                        enabled, skip_if_running, confirmed, pipeline_json,
+                                        position)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                         (SELECT COALESCE(MAX(position) + 1, 0) FROM schedules))",
                 params![
                     id,
                     project_id,
@@ -433,6 +465,39 @@ mod tests {
         assert!(list(&conn, Some(("x", "pickup"))).unwrap().is_empty());
         assert!(delete(&conn, &id).unwrap());
         assert!(get(&conn, &id).unwrap().is_none());
+    }
+
+    #[test]
+    fn lists_in_the_order_schedules_were_moved_into() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = db::open(&dir.path().join("t.db")).unwrap();
+        let [a, b, c] = ["a", "b", "c"].map(|name| {
+            let mut i = input(Shape::Daily { hour: 7, minute: 0 });
+            i.name = Some(name.into());
+            save(&conn, &i).unwrap()
+        });
+        let names = |conn: &Connection| -> Vec<String> {
+            list(conn, None)
+                .unwrap()
+                .into_iter()
+                .filter_map(|s| s.name)
+                .collect()
+        };
+        assert_eq!(names(&conn), ["a", "b", "c"]);
+        assert!(move_to(&conn, &c, &a, false).unwrap());
+        assert_eq!(names(&conn), ["c", "a", "b"]);
+        assert!(move_to(&conn, &c, &b, true).unwrap());
+        assert_eq!(names(&conn), ["a", "b", "c"]);
+        assert!(move_to(&conn, &a, &b, true).unwrap());
+        assert_eq!(names(&conn), ["b", "a", "c"]);
+        // A new one goes last; a gone one can't move or be moved next to.
+        let mut d = input(Shape::Daily { hour: 7, minute: 0 });
+        d.name = Some("d".into());
+        save(&conn, &d).unwrap();
+        assert_eq!(names(&conn), ["b", "a", "c", "d"]);
+        assert!(!move_to(&conn, "gone", &a, false).unwrap());
+        assert!(!move_to(&conn, &a, "gone", false).unwrap());
+        assert_eq!(names(&conn), ["b", "a", "c", "d"]);
     }
 
     #[test]

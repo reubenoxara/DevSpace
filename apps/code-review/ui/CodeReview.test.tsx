@@ -364,6 +364,32 @@ describe("a report", () => {
     expect(within(file).getByText("+const D = 5;")).toBeInTheDocument();
   });
 
+  it("copies the path of the round's report", async () => {
+    const user = userEvent.setup();
+    mockCodeReview({
+      outputs: {
+        [`reports/${NAME}.md`]: REPORT,
+        [`reports/${NAME}.round1.md`]: REPORT,
+        [`pulls/${NAME}.json`]: JSON.stringify(PULL),
+        [`pulls/${NAME}.diff`]: DIFF,
+        [`pulls/${NAME}.sha`]: `${SHA}\n`,
+      },
+    });
+    renderApp(REPORT_PAGE);
+    // The path is read with the page, so the click writes it while it's still a click.
+    const copied = async () => {
+      const button = await screen.findByRole("button", { name: "Copy report path" });
+      await waitFor(() => expect(button).toBeEnabled());
+      await user.click(button);
+      return navigator.clipboard.readText();
+    };
+    expect(await copied()).toBe(`/agents/code-review/out/reports/${NAME}.md`);
+
+    await user.click(screen.getByRole("combobox", { name: "Round" }));
+    await user.click(await screen.findByRole("option", { name: "Round 1" }));
+    expect(await copied()).toBe(`/agents/code-review/out/reports/${NAME}.round1.md`);
+  });
+
   it("shows a reply with the whole conversation it answers", async () => {
     const thread = (id: number, reply: number | null, user: string, body: string, at: string) => ({
       id,

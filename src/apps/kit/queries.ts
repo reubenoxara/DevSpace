@@ -28,6 +28,8 @@ export const appKeys = {
     ["apps", app.projectId, app.id, "agent", agent, "file", path] as const,
   agentFiles: (app: AppId, agent: string, dir: string) =>
     ["apps", app.projectId, app.id, "agent", agent, "files", dir] as const,
+  agentPath: (app: AppId, agent: string, path: string) =>
+    ["apps", app.projectId, app.id, "agent", agent, "path", path] as const,
   // Under "runs", so starting any run re-reads them.
   runs: (tool: ToolRef, filter: RunsOptions) =>
     [
@@ -139,6 +141,19 @@ export function useAgentOutput(app: AppId, agentId: string, path: string, enable
     queryKey: appKeys.agentFile(app, agentId, path),
     queryFn: () => ipc.readAgentOutput(app.projectId, app.id, agentId, path),
     enabled,
+  });
+}
+
+/**
+ * A file's absolute path under one of the App's agents' `reports/` or `pulls/`,
+ * read ahead so a click can copy it at once: WebKit only lets a page write to
+ * the clipboard while the click is still going.
+ */
+export function useAgentOutputPath(app: AppId, agentId: string, path: string) {
+  return useQuery({
+    queryKey: appKeys.agentPath(app, agentId, path),
+    queryFn: () => ipc.agentOutputPath(app.projectId, app.id, agentId, path),
+    staleTime: Infinity,
   });
 }
 

@@ -387,6 +387,9 @@ export const ipc = {
   setScheduleEnabled: (id: string, enabled: boolean) =>
     unwrap(commands.setScheduleEnabled(id, enabled)),
   deleteSchedule: (id: string) => unwrap(commands.deleteSchedule(id)),
+  /** Moves a schedule to just before or after `target` in the order every list shows them in. */
+  moveSchedule: (id: string, target: string, after: boolean) =>
+    unwrap(commands.moveSchedule(id, target, after)),
   /** Fires the schedule through launchd now; its run shows up a moment later. */
   runScheduleNow: (id: string) => unwrap(commands.runScheduleNow(id)),
   scheduleLog: (id: string) => unwrap(commands.scheduleLog(id)),
@@ -495,6 +498,9 @@ export const ipc = {
   /** A file under one of the App's agents' `reports/` or `pulls/`; `null` when there's none. */
   readAgentOutput: (projectId: string, appId: string, agentId: string, path: string) =>
     unwrap(commands.readAgentOutput(projectId, appId, agentId, path)),
+  /** A file's absolute path under one of the App's agents' `reports/` or `pulls/`, to copy. */
+  agentOutputPath: (projectId: string, appId: string, agentId: string, path: string) =>
+    unwrap(commands.agentOutputPath(projectId, appId, agentId, path)),
   /**
    * Open PRs waiting on your review (requested or assigned) in every repo of DevSpace's
    * clients with a GitHub `origin`, read with your own `gh`. Kept for 5 minutes; `refresh`

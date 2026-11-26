@@ -121,6 +121,8 @@ export function useReportData(app: AppSummary, name: string, round: number, late
   return {
     pending: queries.some((q) => q.isPending && q.fetchStatus !== "idle"),
     error: queries.find((q) => q.error)?.error ?? null,
+    /** The round's report under the agent's `out/`, e.g. `reports/<name>.md`. */
+    reportPath,
     report: parsed,
     sha: shaText,
     statePath: statePath(name, shaText),

@@ -23,6 +23,11 @@ export function describeShape(shape: Shape): string {
   }
 }
 
+/** The name a duplicated schedule starts with: `Morning pickup (copy)`, or none if unnamed. */
+export function copyName(name: string | null): string {
+  return name ? `${name} (copy)` : "";
+}
+
 /**
  * When a calendar schedule next fires, in local time, as launchd counts it.
  * `null` for "every N minutes", which counts from when launchd loaded it.

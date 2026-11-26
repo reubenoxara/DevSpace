@@ -11,7 +11,9 @@ import { useSchedules } from "./queries";
 /** The tool page's Schedules tab: this tool's schedules and the editor. */
 export function SchedulesTab({ project, tool }: { project: Project; tool: Tool }) {
   const schedules = useSchedules({ projectId: project.id, toolId: tool.id });
-  const [editing, setEditing] = useState<Schedule | "new" | null>(null);
+  const [editing, setEditing] = useState<{ schedule: Schedule; copy: boolean } | "new" | null>(
+    null,
+  );
 
   if (tool.interactive) {
     return (
@@ -49,14 +51,19 @@ export function SchedulesTab({ project, tool }: { project: Project; tool: Tool }
               New schedule
             </Button>
           </div>
-          <ScheduleTable schedules={schedules.data} onEdit={(v) => setEditing(v.schedule)} />
+          <ScheduleTable
+            schedules={schedules.data}
+            onEdit={(v) => setEditing({ schedule: v.schedule, copy: false })}
+            onDuplicate={(v) => setEditing({ schedule: v.schedule, copy: true })}
+          />
         </>
       )}
       {editing && (
         <ScheduleDialog
           project={project}
           tool={tool}
-          schedule={editing === "new" ? undefined : editing}
+          schedule={editing === "new" ? undefined : editing.schedule}
+          copy={editing !== "new" && editing.copy}
           onOpenChange={(open) => !open && setEditing(null)}
         />
       )}

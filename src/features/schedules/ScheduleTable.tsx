@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { MoreHorizontal, Pencil, Play, Trash2 } from "lucide-react";
+import { Copy, GripVertical, MoreHorizontal, Pencil, Play, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,30 +33,79 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { pipelineStatus } from "@/features/pipelines/model";
 import { formatDateTime, formatRelative } from "@/features/runs/format";
 import type { ScheduleView } from "@/lib/ipc";
+import { cn } from "@/lib/utils";
 import { describeShape, formatUntil, nextRun } from "./format";
-import { useDeleteSchedule, useRunScheduleNow, useSetScheduleEnabled } from "./queries";
+import {
+  useDeleteSchedule,
+  useMoveSchedule,
+  useRunScheduleNow,
+  useSetScheduleEnabled,
+} from "./queries";
 
-/** Schedules with their next and last runs, an on/off switch and actions. */
+/** Where a dragged schedule would land: just before or after another's row. */
+type Drop = { id: string; after: boolean };
+
+/**
+ * Schedules with their next and last runs, an on/off switch and actions. A row's grip drags it
+ * into place, or moves it with the arrow keys. It's a pointer drag rather than HTML drag and
+ * drop, which the window's own file-drop handling swallows. The order is shared by every list
+ * of schedules: a move here puts it next to the row it was dropped on everywhere.
+ */
 export function ScheduleTable({
   schedules,
   showTool = false,
   onEdit,
+  onDuplicate,
 }: {
   schedules: ScheduleView[];
   showTool?: boolean;
   /** Not given for a schedule whose tool is gone. */
   onEdit: (view: ScheduleView) => void;
+  /** Opens the editor on a copy of the schedule; saving adds it as a new one. */
+  onDuplicate: (view: ScheduleView) => void;
 }) {
   const enable = useSetScheduleEnabled();
   const runNow = useRunScheduleNow();
+  const move = useMoveSchedule();
   const [deleting, setDeleting] = useState<ScheduleView | null>(null);
+  const [drag, setDrag] = useState<{ id: string; over: Drop | null } | null>(null);
+  const rows = useRef(new Map<string, HTMLTableRowElement>());
+  // Reordering moves rows' elements, which loses focus; a keyboard move puts it back on the grip.
+  const grips = useRef(new Map<string, HTMLButtonElement>());
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (refocus.current) grips.current.get(refocus.current)?.focus();
+    refocus.current = null;
+  }, [schedules]);
   const now = new Date();
+
+  const moveTo = (id: string, to: Drop) =>
+    move.mutate(
+      { id, target: to.id, after: to.after },
+      {
+        onError: (err) => toast("Couldn't move it", { description: err.message, variant: "error" }),
+      },
+    );
+  /** The row at height `y`, and which half; above or below the table, the first or last row. */
+  const dropAt = (y: number): Drop | null => {
+    let last: Drop | null = null;
+    for (const v of schedules) {
+      const box = rows.current.get(v.schedule.id)?.getBoundingClientRect();
+      if (!box) continue;
+      if (y < box.bottom) return { id: v.schedule.id, after: y > box.top + box.height / 2 };
+      last = { id: v.schedule.id, after: true };
+    }
+    return last;
+  };
 
   return (
     <>
-      <Table aria-label="Schedules">
+      <Table aria-label="Schedules" className={cn(drag && "select-none")}>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
+            <TableHead className="w-8 pr-0">
+              <span className="sr-only">Order</span>
+            </TableHead>
             <TableHead>When</TableHead>
             {showTool && <TableHead>Tool</TableHead>}
             <TableHead className="w-36">Next run</TableHead>
@@ -66,14 +115,72 @@ export function ScheduleTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {schedules.map((view) => {
+          {schedules.map((view, i) => {
             const s = view.schedule;
             const when = describeShape(s.shape);
             const next = s.enabled ? nextRun(s.shape, now) : null;
             const pipeline = s.pipeline ?? null;
             const gone = pipeline ? view.pipelineName == null : view.toolName == null;
+            const over = drag && drag.id !== s.id && drag.over?.id === s.id ? drag.over : null;
             return (
-              <TableRow key={s.id} className="hover:bg-transparent">
+              <TableRow
+                key={s.id}
+                ref={(el) => {
+                  if (el) rows.current.set(s.id, el);
+                  else rows.current.delete(s.id);
+                }}
+                className={cn(
+                  "hover:bg-transparent",
+                  drag?.id === s.id && "opacity-50",
+                  over &&
+                    (over.after
+                      ? "[&>td]:shadow-[inset_0_-2px_0_var(--accent)]"
+                      : "[&>td]:shadow-[inset_0_2px_0_var(--accent)]"),
+                )}
+              >
+                <TableCell className="w-8 pr-0">
+                  <button
+                    type="button"
+                    ref={(el) => {
+                      if (el) grips.current.set(s.id, el);
+                      else grips.current.delete(s.id);
+                    }}
+                    aria-label={`Move ${s.name ?? when}`}
+                    title="Drag to reorder, or use the arrow keys"
+                    className="focus-ring flex size-6 cursor-grab touch-none items-center justify-center rounded-sm text-fg-subtle transition-colors hover:text-fg active:cursor-grabbing"
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      setDrag({ id: s.id, over: null });
+                    }}
+                    onPointerMove={(e) => {
+                      if (drag?.id !== s.id) return;
+                      const at = dropAt(e.clientY);
+                      if (at?.id !== drag.over?.id || at?.after !== drag.over?.after) {
+                        setDrag({ id: s.id, over: at });
+                      }
+                    }}
+                    onPointerUp={() => {
+                      if (drag?.id !== s.id) return;
+                      if (drag.over && drag.over.id !== s.id) moveTo(s.id, drag.over);
+                      setDrag(null);
+                    }}
+                    onPointerCancel={() => setDrag(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") return setDrag(null);
+                      const down = e.key === "ArrowDown";
+                      if (!down && e.key !== "ArrowUp") return;
+                      e.preventDefault();
+                      const target = schedules[down ? i + 1 : i - 1];
+                      if (!target) return;
+                      refocus.current = s.id;
+                      moveTo(s.id, { id: target.schedule.id, after: down });
+                    }}
+                  >
+                    <GripVertical className="size-4" strokeWidth={1.5} />
+                  </button>
+                </TableCell>
                 <TableCell>
                   <div className="flex flex-col gap-0.5">
                     <span className="flex items-center gap-2 font-medium text-fg">
@@ -224,6 +331,10 @@ export function ScheduleTable({
                       <DropdownMenuItem disabled={gone} onSelect={() => onEdit(view)}>
                         <Pencil strokeWidth={1.5} />
                         Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled={gone} onSelect={() => onDuplicate(view)}>
+                        <Copy strokeWidth={1.5} />
+                        Duplicate
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem

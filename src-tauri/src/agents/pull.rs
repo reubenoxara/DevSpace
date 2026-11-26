@@ -21,14 +21,22 @@
 //! - `.diff` and `.sha` (the commit reviewed), and `.since.diff` for a
 //!   follow-up review.
 //!
-//! The agent reads `out/pulls/` but can't write there, and the worktree is
-//! reset after the run.
+//! The agent reads `out/pulls/` but can't write there. A read-only agent's
+//! worktree is detached and reset after the run.
+//!
+//! An `edit` agent ([`AgentDef::fixes_pull_request`](super::AgentDef)) fixes
+//! the PR instead: its worktree is on a branch of its own,
+//! `agent/<id>/<name>`, made again at the PR's head every run, and keeps the
+//! commits the agent makes there for a publish step to push after Continue
+//! (jira-pickup's `publish-pr.sh --pr <n>`). It runs even with no new commits
+//! on the PR, and an earlier run's commits that were never published are kept
+//! on a `-kept-` branch rather than lost.
 //!
 //! A PR reviewed before gets a follow-up review of the commits since (unless
 //! its `FULL` input is on), with the earlier report kept as `roundN`; with no
 //! new commits nothing runs. `REVISE` folds the notes into the existing report
-//! without fetching or reviewing again. Everything here reads: nothing is
-//! pushed, posted or commented.
+//! without fetching or reviewing again. Nothing here is pushed, posted or
+//! commented.
 
 use std::fs;
 use std::io::Write;
@@ -315,6 +323,11 @@ pub(super) struct Review<'a> {
     /// The agent's `out/`.
     pub work: &'a Path,
     pub wt: &'a Path,
+    /// The branch an `edit` agent fixes the PR on; `None` for a review.
+    pub branch: Option<&'a str>,
+    /// A fix resuming its session (the user asked for changes): its worktree
+    /// and the commits on it stay as they are.
+    pub resuming: bool,
 }
 
 fn say(out: &mut dyn Write, line: String) {
@@ -393,7 +406,7 @@ impl Review<'_> {
             .filter(|s| !s.is_empty());
         let mut since_old = None;
         if let Some(old) = &old {
-            if *old == sha && !setup.full {
+            if *old == sha && !setup.full && self.branch.is_none() {
                 say(
                     out,
                     format!(
@@ -411,7 +424,7 @@ impl Review<'_> {
                         short(old)
                     ),
                 );
-            } else if !setup.full {
+            } else if !setup.full && *old != sha {
                 since_old = Some(old.clone());
             }
         }
@@ -440,13 +453,25 @@ impl Review<'_> {
         )
         .map_err(|e| e.to_string())?;
 
-        // Detached at the commit fetched: nothing to push.
-        repo.add_worktree(setup, client, self.wt, &sha, None)?;
+        // A review's is detached at the commit fetched: nothing to push. A
+        // fix's is on its own branch there, keeping what wasn't published.
+        if self.resuming {
+            say(
+                out,
+                "Worktree kept from the run this one resumes, with its commits.".into(),
+            );
+        } else {
+            if let Some(b) = self.branch {
+                self.keep_unpublished(b, &sha, out)?;
+            }
+            repo.add_worktree(setup, client, self.wt, &sha, self.branch)?;
+        }
         say(
             out,
             format!(
-                "Worktree at PR #{n}'s head ({}): {}",
+                "Worktree at PR #{n}'s head ({}){}: {}",
                 short(&sha),
+                self.branch.map(|b| format!(" on {b}")).unwrap_or_default(),
                 crate::paths::tilde(self.wt)
             ),
         );
@@ -611,6 +636,39 @@ impl Review<'_> {
         }))
     }
 
+    /// An earlier fix's commits that aren't on the PR's head (never
+    /// published), kept on `<branch>-kept-<stamp>` before the branch is made
+    /// again at `sha`.
+    fn keep_unpublished(&self, branch: &str, sha: &str, out: &mut dyn Write) -> Result<(), String> {
+        let (setup, client, repo) = (self.setup, self.client, self.repo);
+        let refname = format!("refs/heads/{branch}");
+        if repo
+            .git_out(
+                setup,
+                client,
+                &["rev-parse", "--verify", "--quiet", &refname],
+            )
+            .is_err()
+        {
+            return Ok(());
+        }
+        let ahead = repo.git_out(setup, client, &["rev-list", &format!("{sha}..{refname}")])?;
+        if ahead.trim().is_empty() {
+            return Ok(());
+        }
+        let kept = format!("{branch}-kept-{}", super::run::chrono_stamp());
+        repo.git(setup, client, &["branch", &kept, &refname]).map_err(|e| {
+            format!(
+                "The worktree has an earlier run's unpublished commits that couldn't be kept ({e}), so it wasn't started again."
+            )
+        })?;
+        say(
+            out,
+            format!("The earlier run's unpublished commits are kept on {kept}."),
+        );
+        Ok(())
+    }
+
     fn commit_exists(&self, sha: &str) -> bool {
         Command::new(&self.setup.git)
             .arg("-C")
@@ -640,7 +698,7 @@ impl Review<'_> {
 }
 
 /// The fields `gh pr view` gives the agent.
-const PR_FIELDS: &str = "number,url,title,body,author,state,isDraft,baseRefName,headRefName,headRefOid,commits,files,comments,reviews,reviewDecision";
+const PR_FIELDS: &str = "number,url,title,body,author,state,isDraft,baseRefName,headRefName,headRefOid,commits,files,comments,reviews,reviewDecision,statusCheckRollup";
 
 /// The PR with its inline review threads (`review_threads`, each comment
 /// marked with whether its thread is resolved or outdated when GitHub says)

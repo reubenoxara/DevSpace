@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import {
+  Copy,
   ExternalLink,
   FileQuestion,
   GitPullRequestDraft,
@@ -53,6 +54,7 @@ import {
   appTool,
   useAppFiles,
   useAppRuns,
+  useAgentOutputPath,
   useStartAppRun,
   useWriteAppFile,
   type ToolRef,
@@ -68,6 +70,7 @@ import { commentableLines, findFile } from "./diff";
 import { DraftReviewDialog } from "./DraftReviewDialog";
 import { FilesView } from "./FilesView";
 import {
+  AGENT_ID,
   commentState,
   discussedPath,
   draftPath,
@@ -277,6 +280,7 @@ function ReportView({
   const start = useStartAppRun(app);
   const [askClient, setAskClient] = useState<((client: string) => void) | null>(null);
   const now = useNow(!!runs.active);
+  const reportPath = useAgentOutputPath(app, AGENT_ID, data.reportPath).data;
 
   // The publish tool and its runs for this report.
   const postTool = appTool(app, `${POST_REVIEW.projectId}/${POST_REVIEW.toolId}`);
@@ -560,6 +564,22 @@ function ReportView({
             </span>
           )}
           {!readOnly && <SaveStatus status={autosave.status} />}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            disabled={!reportPath}
+            onClick={() => {
+              if (!reportPath) return;
+              navigator.clipboard
+                .writeText(reportPath)
+                .then(() => toast("Copied the report's path", { description: reportPath }))
+                .catch(failed("Couldn't copy the report's path"));
+            }}
+          >
+            <Copy strokeWidth={1.5} />
+            Copy report path
+          </Button>
         </div>
       </header>
 

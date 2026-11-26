@@ -288,4 +288,13 @@ pub const MIGRATIONS: &[&str] = &[
     DROP TABLE orchestration_items;
     DROP TABLE orchestrations;
     "#,
+    // 15: schedules are listed in the order the user drags them into; existing
+    // ones keep their creation order
+    r#"
+    ALTER TABLE schedules ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+    UPDATE schedules SET position = (
+        SELECT COUNT(*) FROM schedules AS earlier
+         WHERE earlier.created_at < schedules.created_at
+            OR (earlier.created_at = schedules.created_at AND earlier.id < schedules.id));
+    "#,
 ];

@@ -109,6 +109,23 @@ pub fn read_agent_output(
     Ok(locate(&app, &project_id, &app_id)?.read_agent_output(&agent_id, &path)?)
 }
 
+/// A file's absolute path under one of the App's agents' `reports/` or
+/// `pulls/`, to copy.
+#[tauri::command]
+#[specta::specta]
+pub fn agent_output_path(
+    app: AppHandle,
+    project_id: String,
+    app_id: String,
+    agent_id: String,
+    path: String,
+) -> AppResult<String> {
+    Ok(locate(&app, &project_id, &app_id)?
+        .agent_output_path(&agent_id, &path)?
+        .to_string_lossy()
+        .into_owned())
+}
+
 /// The open pull requests waiting on the user's review (requested or
 /// assigned) in every repo of DevSpace's clients with a GitHub `origin`,
 /// read with the user's own `gh`. Kept for five minutes; `refresh` reads

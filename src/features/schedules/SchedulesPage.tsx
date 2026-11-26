@@ -1,7 +1,7 @@
 /**
  * Every schedule. New schedule picks an agent, a script or a pipeline (grouped; tools that ask
  * questions and pipelines with problems are shown but can't be picked), then opens the same
- * editor as a tool's Schedules tab or the pipeline's page.
+ * editor as a tool's Schedules tab or the pipeline's page. Duplicate opens that editor on a copy.
  */
 import { useState } from "react";
 import { CalendarClock, Plus } from "lucide-react";
@@ -21,10 +21,10 @@ import { useSchedules } from "./queries";
 export function SchedulesPage() {
   const schedules = useSchedules();
   const projects = useProjects();
-  const [editing, setEditing] = useState<ScheduleView | null>(null);
+  const [editing, setEditing] = useState<{ view: ScheduleView; copy: boolean } | null>(null);
   const [creating, setCreating] = useState<ScheduleTarget | "pick" | null>(null);
-  const project = editing && projects.data?.find((p) => p.id === editing.schedule.projectId);
-  const tool = project?.manifest?.tools.find((t) => t.id === editing?.schedule.toolId);
+  const project = editing && projects.data?.find((p) => p.id === editing.view.schedule.projectId);
+  const tool = project?.manifest?.tools.find((t) => t.id === editing?.view.schedule.toolId);
 
   const newButton = (
     <Button variant="primary" onClick={() => setCreating("pick")}>
@@ -51,16 +51,26 @@ export function SchedulesPage() {
           action={newButton}
         />
       ) : (
-        <ScheduleTable schedules={schedules.data} showTool onEdit={setEditing} />
+        <ScheduleTable
+          schedules={schedules.data}
+          showTool
+          onEdit={(view) => setEditing({ view, copy: false })}
+          onDuplicate={(view) => setEditing({ view, copy: true })}
+        />
       )}
-      {editing?.schedule.pipeline && (
-        <EditPipelineSchedule view={editing} onClose={() => setEditing(null)} />
+      {editing?.view.schedule.pipeline && (
+        <EditPipelineSchedule
+          view={editing.view}
+          copy={editing.copy}
+          onClose={() => setEditing(null)}
+        />
       )}
-      {editing && !editing.schedule.pipeline && project && tool && (
+      {editing && !editing.view.schedule.pipeline && project && tool && (
         <ScheduleDialog
           project={project}
           tool={tool}
-          schedule={editing.schedule}
+          schedule={editing.view.schedule}
+          copy={editing.copy}
           onOpenChange={(open) => !open && setEditing(null)}
         />
       )}
@@ -87,13 +97,22 @@ export function SchedulesPage() {
   );
 }
 
-function EditPipelineSchedule({ view, onClose }: { view: ScheduleView; onClose: () => void }) {
+function EditPipelineSchedule({
+  view,
+  copy,
+  onClose,
+}: {
+  view: ScheduleView;
+  copy: boolean;
+  onClose: () => void;
+}) {
   const pipeline = usePipeline(view.schedule.pipeline?.id ?? "");
   if (!pipeline.data) return null;
   return (
     <PipelineScheduleDialog
       pipeline={pipeline.data}
       schedule={view.schedule}
+      copy={copy}
       onOpenChange={(open) => !open && onClose()}
     />
   );

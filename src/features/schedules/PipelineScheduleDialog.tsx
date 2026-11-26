@@ -24,29 +24,34 @@ import { toast } from "@/components/ui/toast-store";
 import { clientChoices, onlyChoices } from "@/features/pipelines/model";
 import { IpcError, type PipelineView, type Schedule, type Shape } from "@/lib/ipc";
 import { useProjects } from "@/lib/queries";
-import { describeShape, formatUntil, nextRun } from "./format";
+import { copyName, describeShape, formatUntil, nextRun } from "./format";
 import { ShapePicker } from "./ScheduleDialog";
 import { useSaveSchedule } from "./queries";
 
 const NONE = "__none__";
 
-/** Creates a schedule that starts `pipeline`, or edits `schedule`. */
+/** Creates a schedule that starts `pipeline`, edits `schedule`, or with `copy` adds a new one from it. */
 export function PipelineScheduleDialog({
   pipeline,
   schedule,
+  copy = false,
   onOpenChange,
 }: {
   pipeline: PipelineView;
   schedule?: Schedule;
+  copy?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const save = useSaveSchedule();
+  const editing = !!schedule && !copy;
   const projects = useProjects();
   const clients = useMemo(
     () => clientChoices(pipeline.def, projects.data ?? []),
     [pipeline.def, projects.data],
   );
-  const [name, setName] = useState(schedule?.name ?? "");
+  const [name, setName] = useState(
+    copy ? copyName(schedule?.name ?? null) : (schedule?.name ?? ""),
+  );
   const [shape, setShape] = useState<Shape>(
     schedule?.shape ?? { kind: "weekdays", hour: 8, minute: 30 },
   );
@@ -97,7 +102,7 @@ export function PipelineScheduleDialog({
     if (shapeError || Object.keys(missing).length) return;
     save.mutate(
       {
-        id: schedule?.id ?? null,
+        id: editing ? schedule.id : null,
         projectId: "",
         toolId: "",
         name: name.trim() || null,
@@ -119,7 +124,7 @@ export function PipelineScheduleDialog({
       },
       {
         onSuccess: (v) => {
-          toast(schedule ? "Schedule saved" : "Schedule added", {
+          toast(editing ? "Schedule saved" : "Schedule added", {
             description: describeShape(v.schedule.shape),
             variant: "success",
           });
@@ -140,7 +145,9 @@ export function PipelineScheduleDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col">
         <DialogHeader>
-          <DialogTitle>{schedule ? "Edit schedule" : "New schedule"}</DialogTitle>
+          <DialogTitle>
+            {!schedule ? "New schedule" : copy ? "Duplicate schedule" : "Edit schedule"}
+          </DialogTitle>
           <DialogDescription>
             {pipeline.def.name} starts on its own at these times, even with DevSpace closed. Steps
             that publish still wait for you on the pipeline run&apos;s page.
@@ -328,7 +335,7 @@ export function PipelineScheduleDialog({
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={save.isPending}>
-              {schedule ? "Save" : "Add schedule"}
+              {editing ? "Save" : "Add schedule"}
             </Button>
           </DialogFooter>
         </form>

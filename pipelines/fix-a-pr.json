@@ -1,0 +1,88 @@
+{
+  "$schema": "../schemas/pipeline.schema.json",
+  "name": "Fix a PR",
+  "description": "The PR fix agent fixes an open PR's unresolved review comments and failing checks, committing on its own branch at the PR's head, and waits for your review (Approve, or Request changes to resume it with your feedback). If it's ready to push, a preview shows the commits, and pushing them to the PR waits for Continue. Replies for each thread are in its report, for you to post.",
+  "inputs": [
+    {
+      "name": "client",
+      "label": "Client",
+      "required": true
+    },
+    {
+      "name": "pr",
+      "label": "Ticket or PR",
+      "required": true
+    },
+    {
+      "name": "note",
+      "label": "Note",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "id": "fix",
+      "projectId": "agents",
+      "toolId": "pr-fix",
+      "after": [],
+      "inputs": {
+        "client": "{inputs.client}",
+        "target": "{inputs.pr}",
+        "in_note": "{inputs.note}"
+      },
+      "gate": {
+        "manual": false,
+        "review": true,
+        "condition": null
+      }
+    },
+    {
+      "id": "preview",
+      "projectId": "jira-pickup",
+      "toolId": "publish-preview",
+      "after": [
+        "fix"
+      ],
+      "inputs": {
+        "worktree": "{fix.worktree}",
+        "key": "{fix.key}",
+        "pr": "{fix.pr}",
+        "sshKey": "{fix.gitSshKey}"
+      },
+      "gate": {
+        "manual": false,
+        "review": false,
+        "condition": {
+          "step": "fix",
+          "field": "outcome",
+          "op": "is",
+          "value": "ready-to-push"
+        }
+      }
+    },
+    {
+      "id": "publish",
+      "projectId": "jira-pickup",
+      "toolId": "publish",
+      "after": [
+        "preview"
+      ],
+      "inputs": {
+        "worktree": "{fix.worktree}",
+        "key": "{fix.key}",
+        "pr": "{fix.pr}",
+        "sshKey": "{fix.gitSshKey}"
+      },
+      "gate": {
+        "manual": true,
+        "review": false,
+        "condition": {
+          "step": "fix",
+          "field": "outcome",
+          "op": "is",
+          "value": "ready-to-push"
+        }
+      }
+    }
+  ]
+}

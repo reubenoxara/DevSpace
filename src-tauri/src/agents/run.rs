@@ -8,8 +8,10 @@
 //!   passed to curl on stdin (never in argv, a log or the agent's reach), and
 //!   saved for the agent to read.
 //! - The agent works in a worktree in DevSpace's data folder: detached at the
-//!   default branch (read-only agents, whose edits there are refused), or on
-//!   its own branch for the ticket. Nothing is ever pushed.
+//!   default branch (read-only agents, whose edits there are refused), on its
+//!   own branch for the ticket, or at a pull request's head (`pull.rs`):
+//!   detached for a review, on its own branch for a fix. Nothing is ever
+//!   pushed.
 //! - Claude Code runs with a settings file per run: attribution off, and the
 //!   sandbox on with no way around it, unable to read the tools' `.env` files,
 //!   `settings.json` or Claude logins, writing only to its worktree and the
@@ -47,7 +49,8 @@
 //!   pipeline step can resume it) and `version.txt` (`versions.rs`).
 //! - `fields.json`, for later pipeline steps ([`RUN_FIELDS`]): a ticket run's
 //!   worktree, branch, repository and ticket link, and the PR description
-//!   file the agent wrote beside its report (`prFile`). Never a secret.
+//!   file the agent wrote beside its report (`prFile`); a PR fix's worktree,
+//!   branch, repository, `pr` and `key`. Never a secret.
 //!
 //! A run that resumes its session (`DEVSPACE_RESUME_SESSION` and
 //! `DEVSPACE_RESUME_MESSAGE`, set by a pipeline's Request changes) keeps the
@@ -471,8 +474,18 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     };
 
     // A pull request agent's PR, worktree and diffs, and which round this is.
+    // An `edit` agent fixes it on a branch of its own.
+    let fix_branch = def
+        .fixes_pull_request()
+        .then(|| format!("agent/{}/{name}", agent.id));
     let pull = match (&pick, &repo) {
         (Some(p), Some(r)) => {
+            let wt = setup.worktrees.join(&agent.id).join(&name);
+            let resuming = setup.resume.is_some()
+                && wt.join(".git").exists()
+                && fix_branch
+                    .as_deref()
+                    .is_some_and(|b| r.current_branch(setup, &wt).as_deref() == Some(b));
             let review = super::pull::Review {
                 setup,
                 client: &client,
@@ -480,7 +493,9 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
                 number: p.number,
                 name: &name,
                 work: &work,
-                wt: &setup.worktrees.join(&agent.id).join(&name),
+                wt: &wt,
+                branch: fix_branch.as_deref(),
+                resuming,
             };
             let prepared = if setup.revise {
                 review.prepare_revise(out)?
@@ -619,7 +634,26 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
     // Where it works.
     let cwd = match &repo {
         // Made by the pull request's preparation, at the PR's head.
-        Some(_) if pull.is_some() => setup.worktrees.join(&agent.id).join(&name),
+        Some(r) if pull.is_some() => {
+            let wt = setup.worktrees.join(&agent.id).join(&name);
+            // What the publish step needs from a fix: the worktree, its
+            // branch, the PR and its key. Never a secret.
+            if let (Some(b), Some(p), Some(dir)) = (&fix_branch, &pick, &setup.run_dir) {
+                let mut fields = serde_json::Map::new();
+                fields.insert("worktree".into(), wt.to_string_lossy().into_owned().into());
+                fields.insert("branch".into(), b.clone().into());
+                fields.insert("repo".into(), r.slug.clone().into());
+                fields.insert("pr".into(), p.number.to_string().into());
+                fields.insert("key".into(), p.key.clone().into());
+                if let Ok(ssh) = client.var("GIT_SSH_KEY")
+                    && !crate::clients::is_secret("GIT_SSH_KEY", ssh)
+                {
+                    fields.insert("gitSshKey".into(), ssh.to_string().into());
+                }
+                let _ = keep_run_fields(&Value::Object(fields), dir);
+            }
+            wt
+        }
         Some(r) => {
             let wt = setup.worktrees.join(&agent.id).join(&name);
             let branch = (def.workspace == Workspace::Ticket)
@@ -959,7 +993,8 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             out,
         )?
     };
-    // Nothing the agent tried in the PR's worktree stays.
+    // Nothing a review tried in the PR's worktree stays; a fix keeps its
+    // commits, and only what it left uncommitted is undone.
     if pull.is_some() {
         let _ = Command::new(&setup.git)
             .arg("-C")
@@ -1066,15 +1101,18 @@ pub fn run(args: &Args, setup: &Setup, out: &mut dyn Write) -> Result<i32, Strin
             0o600,
         );
     }
-    if let (Some(r), Workspace::Ticket) = (&repo, def.workspace) {
-        let messages = r.commits_since_base(setup, &cwd);
-        if mentions_ai(&messages) {
-            say(
-                out,
-                "  Note: its commits mention Claude or AI. They're local only and never pushed."
-                    .into(),
-            );
+    let made = match (&repo, def.workspace, &pull) {
+        (Some(r), Workspace::Ticket, _) => Some(r.commits_since_base(setup, &cwd)),
+        (Some(_), Workspace::PullRequest, Some(p)) if def.fixes_pull_request() => {
+            Some(commits_since(setup, &cwd, &p.sha))
         }
+        _ => None,
+    };
+    if made.as_deref().is_some_and(mentions_ai) {
+        say(
+            out,
+            "  Note: its commits mention Claude or AI. They're local only and never pushed.".into(),
+        );
     }
     let secs = started.elapsed().as_secs();
     say(
@@ -1489,7 +1527,7 @@ impl Client {
 }
 
 /// A value quoted for a curl config file.
-pub(super) fn curl_quote(value: &str) -> String {
+pub(crate) fn curl_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -1748,6 +1786,17 @@ impl Repo {
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default()
     }
+}
+
+/// The messages of the commits on `wt`'s HEAD since `sha`.
+fn commits_since(setup: &Setup, wt: &Path, sha: &str) -> String {
+    Command::new(&setup.git)
+        .arg("-C")
+        .arg(wt)
+        .args(["log", "--format=%B", &format!("{sha}..HEAD")])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
 }
 
 /// `a/b/../c` → `a/c`, without touching the disk (globs can't be resolved).
@@ -2824,7 +2873,7 @@ impl Drop for Lock {
 }
 
 /// `20261104-0910`, local time, for log names like the tools'.
-fn chrono_stamp() -> String {
+pub(super) fn chrono_stamp() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as libc::time_t)
@@ -3812,9 +3861,13 @@ esac"#,
     /// `feature`) pushed to origin as `refs/pull/7/head`, and gh and claude
     /// stand-ins that answer for it and record what they were given.
     fn pr_world() -> (World, String) {
-        let w = world(
+        pr_world_as(
             r#"{"name":"Review","workspace":"pullRequest","reportFields":["status","verdict"]}"#,
-        );
+        )
+    }
+
+    fn pr_world_as(agent_json: &str) -> (World, String) {
+        let w = world(agent_json);
         let rec = w.dir.join("rec");
         git(&w.dir.join("seed"), &["checkout", "-qb", "feature"]);
         let sha = push_pr(&w, "export const a = 2;\n", "Fix totals");
@@ -3932,6 +3985,115 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         (code, String::from_utf8(out).unwrap())
     }
 
+    fn log_subjects(dir: &Path, range: &str) -> Vec<String> {
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["log", "--format=%s", range])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// A pull request agent that may edit fixes the PR on a branch of its
+    /// own at the PR's head, keeps the commits it makes there (and only
+    /// those), tells the publish step where they are, keeps them when the
+    /// user asks for changes, and keeps unpublished ones aside when run again.
+    #[test]
+    fn fixes_a_pr_on_its_own_branch_and_keeps_its_commits() {
+        let (mut w, sha) = pr_world_as(
+            r#"{"name":"Fix","workspace":"pullRequest","permissions":"edit","reportFields":["outcome"]}"#,
+        );
+        let rec = w.dir.join("rec");
+        script(
+            &w.dir.join("bin/claude"),
+            &format!(
+                r#"printf '%s\n' "$2" > "{rec}/prompt"
+report=$(printf '%s' "$2" | sed -E 's/.*report="([^"]*)".*/\1/')
+printf 'outcome: ready-to-push\n\nFixed.\n' > "$report"
+echo "export const a = $$;" > src/a.ts
+git -c user.name=t -c user.email=t@t commit -qam "DE-1: answer review"
+echo "left uncommitted" >> src/a.ts
+echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1,"num_turns":2}}'"#,
+                rec = rec.display()
+            ),
+        );
+        let run_dir = w.dir.join("runs/r1");
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("output.log"), "").unwrap();
+        w.setup.run_dir = Some(run_dir.clone());
+
+        let (code, out) = review(&w, "DE-1");
+        assert_eq!(code, 0, "{out}");
+        let name = "acme__shop-DE-1-pr7";
+        let branch = format!("agent/triage/{name}");
+        let wt = w.dir.join("worktrees/triage").join(name);
+        assert!(out.contains(&format!("on {branch}")), "{out}");
+
+        // On its own branch at the PR's head, with its commit kept and what
+        // it left uncommitted undone.
+        let on = Command::new("git")
+            .arg("-C")
+            .arg(&wt)
+            .args(["symbolic-ref", "--short", "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&on.stdout).trim(), branch);
+        assert_eq!(
+            log_subjects(&wt, &format!("{sha}..HEAD")),
+            ["DE-1: answer review"]
+        );
+        let a = fs::read_to_string(wt.join("src/a.ts")).unwrap();
+        assert!(
+            !a.contains("left uncommitted") && a != "export const a = 2;\n",
+            "{a}"
+        );
+
+        // The checks are read with the PR.
+        assert!(read(&w, "gh-args").contains(",statusCheckRollup"));
+
+        // What the publish step needs: the worktree, the PR and its key.
+        let fields: Value =
+            serde_json::from_str(&fs::read_to_string(run_dir.join(RUN_FIELDS)).unwrap()).unwrap();
+        assert_eq!(fields["worktree"], wt.to_string_lossy().as_ref());
+        assert_eq!(fields["branch"], branch.as_str());
+        assert_eq!(fields["pr"], "7");
+        assert_eq!(fields["key"], "DE-1");
+        assert_eq!(fields["repo"], "acme/shop");
+        assert!(!fields.to_string().contains(TOKEN));
+
+        // Asked for changes, it resumes on top of its commit.
+        let message = w.dir.join("changes.md");
+        fs::write(&message, "Add a test.").unwrap();
+        w.setup.resume = Some(("sess-1".into(), message));
+        let (code, out) = review(&w, "DE-1");
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("Worktree kept"), "{out}");
+        assert_eq!(log_subjects(&wt, &format!("{sha}..HEAD")).len(), 2);
+
+        // Run again with no new commits on the PR: it still runs (a review
+        // wouldn't), starting again at the PR's head, with the unpublished
+        // commits kept on a branch of their own.
+        w.setup.resume = None;
+        let (code, out) = review(&w, "DE-1");
+        assert_eq!(code, 0, "{out}");
+        assert!(!out.contains("No new commits"), "{out}");
+        assert!(
+            out.contains(&format!("unpublished commits are kept on {branch}-kept-")),
+            "{out}"
+        );
+        assert_eq!(log_subjects(&wt, &format!("{sha}..HEAD")).len(), 1);
+        let kept = log_subjects(&wt, &format!("--branches={branch}-kept-*"));
+        assert_eq!(
+            kept[..3],
+            ["DE-1: answer review", "DE-1: answer review", "Fix totals"],
+            "the two unpublished commits on top of the PR's own"
+        );
+    }
+
     #[test]
     fn reviews_the_open_pr_a_ticket_names() {
         let (w, sha) = pr_world();
@@ -3948,7 +4110,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             ),
             "{gh}"
         );
-        assert!(gh.contains("pr view 7 --repo acme/shop --json number,url,title,body,author,state,isDraft,baseRefName,headRefName,headRefOid,commits,files,comments,reviews,reviewDecision"));
+        assert!(gh.contains("pr view 7 --repo acme/shop --json number,url,title,body,author,state,isDraft,baseRefName,headRefName,headRefOid,commits,files,comments,reviews,reviewDecision,statusCheckRollup"));
         assert!(gh.contains(
             "api --paginate -H Accept: application/vnd.github.full+json -X GET repos/acme/shop/pulls/7/comments"
         ));

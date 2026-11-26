@@ -159,9 +159,11 @@ pub enum Workspace {
     #[default]
     ReadOnly,
     Ticket,
-    /// A detached worktree at a pull request's head, with the PR, its threads
-    /// and its diff fetched for the agent; the target names a ticket, a PR
-    /// (`pr456`) or both. Reset after every run.
+    /// A worktree at a pull request's head, with the PR, its threads and its
+    /// diff fetched for the agent; the target names a ticket, a PR (`pr456`)
+    /// or both. Read-only agents get it detached and reset after every run;
+    /// an `edit` agent gets it on its own branch, `agent/<id>/<name>`, and
+    /// keeps its commits for a publish step (`AgentDef::fixes_pull_request`).
     PullRequest,
 }
 
@@ -335,6 +337,12 @@ where
 }
 
 impl AgentDef {
+    /// A pull request agent that may edit: it fixes the PR on a branch of its
+    /// own at the PR's head and commits there, and never pushes.
+    pub fn fixes_pull_request(&self) -> bool {
+        self.workspace == Workspace::PullRequest && self.permissions == Permissions::Edit
+    }
+
     /// The reads the agent calls while it runs.
     pub fn during(&self) -> Vec<Connector> {
         self.connectors

@@ -21,7 +21,7 @@ The scripts it wraps live in their own repos next to this one, described by mani
 
 DevSpace also has agents of its own:
 
-- **Runner agents**: a folder in `agents/` (`agent.json`, `SKILL.md`, sub-agents), run by `DevSpace __agent` with every guardrail. DevSpace creates, edits and deletes them. Claude Code is always started through `agents::guard`, which App chats use too, so **a new guardrail goes there once**. A run keeps `report.md`, `refusals.json`, `reads.json` and `fields.json` in its run folder. A `pullRequest` agent reviews a PR from files the runner fetched with `gh`. Details: `agents` (mod.rs), `agents::run`, `agents::guard`, `agents::pull`, `agents::allow`.
+- **Runner agents**: a folder in `agents/` (`agent.json`, `SKILL.md`, sub-agents), run by `DevSpace __agent` with every guardrail. DevSpace creates, edits and deletes them. Claude Code is always started through `agents::guard`, which App chats use too, so **a new guardrail goes there once**. A run keeps `report.md`, `refusals.json`, `reads.json` and `fields.json` in its run folder. A `pullRequest` agent reviews a PR from files the runner fetched with `gh`; one with `edit` permissions (`pr-fix`) fixes it, committing on its own branch at the PR's head for jira-pickup's `publish-pr.sh --pr` to push after Continue (the **Fix a PR** pipeline). Details: `agents` (mod.rs), `agents::run`, `agents::guard`, `agents::pull`, `agents::allow`.
 - **Apps**: agents with pages of their own, built into DevSpace: `apps/<id>/app.json` and React pages in `apps/<id>/ui/`, registered in `src/apps/registry.ts`, using the App kit (`src/apps/kit/`, `src-tauri/src/apps/`). An App's runs are ordinary runs; its data folder `apps/<id>/out/` is client data, reached only by safe relative paths. The first App is **Code review** (`apps/code-review`): it publishes only through code-review's own `post-review.ts` and `submit-review.ts`, and its Ask chat only reads (`apps::chat`). Details: `apps`, `apps::github`, `apps::chat`, `apps/code-review/ui/index.tsx`.
 
 ## Stack
@@ -82,6 +82,7 @@ src-tauri/src/
                           queries, the `__pipeline` coordinator
   schedule/               schedules, LaunchAgents, `__schedule` firing a run
   clients/                DevSpace's clients store, connections, Claude accounts, import
+  team/                   team locks (ADR-0014): the lock logic over a bucket, S3 through curl
   config/, envfile/       the Config tab's files; reading and writing dotenv files safely
   outputs/                the Outputs tab: output globs, files and worktrees, read-only
   home.rs, tray.rs        Home's summary and needs-you count; the menu bar

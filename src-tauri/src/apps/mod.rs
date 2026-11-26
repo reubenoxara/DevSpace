@@ -550,6 +550,12 @@ impl Located {
             path,
         )
     }
+
+    /// A file's absolute path under the agent's `reports/` or `pulls/`, to
+    /// copy or give to a run.
+    pub fn agent_output_path(&self, agent_id: &str, path: &str) -> AppsResult<PathBuf> {
+        self.agent_output(agent_id, path, false)
+    }
 }
 
 #[cfg(test)]
@@ -824,6 +830,11 @@ mod tests {
             app.read_agent_output("review", "reports/none.md").unwrap(),
             None
         );
+        assert_eq!(
+            app.agent_output_path("review", "reports/acme-DE-1-pr7.md")
+                .unwrap(),
+            out.join("reports/acme-DE-1-pr7.md")
+        );
         for bad in [
             "tickets/DE-1.json",
             "logs/x.jsonl",
@@ -832,6 +843,7 @@ mod tests {
             "reports/../tickets/DE-1.json",
         ] {
             assert!(app.read_agent_output("review", bad).is_err(), "{bad}");
+            assert!(app.agent_output_path("review", bad).is_err(), "{bad}");
         }
         for bad in ["", "tickets", "logs"] {
             assert!(app.list_agent_outputs("review", bad).is_err(), "{bad}");

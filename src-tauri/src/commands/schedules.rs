@@ -263,6 +263,17 @@ pub async fn delete_schedule(app: AppHandle, id: String) -> AppResult<()> {
     Ok(())
 }
 
+/// Moves a schedule to just before or after `target` in the order schedules
+/// are listed in. Its LaunchAgent is unchanged.
+#[tauri::command]
+#[specta::specta]
+pub fn move_schedule(app: AppHandle, id: String, target: String, after: bool) -> AppResult<()> {
+    if !schedule::move_to(&*app.state::<Db>().lock()?, &id, &target, after)? {
+        return Err(AppError::NotFound(format!("schedule {id} or {target}")));
+    }
+    Ok(())
+}
+
 /// Fires the schedule's LaunchAgent now, the way launchd would at its time.
 #[tauri::command]
 #[specta::specta]

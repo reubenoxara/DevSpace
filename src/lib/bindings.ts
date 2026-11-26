@@ -303,6 +303,11 @@ export const commands = {
 	setScheduleEnabled: (id: string, enabled: boolean) => typedError<ScheduleView_Serialize, AppError>(__TAURI_INVOKE("set_schedule_enabled", { id, enabled })),
 	/**  Removes its LaunchAgent, then the schedule. Its runs stay in history. */
 	deleteSchedule: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_schedule", { id })),
+	/**
+	 *  Moves a schedule to just before or after `target` in the order schedules
+	 *  are listed in. Its LaunchAgent is unchanged.
+	 */
+	moveSchedule: (id: string, target: string, after: boolean) => typedError<null, AppError>(__TAURI_INVOKE("move_schedule", { id, target, after })),
 	/**  Fires the schedule's LaunchAgent now, the way launchd would at its time. */
 	runScheduleNow: (id: string) => typedError<null, AppError>(__TAURI_INVOKE("run_schedule_now", { id })),
 	/**  The end of what the schedule printed when it fired (one line each time). */
@@ -404,6 +409,11 @@ export const commands = {
 	 *  there's none.
 	 */
 	readAgentOutput: (projectId: string, appId: string, agentId: string, path: string) => typedError<AppFileText | null, AppError>(__TAURI_INVOKE("read_agent_output", { projectId, appId, agentId, path })),
+	/**
+	 *  A file's absolute path under one of the App's agents' `reports/` or
+	 *  `pulls/`, to copy.
+	 */
+	agentOutputPath: (projectId: string, appId: string, agentId: string, path: string) => typedError<string, AppError>(__TAURI_INVOKE("agent_output_path", { projectId, appId, agentId, path })),
 	/**
 	 *  The open pull requests waiting on the user's review (requested or
 	 *  assigned) in every repo of DevSpace's clients with a GitHub `origin`,
@@ -1111,9 +1121,11 @@ export type AgentView_Serialize = {
 
 export type AgentWorkspace = "none" | "readOnly" | "ticket" | 
 /**
- *  A detached worktree at a pull request's head, with the PR, its threads
- *  and its diff fetched for the agent; the target names a ticket, a PR
- *  (`pr456`) or both. Reset after every run.
+ *  A worktree at a pull request's head, with the PR, its threads and its
+ *  diff fetched for the agent; the target names a ticket, a PR (`pr456`)
+ *  or both. Read-only agents get it detached and reset after every run;
+ *  an `edit` agent gets it on its own branch, `agent/<id>/<name>`, and
+ *  keeps its commits for a publish step (`AgentDef::fixes_pull_request`).
  */
 "pullRequest";
 

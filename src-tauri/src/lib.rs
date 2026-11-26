@@ -35,6 +35,7 @@ mod runs;
 mod schedule;
 mod settings;
 mod shell_env;
+mod team;
 mod trash;
 mod tray;
 mod workspaces;
@@ -153,6 +154,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::schedules::save_schedule,
             commands::schedules::set_schedule_enabled,
             commands::schedules::delete_schedule,
+            commands::schedules::move_schedule,
             commands::schedules::run_schedule_now,
             commands::schedules::schedule_log,
             commands::app::notification_settings,
@@ -193,6 +195,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::apps::app_file_path,
             commands::apps::list_agent_outputs,
             commands::apps::read_agent_output,
+            commands::apps::agent_output_path,
             commands::apps::waiting_pull_requests,
             commands::apps::app_chat_send,
             commands::apps::app_chat_stop,

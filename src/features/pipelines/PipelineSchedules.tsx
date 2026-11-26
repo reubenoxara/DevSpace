@@ -9,7 +9,9 @@ import type { PipelineView, Schedule } from "@/lib/ipc";
 /** A pipeline's schedules, with New schedule. */
 export function PipelineSchedules({ pipeline }: { pipeline: PipelineView }) {
   const schedules = useSchedules({ pipelineId: pipeline.id });
-  const [editing, setEditing] = useState<Schedule | "new" | null>(null);
+  const [editing, setEditing] = useState<{ schedule: Schedule; copy: boolean } | "new" | null>(
+    null,
+  );
   const canStart = pipeline.problems.length === 0;
   return (
     <section aria-label="Schedules" className="flex flex-col gap-3">
@@ -26,7 +28,11 @@ export function PipelineSchedules({ pipeline }: { pipeline: PipelineView }) {
         </Button>
       </div>
       {schedules.data && schedules.data.length > 0 ? (
-        <ScheduleTable schedules={schedules.data} onEdit={(v) => setEditing(v.schedule)} />
+        <ScheduleTable
+          schedules={schedules.data}
+          onEdit={(v) => setEditing({ schedule: v.schedule, copy: false })}
+          onDuplicate={(v) => setEditing({ schedule: v.schedule, copy: true })}
+        />
       ) : (
         <p className="text-sm text-fg-muted">
           Not scheduled. A schedule starts it on its own, even with DevSpace closed.
@@ -35,7 +41,8 @@ export function PipelineSchedules({ pipeline }: { pipeline: PipelineView }) {
       {editing && (
         <PipelineScheduleDialog
           pipeline={pipeline}
-          schedule={editing === "new" ? undefined : editing}
+          schedule={editing === "new" ? undefined : editing.schedule}
+          copy={editing !== "new" && editing.copy}
           onOpenChange={(open) => !open && setEditing(null)}
         />
       )}

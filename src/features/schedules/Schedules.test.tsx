@@ -200,6 +200,73 @@ describe("Schedules", () => {
     expect(await screen.findByText("Schedule deleted")).toBeInTheDocument();
   });
 
+  describe("reordering", () => {
+    // Three schedules whose list follows each move, as the app's does.
+    const listed = () => {
+      const all = ["Alpha", "Beta", "Gamma"].map((name, i) =>
+        view({ schedule: schedule({ id: `s${i + 1}`, name }) }),
+      );
+      let order = all;
+      ipc.listSchedules.mockImplementation(async () => order);
+      ipc.moveSchedule.mockImplementation(async (id, target, after) => {
+        const moved = order.find((v) => v.schedule.id === id)!;
+        const rest = order.filter((v) => v !== moved);
+        rest.splice(rest.findIndex((v) => v.schedule.id === target) + (after ? 1 : 0), 0, moved);
+        order = rest;
+        return null;
+      });
+    };
+    const names = () =>
+      screen
+        .getAllByRole("button", { name: /^Move / })
+        .map((b) => b.getAttribute("aria-label")?.slice("Move ".length));
+
+    it("moves a schedule with the arrow keys", async () => {
+      const user = userEvent.setup();
+      listed();
+      renderApp("/schedules");
+
+      (await screen.findByRole("button", { name: "Move Alpha" })).focus();
+      await user.keyboard("{ArrowDown}");
+      expect(ipc.moveSchedule).toHaveBeenLastCalledWith("s1", "s2", true);
+      await waitFor(() => expect(names()).toEqual(["Beta", "Alpha", "Gamma"]));
+      expect(screen.getByRole("button", { name: "Move Alpha" })).toHaveFocus();
+
+      await user.keyboard("{ArrowUp}");
+      await waitFor(() => expect(names()).toEqual(["Alpha", "Beta", "Gamma"]));
+      // Already first.
+      await user.keyboard("{ArrowUp}");
+      expect(ipc.moveSchedule).toHaveBeenCalledTimes(2);
+    });
+
+    it("drags a schedule by its grip to where it's dropped", async () => {
+      listed();
+      renderApp("/schedules");
+      await screen.findByRole("button", { name: "Move Alpha" });
+      // Rows 40px high, one under another.
+      ["Alpha", "Beta", "Gamma"].forEach((name, i) => {
+        const row = screen.getByRole("button", { name: `Move ${name}` }).closest("tr")!;
+        row.getBoundingClientRect = () =>
+          ({ top: i * 40, bottom: i * 40 + 40, height: 40 }) as DOMRect;
+      });
+
+      const grip = screen.getByRole("button", { name: "Move Gamma" });
+      fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientY: 100 });
+      // The top half of Alpha's row: before it.
+      fireEvent.pointerMove(grip, { pointerId: 1, clientY: 10 });
+      fireEvent.pointerUp(grip, { pointerId: 1, clientY: 10 });
+      await waitFor(() => expect(ipc.moveSchedule).toHaveBeenCalledWith("s3", "s1", false));
+      await waitFor(() => expect(names()).toEqual(["Gamma", "Alpha", "Beta"]));
+
+      // Let go over its own row: nothing moves.
+      const alpha = screen.getByRole("button", { name: "Move Alpha" });
+      fireEvent.pointerDown(alpha, { button: 0, pointerId: 1, clientY: 60 });
+      fireEvent.pointerMove(alpha, { pointerId: 1, clientY: 60 });
+      fireEvent.pointerUp(alpha, { pointerId: 1, clientY: 60 });
+      expect(ipc.moveSchedule).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("edits a schedule from the Schedules page", async () => {
     const user = userEvent.setup();
     ipc.listSchedules.mockResolvedValue([view()]);
@@ -214,6 +281,74 @@ describe("Schedules", () => {
 
     await waitFor(() =>
       expect(ipc.saveSchedule.mock.lastCall?.[0]).toMatchObject({ id: "s1", skipIfRunning: false }),
+    );
+  });
+
+  it("duplicates a schedule as a new one, leaving the original alone", async () => {
+    const user = userEvent.setup();
+    ipc.listSchedules.mockResolvedValue([view()]);
+    renderApp("/schedules");
+
+    await user.click(await screen.findByRole("button", { name: /Actions/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+    const dialog = await screen.findByRole("dialog", { name: "Duplicate schedule" });
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("Morning pickup (copy)");
+    await user.click(within(dialog).getByRole("button", { name: "Add schedule" }));
+
+    await waitFor(() =>
+      expect(ipc.saveSchedule.mock.lastCall?.[0]).toMatchObject({
+        id: null,
+        projectId: "jira-pickup",
+        toolId: "pickup",
+        name: "Morning pickup (copy)",
+        shape: { kind: "weekdays", hour: 8, minute: 30 },
+        inputs: { params: { client: "FP_BAU" }, env: { DRY_RUN: true } },
+      }),
+    );
+  });
+
+  it("duplicates a pipeline schedule with its inputs", async () => {
+    const user = userEvent.setup();
+    ipc.getPipeline.mockResolvedValue({
+      id: "p1",
+      projectId: "jira-pickup",
+      file: "~/p1.json",
+      def: {
+        name: "Pick up a ticket",
+        description: null,
+        inputs: [{ name: "note", label: "Note", required: false }],
+        steps: [],
+      },
+      version: "1",
+      updatedAt: "2026-11-05T10:00:00.000Z",
+      problems: [],
+    });
+    ipc.listSchedules.mockResolvedValue([
+      view({
+        schedule: schedule({
+          projectId: "",
+          toolId: "",
+          name: "Nightly",
+          pipeline: { id: "p1", inputs: { note: "hello" }, lanes: null, query: null },
+        }),
+        toolName: null,
+        projectName: null,
+        pipelineName: "Pick up a ticket",
+      }),
+    ]);
+    renderApp("/schedules");
+
+    await user.click(await screen.findByRole("button", { name: /Actions/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Duplicate" }));
+    const dialog = await screen.findByRole("dialog", { name: "Duplicate schedule" });
+    await user.click(within(dialog).getByRole("button", { name: "Add schedule" }));
+
+    await waitFor(() =>
+      expect(ipc.saveSchedule.mock.lastCall?.[0]).toMatchObject({
+        id: null,
+        name: "Nightly (copy)",
+        pipeline: { id: "p1", inputs: { note: "hello" } },
+      }),
     );
   });
 

@@ -1,0 +1,20 @@
+{
+  "name": "PR fix",
+  "description": "Fixes an open pull request's unresolved review comments and failing checks, test-first, committing on a branch of its own at the PR's head, then writes replies for each thread and a report. Never pushes or comments: the Fix a PR pipeline pushes the commits to the PR after your Continue.",
+  "workspace": "pullRequest",
+  "context": { "ticket": true, "images": true },
+  "inputs": [
+    {
+      "name": "note",
+      "label": "Note",
+      "kind": "longText",
+      "description": "Which comments to fix or leave, or a steer, e.g. leave the naming thread, I'll answer it. It outranks the PR's comments where they disagree."
+    }
+  ],
+  "permissions": "edit",
+  "plugins": [{ "name": "mattpocock-skills", "only": ["skills/tdd", "skills/diagnosing-bugs"] }],
+  "onlyNamedSubagents": true,
+  "maxTurns": 80,
+  "reportFields": ["outcome", "commits", "fixed", "left"],
+  "concurrency": { "key": "{client}/{target}" }
+}

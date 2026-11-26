@@ -35,7 +35,7 @@ import {
   type Shape,
   type Tool,
 } from "@/lib/ipc";
-import { describeShape, formatUntil, nextRun } from "./format";
+import { copyName, describeShape, formatUntil, nextRun } from "./format";
 import { useSaveSchedule } from "./queries";
 
 type Kind = Shape["kind"];
@@ -76,16 +76,18 @@ function reshape(kind: Kind, from: Shape): Shape {
   }
 }
 
-/** Creates a schedule for `tool`, or edits `schedule`. */
+/** Creates a schedule for `tool`, edits `schedule`, or with `copy` adds a new one from it. */
 export function ScheduleDialog({
   project,
   tool,
   schedule,
+  copy = false,
   onOpenChange,
 }: {
   project: Project;
   tool: Tool;
   schedule?: Schedule;
+  copy?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const last = useLastInputs(project.id, tool.id);
@@ -93,7 +95,9 @@ export function ScheduleDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col">
         <DialogHeader>
-          <DialogTitle>{schedule ? "Edit schedule" : "New schedule"}</DialogTitle>
+          <DialogTitle>
+            {!schedule ? "New schedule" : copy ? "Duplicate schedule" : "Edit schedule"}
+          </DialogTitle>
           <DialogDescription>
             {tool.name} runs on its own at these times, even with DevSpace closed, and its runs show
             up in Runs.
@@ -108,6 +112,7 @@ export function ScheduleDialog({
             project={project}
             tool={tool}
             schedule={schedule}
+            copy={copy}
             initial={schedule?.inputs ?? last.data ?? defaultInputs(tool.params, tool.env)}
             onDone={() => onOpenChange(false)}
           />
@@ -121,17 +126,22 @@ function ScheduleForm({
   project,
   tool,
   schedule,
+  copy,
   initial,
   onDone,
 }: {
   project: Project;
   tool: Tool;
   schedule?: Schedule;
+  copy: boolean;
   initial: RunInputs;
   onDone: () => void;
 }) {
   const save = useSaveSchedule();
-  const [name, setName] = useState(schedule?.name ?? "");
+  const editing = !!schedule && !copy;
+  const [name, setName] = useState(
+    copy ? copyName(schedule?.name ?? null) : (schedule?.name ?? ""),
+  );
   const [shape, setShape] = useState<Shape>(
     schedule?.shape ?? { kind: "weekdays", hour: 8, minute: 30 },
   );
@@ -163,7 +173,7 @@ function ScheduleForm({
     if (shapeError || needsConfirm || (preview.data && !preview.data.argv)) return;
     save.mutate(
       {
-        id: schedule?.id ?? null,
+        id: editing ? schedule.id : null,
         projectId: project.id,
         toolId: tool.id,
         name: name.trim() || null,
@@ -175,7 +185,7 @@ function ScheduleForm({
       },
       {
         onSuccess: (v) => {
-          toast(schedule ? "Schedule saved" : "Schedule added", {
+          toast(editing ? "Schedule saved" : "Schedule added", {
             description: describeShape(v.schedule.shape),
             variant: "success",
           });
@@ -260,7 +270,7 @@ function ScheduleForm({
           Cancel
         </Button>
         <Button type="submit" variant="primary" disabled={save.isPending}>
-          {schedule ? "Save" : "Add schedule"}
+          {editing ? "Save" : "Add schedule"}
         </Button>
       </DialogFooter>
     </form>

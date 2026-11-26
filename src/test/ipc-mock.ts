@@ -291,6 +291,7 @@ export const ipc = {
   saveSchedule: vi.fn<(input: ScheduleInput) => Promise<ScheduleView>>(),
   setScheduleEnabled: vi.fn<(id: string, enabled: boolean) => Promise<ScheduleView>>(),
   deleteSchedule: vi.fn<(id: string) => Promise<null>>(),
+  moveSchedule: vi.fn<(id: string, target: string, after: boolean) => Promise<null>>(),
   runScheduleNow: vi.fn<(id: string) => Promise<null>>(),
   scheduleLog: vi.fn<(id: string) => Promise<string>>(),
   notificationSettings: vi.fn<() => Promise<NotificationSettings>>(),
@@ -351,6 +352,8 @@ export const ipc = {
         path: string,
       ) => Promise<AppFileText | null>
     >(),
+  agentOutputPath:
+    vi.fn<(projectId: string, appId: string, agentId: string, path: string) => Promise<string>>(),
   waitingPullRequests: vi.fn<(refresh: boolean) => Promise<WaitingPulls>>(),
   appChatSend:
     vi.fn<
@@ -546,6 +549,7 @@ export function resetIpc() {
   ipc.saveSchedule.mockReset();
   ipc.setScheduleEnabled.mockReset();
   ipc.deleteSchedule.mockReset().mockResolvedValue(null);
+  ipc.moveSchedule.mockReset().mockResolvedValue(null);
   ipc.runScheduleNow.mockReset().mockResolvedValue(null);
   ipc.scheduleLog.mockReset().mockResolvedValue("");
   ipc.notificationSettings.mockReset().mockResolvedValue({ failures: true, successTools: [] });
@@ -607,6 +611,11 @@ export function resetIpc() {
     .mockImplementation((_project, appId, path) => Promise.resolve(`/apps/${appId}/out/${path}`));
   ipc.listAgentOutputs.mockReset().mockResolvedValue([]);
   ipc.readAgentOutput.mockReset().mockResolvedValue(null);
+  ipc.agentOutputPath
+    .mockReset()
+    .mockImplementation((_project, _app, agentId, path) =>
+      Promise.resolve(`/agents/${agentId}/out/${path}`),
+    );
   ipc.waitingPullRequests
     .mockReset()
     .mockResolvedValue({ repos: [], fetchedAt: "2026-11-07T09:00:00Z" });
