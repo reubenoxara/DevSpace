@@ -930,7 +930,8 @@ mod tests {
     #[test]
     #[ignore = "reads the real tools' config files"]
     fn real_config_files_never_expose_secrets() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../manifests");
+        let dir = crate::paths::tools_manifests()
+            .expect("the tools' manifests: set DEVSPACE_TOOLS_MANIFESTS");
         let mut checked = 0;
         for entry in fs::read_dir(dir).unwrap().flatten() {
             let project = crate::manifest::scan::load_project(&entry.path(), 1);

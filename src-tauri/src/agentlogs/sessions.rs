@@ -415,7 +415,8 @@ mod tests {
     #[test]
     #[ignore = "reads the real tools' agent logs"]
     fn real_sessions() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../manifests");
+        let dir = crate::paths::tools_manifests()
+            .expect("the tools' manifests: set DEVSPACE_TOOLS_MANIFESTS");
         let p = crate::manifest::scan::load_project(&dir.join("code-review.devspace.json"), 1);
         let m = p.manifest.clone().unwrap();
         let logs = AgentLogs::default();

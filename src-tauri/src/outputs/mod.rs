@@ -525,7 +525,8 @@ mod tests {
     #[test]
     #[ignore = "reads the real tools' folders"]
     fn real_outputs() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../manifests");
+        let dir = crate::paths::tools_manifests()
+            .expect("the tools' manifests: set DEVSPACE_TOOLS_MANIFESTS");
         let env = crate::shell_env::ShellEnv::default().get();
         for name in ["code-review", "jira-pickup"] {
             let p =

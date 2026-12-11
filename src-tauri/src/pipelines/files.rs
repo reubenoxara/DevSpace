@@ -425,23 +425,18 @@ mod bundled {
     use super::*;
 
     /// The pipelines committed in `pipelines/` read cleanly, and, where the
-    /// tool folders are on this machine, have no problems.
+    /// tools' manifests are on this machine, have no problems.
     #[test]
     fn the_committed_pipelines_are_valid() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../manifests");
-        let mut projects = Vec::new();
-        for e in fs::read_dir(&dir).unwrap().flatten() {
-            if e.file_name().to_string_lossy().ends_with(".devspace.json") {
-                projects.push(crate::manifest::scan::load_project(&e.path(), 1));
-            }
-        }
+        let projects: Vec<_> = crate::paths::bundled_manifests()
+            .iter()
+            .map(|f| crate::manifest::scan::load_project(f, 1))
+            .collect();
         let folders = folders(&projects);
         assert_eq!(folders.len(), 1, "{folders:?}");
         let all = list(&folders);
         assert!(!all.is_empty());
-        let on_this_machine = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../Agents/jira-pickup")
-            .is_dir();
+        let on_this_machine = crate::paths::tools_manifests().is_some();
         for p in all {
             assert!(
                 p.file_problems.is_empty(),

@@ -171,9 +171,12 @@ mod tests {
     fn watches_an_agents_folder_outside_the_workspace_folders() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let manifests = repo.join("manifests");
+        let elsewhere = tempfile::tempdir().unwrap();
+        let scripts = elsewhere.path().join("scripts.devspace.json");
+        std::fs::write(&scripts, r#"{"id":"scripts","name":"Scripts","tools":[]}"#).unwrap();
         let projects = [
             crate::manifest::scan::load_project(&manifests.join("agents.devspace.json"), 1),
-            crate::manifest::scan::load_project(&manifests.join("pipeline-tools.devspace.json"), 1),
+            crate::manifest::scan::load_project(&scripts, 1),
         ];
         let agents = PathBuf::from(&projects[0].dir);
         assert!(agents.ends_with("agents"), "{agents:?}");

@@ -58,6 +58,40 @@ impl AppPaths {
     }
 }
 
+/// The wrapped tools' manifests, for tests that check the real ones. They live
+/// outside this repo, in a workspace folder of their own: `DEVSPACE_TOOLS_MANIFESTS`,
+/// or else `DevSpaceWorkspace/manifests` beside this repo. `None` when neither
+/// is on this machine, so those checks are skipped.
+#[cfg(test)]
+pub fn tools_manifests() -> Option<PathBuf> {
+    let dir = std::env::var_os("DEVSPACE_TOOLS_MANIFESTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../DevSpaceWorkspace/manifests")
+        });
+    dir.is_dir().then_some(dir)
+}
+
+/// Every manifest tests check: this repo's `manifests/`, then the tools'
+/// ([`tools_manifests`]) where they're on this machine.
+#[cfg(test)]
+pub fn bundled_manifests() -> Vec<PathBuf> {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../manifests");
+    let mut files = Vec::new();
+    for dir in std::iter::once(repo).chain(tools_manifests()) {
+        let mut here: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with(".devspace.json"))
+            .collect();
+        here.sort();
+        files.extend(here);
+    }
+    files
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

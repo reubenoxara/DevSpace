@@ -73,7 +73,7 @@
       "inputs": {
         "prs": "{find.prs}",
         "repo": "{find.repo}",
-        "reports": "../../DevSpace/agents/code-review/out/reports"
+        "reports": "{folder.agents}/code-review/out/reports"
       },
       "gate": {
         "manual": false,

@@ -236,8 +236,9 @@ pub fn pipeline_run_view(app: AppHandle, id: String) -> AppResult<PipelineRunVie
     let conn = conn.lock()?;
     let run = pipelines::get_run(&conn, &id)?
         .ok_or_else(|| AppError::NotFound(format!("pipeline run {id}")))?;
-    let fields: BTreeMap<String, Fields> =
+    let mut fields: BTreeMap<String, Fields> =
         pipelines::run_fields(&run, &mut |r| crate::runs::get(&conn, r).ok().flatten());
+    pipelines::add_folders(&mut fields, &projects);
     let steps = run
         .def
         .steps

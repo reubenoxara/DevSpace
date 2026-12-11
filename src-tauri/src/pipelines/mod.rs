@@ -2,8 +2,11 @@
 //! (a script, a hand-written agent or a runner agent); a step starts once the
 //! steps it comes after have finished, so steps that don't wait for each
 //! other run together. A step's inputs are text with `{inputs.<name>}` (what
-//! the pipeline was started with) and `{<step>.<field>}` (an earlier step's
-//! output: `status`, `exitCode`, or a field of its report) placeholders.
+//! the pipeline was started with), `{<step>.<field>}` (an earlier step's
+//! output: `status`, `exitCode`, or a field of its report) and
+//! `{folder.<project>}` (a project's folder, its manifest's `root`, so a
+//! step can name a path in another project wherever its folders are)
+//! placeholders.
 //!
 //! A step can wait on a gate: a condition on an earlier step's field, and a
 //! manual Continue. A step whose tool publishes (`publishes` in its manifest)
@@ -115,6 +118,20 @@ pub struct ForEach {
 }
 
 /// The fields a for-each box gives the steps after it.
+/// `{folder.<project>}`: a project's folder, filled in from the scanned
+/// projects (`add_folders`). No step or box may take the name.
+pub const FOLDER: &str = "folder";
+
+/// `fields` with `{folder.<project>}` for each project that loaded.
+pub fn add_folders(fields: &mut BTreeMap<String, Fields>, projects: &[crate::manifest::Project]) {
+    let folders = projects
+        .iter()
+        .filter(|p| p.manifest.is_some())
+        .map(|p| (p.id.clone(), p.dir.clone()))
+        .collect();
+    fields.insert(FOLDER.to_string(), folders);
+}
+
 pub const BOX_FIELDS: [&str; 6] = ["count", "succeeded", "failed", "skipped", "items", "status"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type, JsonSchema)]
@@ -400,9 +417,9 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
         .map(|s| ("steps", &s.id))
         .chain(def.for_each.iter().map(|b| ("forEach", &b.id)))
     {
-        if !valid_step_id(id) || id == "inputs" {
+        if !valid_step_id(id) || id == "inputs" || id == FOLDER {
             problems.push(format!(
-                "{what}.{id}: name it with lowercase letters, digits and -, not \"inputs\"."
+                "{what}.{id}: name it with lowercase letters, digits and -, not \"inputs\" or \"folder\"."
             ));
         } else if !ids.insert(id.as_str()) {
             problems.push(format!(
@@ -458,7 +475,7 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
                 if !names.contains(f.as_str()) {
                     problems.push(format!("{at}.items: the pipeline has no input {f}."));
                 }
-            } else if !before.contains(a.as_str()) {
+            } else if a != FOLDER && !before.contains(a.as_str()) {
                 problems.push(format!(
                     "{at}.items: {{{a}…}} needs {a} to be among the steps this box comes after."
                 ));
@@ -535,7 +552,7 @@ pub fn validate(def: &PipelineDef, tool: &dyn Fn(&str, &str) -> Option<Tool>) ->
             before.extend(ancestors(def, b));
         }
         let check_ref = |what: &str, step: &str, field: &str| -> Option<String> {
-            if step == "inputs" {
+            if step == "inputs" || step == FOLDER {
                 return None;
             }
             if Some(step) == in_box {
@@ -1837,6 +1854,36 @@ pub(crate) mod tests {
         assert_eq!(
             copies[2].copy.as_ref().unwrap().after_ended,
             ["review#1", "check#1"]
+        );
+    }
+
+    #[test]
+    fn a_projects_folder_fills_in_wherever_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("agents.devspace.json");
+        std::fs::write(&manifest, r#"{"id":"agents","name":"Agents","tools":[]}"#).unwrap();
+        let projects = [crate::manifest::scan::load_project(&manifest, 1)];
+        let mut fields = BTreeMap::new();
+        add_folders(&mut fields, &projects);
+        let at = projects[0].dir.clone();
+        assert_eq!(
+            render("{folder.agents}/code-review/out", &BTreeMap::new(), &fields).unwrap(),
+            format!("{at}/code-review/out")
+        );
+        assert_eq!(
+            render("{folder.nope}", &BTreeMap::new(), &fields).unwrap_err(),
+            "{folder.nope}: folder gave no nope."
+        );
+
+        // Any step may name a folder; no step may be called `folder`.
+        let tools = |_: &str, id: &str| Some(tool(id, vec![param("target", false)]));
+        let d = def(vec![step("sum", &[], &[("target", "{folder.agents}/r")])]);
+        assert_eq!(validate(&d, &tools), Vec::<String>::new());
+        let d = def(vec![step("folder", &[], &[])]);
+        assert!(
+            validate(&d, &tools)
+                .iter()
+                .any(|p| p.starts_with("steps.folder: name it")),
         );
     }
 

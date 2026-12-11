@@ -303,8 +303,9 @@ fn validate_param(
         }
         ParamType::Client => {
             // A tool that takes values from DevSpace's clients picks from
-            // its repos, so it needs no globs of its own.
-            if m.clients.is_empty() && tool.env_from_clients.is_empty() {
+            // its repos, and so do runner agents' projects (`scan` offers
+            // them DevSpace's clients), so they need no globs of their own.
+            if m.clients.is_empty() && tool.env_from_clients.is_empty() && m.agents.is_none() {
                 issues.push(format!(
                     "{at}.type: `client` params need the project's `clients` globs"
                 ));
@@ -605,6 +606,19 @@ mod tests {
     }
 
     #[test]
+    fn runner_agents_pick_from_devspaces_clients_without_globs() {
+        let mut m = minimal();
+        m["agents"] = json!("*/agent.json");
+        m["tools"][0]["command"] = json!(["true", "{client}"]);
+        m["tools"][0]["params"] = json!([{ "name": "client", "type": "client" }]);
+        let issues = issues_for(m);
+        assert!(
+            !issues.iter().any(|i| i.contains("`clients` globs")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
     fn the_program_must_be_fixed() {
         let mut m = minimal();
         m["tools"][0]["command"] = json!(["{program}"]);
@@ -780,13 +794,8 @@ mod tests {
     /// exist (on the machine they were written for), the files must check out too.
     #[test]
     fn bundled_manifests_are_valid() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../manifests");
-        let pattern = dir.join("*.devspace.json");
-        let files: Vec<_> = glob::glob(&pattern.to_string_lossy())
-            .unwrap()
-            .flatten()
-            .collect();
-        assert!(!files.is_empty(), "no manifests found in {}", dir.display());
+        let files = crate::paths::bundled_manifests();
+        assert!(!files.is_empty(), "no manifests found");
         for file in files {
             let text = std::fs::read_to_string(&file).unwrap();
             let m = parse(&text).unwrap_or_else(|e| panic!("{}: {e}", file.display()));

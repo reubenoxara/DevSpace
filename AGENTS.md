@@ -8,14 +8,13 @@ This file holds the rules and the map. The detail of each area is in its module'
 
 DevSpace is a macOS desktop app for running and managing the developer's own automation scripts and coding agents from one place: it finds them, runs them, shows their live output, keeps a history of every run, schedules them, chains them into pipelines, edits their config, and shows what the agents produce.
 
-The scripts it wraps live in their own repos next to this one, described by manifests in `manifests/`:
+The scripts it wraps live in their own repos in a workspace folder of their own, `DevSpaceWorkspace`, which can be anywhere: its `manifests/` describes them, with paths relative to that folder, and the user adds it in Settings → Workspace folders beside this repo's `manifests/`. It's one git repo; manifests for one Mac only (a tool inside a client repo's clone) go in its git-ignored `manifests/local/`. This repo's `manifests/` holds only DevSpace's own agents (`agents.devspace.json`), and nothing here points outside the repo: a pipeline names another project's files with `{folder.<project>}`.
 
-| Tool                                            | Path                                             | How it runs                                                        |
-| ----------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
-| Jira workflows (`chill-cms`, `fp-bau`, `fp-wf`) | `../Workflows`                                   | `node <folder>/<script>.js`                                        |
-| Pipeline tools (lists for pipelines)            | `../Workflows/pipeline-tools`                    | `node <script>.js`                                                 |
-| jira-pickup, code-review (hand-written agents)  | `../Agents/jira-pickup`, `../Agents/code-review` | Their own shell scripts; being retired. Their publish scripts stay |
-| QA automation                                   | `../QA-Automation/cardfactory-playwright`        | Playwright tests                                                   |
+| Tool                                            | Path in `DevSpaceWorkspace`                | How it runs                                                        |
+| ----------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------ |
+| Jira workflows (`chill-cms`, `fp-bau`, `fp-wf`) | `Workflows`                                | `node <folder>/<script>.js`                                        |
+| Pipeline tools (lists for pipelines)            | `Workflows/pipeline-tools`                 | `node <script>.js`                                                 |
+| jira-pickup, code-review (hand-written agents)  | `Agents/jira-pickup`, `Agents/code-review` | Their own shell scripts; being retired. Their publish scripts stay |
 
 **Never change how a wrapped tool behaves from inside this repo.** A tool that needs a change gets it in its own repo, under that repo's `CLAUDE.md`/`AGENTS.md` (ADR-0006).
 
@@ -90,7 +89,7 @@ src-tauri/src/
   shell_env.rs            the user's login-shell PATH and env
   db/                     SQLite schema and migrations
 schemas/                  JSON Schemas for manifests and pipeline files (generated, don't edit)
-manifests/                one <id>.devspace.json per project of wrapped tools
+manifests/                agents.devspace.json, DevSpace's own agents (the wrapped tools' are in DevSpaceWorkspace)
 agents/                   runner agents, one folder each (out/ is client data, git-ignored),
                           the tools/ library and plugins.json
 apps/                     Apps: app.json, ui/, out/ (client data, git-ignored)
@@ -104,7 +103,7 @@ docs/adr/, GLOSSARY.md    decisions and terms; .scratch/ holds the tickets
 
 Each area in a few lines: what you must know before touching it. The rest is in the modules named.
 
-- **Manifests.** A manifest (`manifests/<id>.devspace.json`, with `root` naming the tool's folder) describes one project of scripts. The Rust types in `manifest/types.rs` are the source of truth: `pnpm bindings` regenerates the schema, and a test checks every committed manifest. Projects are found by scanning the workspace folders in Settings and kept in memory, not SQLite. **Never put a manifest in a client repo.** Details: `manifest`.
+- **Manifests.** A manifest (`manifests/<id>.devspace.json`, with `root` naming the tool's folder) describes one project of scripts. The Rust types in `manifest/types.rs` are the source of truth: `pnpm bindings` regenerates the schema, and a test checks every committed manifest, and the tools' too where `DevSpaceWorkspace/manifests` (or `DEVSPACE_TOOLS_MANIFESTS`) is on the machine. Projects are found by scanning the workspace folders in Settings and kept in memory, not SQLite. **Never put a manifest in a client repo.** Details: `manifest`.
 - **Runs.** Every run, from the window, the menu bar or a schedule, is executed by a detached runner (`DevSpace __run <id>`, ADR-0002) that outlives the app, owns a PTY, masks secrets in `output.log` and records how the run ended. **Commands are argv arrays, never `sh -c` with user input.** Agent runs queue for a Claude account slot; runs sharing a concurrency key never overlap. Tools with `confirm` can't start without `confirmed: true`. Runs use the user's login-shell environment (`shell_env`), never written to disk. Details: `runs`, `runs::runner`, `runs::launch`, `runs::slots`.
 - **Notifications, menu bar and Home.** The runner notifies when a run ends, so notifications arrive with DevSpace closed. Closing the window keeps DevSpace in the menu bar. Home is built from what DevSpace already records; it answers nothing itself, and each row opens the page where it's answered. The menu bar's count is Home's `needs_you`. Details: `notify`, `tray`, `home`, `lib.rs`.
 - **Schedules** are LaunchAgents that run `DevSpace __schedule <id>`, so they fire with DevSpace closed (ADR-0003). Only launchd's own shapes: **don't add a cron parser.** A plist carries only `HOME`, `PATH` and `SHELL`: **never put secrets in it.** A schedule that can't run records a failed run with the reason. Tests use `FakeLaunchctl`, never the real LaunchAgents. Details: `schedule`.

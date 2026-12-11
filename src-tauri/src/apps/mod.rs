@@ -864,11 +864,9 @@ mod tests {
     /// folders are on this machine.
     #[test]
     fn the_bundled_apps_have_no_problems() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../manifests");
-        let projects: Vec<Project> = glob::glob(&dir.join("*.devspace.json").to_string_lossy())
-            .unwrap()
-            .flatten()
-            .map(|f| crate::manifest::scan::load_project(&f, 1))
+        let projects: Vec<Project> = crate::paths::bundled_manifests()
+            .iter()
+            .map(|f| crate::manifest::scan::load_project(f, 1))
             .collect();
         let apps = list(&projects);
         let review = apps

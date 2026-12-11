@@ -1213,14 +1213,7 @@ mod bundled {
             .map(|t| t.id.as_str())
             .collect();
         assert!(ids.contains(&"bug-triage"), "{ids:?}");
-        // The tool folders it points at are on this machine only.
-        if std::path::Path::new(&p.dir)
-            .join("../../Agents/jira-pickup")
-            .is_dir()
-        {
-            assert!(p.errors.is_empty(), "{:?}", p.errors);
-            assert!(p.agent_problems.is_empty(), "{:?}", p.agent_problems);
-            assert!(!p.clients.is_empty());
-        }
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+        assert!(p.agent_problems.is_empty(), "{:?}", p.agent_problems);
     }
 }

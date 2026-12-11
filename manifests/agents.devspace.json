@@ -7,29 +7,6 @@
   "agents": "*/agent.json",
   "apps": "../apps/*/app.json",
   "pipelines": "../pipelines",
-  "clients": ["../../Agents/jira-pickup/clients/*.env"],
-  "configFiles": [
-    {
-      "path": "../../Agents/jira-pickup/clients/*.env",
-      "label": "Client settings (jira-pickup)",
-      "format": "dotenv"
-    },
-    {
-      "path": "../../Agents/jira-pickup/env",
-      "label": "Shared settings (jira-pickup)",
-      "format": "dotenv"
-    },
-    {
-      "path": "../../Agents/code-review/clients/*.env",
-      "label": "Client settings (code-review)",
-      "format": "dotenv"
-    },
-    {
-      "path": "../../Agents/code-review/env",
-      "label": "Shared settings (code-review)",
-      "format": "dotenv"
-    }
-  ],
   "outputs": [
     { "label": "Reports", "glob": "*/out/reports/*.md" },
     { "label": "Figma review decisions", "glob": "figma-review/out/reports/*.decisions.json" }

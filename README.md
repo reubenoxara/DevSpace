@@ -36,7 +36,7 @@ See `AGENTS.md` for the architecture, checks and conventions, the open work in `
 
 ## Add a workspace
 
-DevSpace looks for manifests in the folders you add in **Settings → Workspace folders**, up to four folders deep. Add the folder that holds your tools and a `manifests/` folder, for example `~/Workspace/oxara`. Tools show up on the **Tools** page, and edits to a manifest show up when you save it.
+DevSpace looks for manifests in the folders you add in **Settings → Workspace folders**, up to four folders deep. Add DevSpace's own `manifests/` folder (its agents), and the folder that holds your tools and their `manifests/`, for example `~/Workspace/oxara/DevSpaceWorkspace/manifests`. The two can be anywhere. Tools show up on the **Tools** page, and edits to a manifest show up when you save it.
 
 ## Write a manifest
 
@@ -46,7 +46,7 @@ A manifest describes one project: a folder of tools that share clients, config f
 {
   "$schema": "../schemas/devspace.schema.json",
   "id": "fp-bau",
-  "root": "../../Workflows/fp-bau",
+  "root": "../Workflows/fp-bau",
   "name": "FP BAU",
   "tools": [
     {

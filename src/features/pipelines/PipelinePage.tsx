@@ -625,7 +625,8 @@ function StepInspector({
           <p className="text-xs text-fg-muted">
             Use {placeholders.slice(0, 3).join(", ") || "{inputs.name}"}, or an earlier step&apos;s
             report field such as <code className="font-mono">{"{triage.size}"}</code>. A box after
-            it gives count, succeeded, failed, skipped and items.
+            it gives count, succeeded, failed, skipped and items, and{" "}
+            <code className="font-mono">{"{folder.agents}"}</code> is a project&apos;s folder.
           </p>
         </fieldset>
       )}

@@ -247,7 +247,7 @@ fn last_fields(
 }
 
 /// `text` with every earlier step's `{<step>.<field>}` filled in from
-/// `fields`, leaving `{inputs.<name>}` for the run.
+/// `fields`, leaving `{inputs.<name>}` and `{folder.<project>}` for the run.
 fn fill_earlier(text: &str, fields: &BTreeMap<String, super::Fields>) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = text;
@@ -260,7 +260,11 @@ fn fill_earlier(text: &str, fields: &BTreeMap<String, super::Fields>) -> Result<
         };
         let inner = &after[..close];
         match inner.split_once('.') {
-            Some((step, field)) if step != "inputs" && !inner.contains(char::is_whitespace) => {
+            Some((step, field))
+                if step != "inputs"
+                    && step != super::FOLDER
+                    && !inner.contains(char::is_whitespace) =>
+            {
                 let value = fields.get(step).and_then(|f| f.get(field)).ok_or_else(|| {
                     format!("{{{inner}}} has no earlier value for these inputs: run the whole pipeline with them first.")
                 })?;
@@ -485,6 +489,10 @@ mod tests {
         assert_eq!(
             fill_earlier("{inputs.ticket} is {triage.size}", &fields).unwrap(),
             "{inputs.ticket} is S"
+        );
+        assert_eq!(
+            fill_earlier("{folder.agents}/out", &fields).unwrap(),
+            "{folder.agents}/out"
         );
         assert!(
             fill_earlier("{review.verdict}", &fields)

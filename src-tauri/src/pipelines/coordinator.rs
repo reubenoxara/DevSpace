@@ -27,6 +27,8 @@ pub const PIPELINE_ARG: &str = "__pipeline";
 pub trait Ops {
     /// A step's tool, as its project's manifest has it now.
     fn tool(&mut self, project_id: &str, tool_id: &str) -> Option<Tool>;
+    /// `{folder.<project>}` for the scanned projects (`super::add_folders`).
+    fn add_folders(&mut self, _fields: &mut BTreeMap<String, Fields>) {}
     /// The client a repo is in, as the step's project lists it; `None`
     /// for a repo outside DevSpace's clients.
     fn client_of(&mut self, project_id: &str, repo: &str) -> Option<String>;
@@ -114,6 +116,7 @@ pub fn tick(conn: &Connection, id: &str, ops: &mut dyn Ops) -> rusqlite::Result<
 
     // Steps whose runs ended, and what every finished step offers.
     let mut fields: BTreeMap<String, Fields> = BTreeMap::new();
+    ops.add_folders(&mut fields);
     let mut to_review = Vec::new();
     for s in &mut run.steps {
         let Some(run_id) = s.run_id.clone() else {
@@ -562,20 +565,26 @@ struct Live {
 }
 
 impl Live {
-    fn project(&mut self, project_id: &str) -> Option<crate::manifest::Project> {
-        if self.projects.is_none() {
-            let workspaces = crate::workspaces::list(&self.conn).ok()?;
+    fn projects(&mut self) -> &[crate::manifest::Project] {
+        // A workspace list that can't be read now is read again next time.
+        if self.projects.is_none()
+            && let Ok(workspaces) = crate::workspaces::list(&self.conn)
+        {
             self.projects = Some(crate::manifest::scan::scan_all(&workspaces));
         }
-        self.projects
-            .as_ref()?
-            .iter()
-            .find(|p| p.id == project_id)
-            .cloned()
+        self.projects.as_deref().unwrap_or_default()
+    }
+
+    fn project(&mut self, project_id: &str) -> Option<crate::manifest::Project> {
+        self.projects().iter().find(|p| p.id == project_id).cloned()
     }
 }
 
 impl Ops for Live {
+    fn add_folders(&mut self, fields: &mut BTreeMap<String, Fields>) {
+        super::add_folders(fields, self.projects());
+    }
+
     fn tool(&mut self, project_id: &str, tool_id: &str) -> Option<Tool> {
         let p = self.project(project_id)?;
         if !p.errors.is_empty() {
