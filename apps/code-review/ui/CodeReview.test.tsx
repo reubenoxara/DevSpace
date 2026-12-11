@@ -340,6 +340,106 @@ describe("waiting on your review", () => {
   });
 });
 
+describe("filtering reviews", () => {
+  beforeEach(resetIpc);
+
+  const SAM = "chill__backend-XY-3-pr3";
+  const setUp = () => {
+    mockCodeReview({
+      outputs: {
+        [`reports/${NAME}.md`]: REPORT,
+        [`pulls/${NAME}.json`]: JSON.stringify(PULL),
+        [`reports/${SAM}.md`]: "status: done\nverdict: approve\n\n**Verdict:** approve\n",
+        [`pulls/${SAM}.json`]: JSON.stringify({ ...PULL, number: 3, author: { login: "sam" } }),
+      },
+    });
+    ipc.waitingPullRequests.mockResolvedValue(
+      waiting([
+        waitingRepo({
+          pulls: [
+            waitingPull({ number: 8, title: "Fix the footer", ticketKey: "ABC-2" }),
+            waitingPull({ number: 9, title: "Tidy up", author: "sam", ticketKey: null }),
+          ],
+        }),
+        waitingRepo({
+          repo: "Chill_Backend",
+          client: "Chill",
+          slug: "chill/backend",
+          pulls: [waitingPull({ number: 4, title: "Faster quotes", ticketKey: "XY-4" })],
+        }),
+      ]),
+    );
+  };
+  const pick = async (user: ReturnType<typeof userEvent.setup>, name: string, option: string) => {
+    const filters = await screen.findByRole("group", { name: "Filter reviews" });
+    await user.click(within(filters).getByRole("combobox", { name }));
+    await user.click(await screen.findByRole("option", { name: option }));
+  };
+  const rows = (name: RegExp) => screen.queryAllByRole("row", { name });
+
+  it("narrows the waiting PRs and the reports to one requester", async () => {
+    const user = userEvent.setup();
+    setUp();
+    renderApp("/apps/code-review");
+    await screen.findByRole("row", { name: /#8 Fix the footer/ });
+    await screen.findByRole("table", { name: "chill/backend" });
+
+    await pick(user, "Requester", "sam");
+
+    expect(screen.getByRole("row", { name: /#9 Tidy up/ })).toBeInTheDocument();
+    expect(rows(/#8 Fix the footer/)).toHaveLength(0);
+    expect(rows(/#4 Faster quotes/)).toHaveLength(0);
+    expect(screen.queryByRole("group", { name: "chill/backend" })).not.toBeInTheDocument();
+    // Reports: sam's only, counted against them all.
+    expect(screen.getByRole("table", { name: "chill/backend" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "acme/site" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Reports" })).toHaveTextContent("1 of 2");
+
+    const filters = screen.getByRole("group", { name: "Filter reviews" });
+    await user.click(within(filters).getByRole("button", { name: "Clear" }));
+    expect(await screen.findByRole("row", { name: /#8 Fix the footer/ })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "acme/site" })).toBeInTheDocument();
+  });
+
+  it("narrows both to one client, and with a requester to what has both", async () => {
+    const user = userEvent.setup();
+    setUp();
+    renderApp("/apps/code-review");
+    await screen.findByRole("row", { name: /#8 Fix the footer/ });
+
+    await pick(user, "Client", "Chill › Chill_Backend");
+
+    expect(screen.getByRole("row", { name: /#4 Faster quotes/ })).toBeInTheDocument();
+    expect(rows(/#8 Fix the footer/)).toHaveLength(0);
+    expect(screen.getByRole("table", { name: "chill/backend" })).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "acme/site" })).not.toBeInTheDocument();
+
+    // sam has nothing waiting in Chill_Backend, but a report there.
+    await pick(user, "Requester", "sam");
+    expect(
+      screen.getByText("Nothing waiting on your review matches the filter."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "chill/backend" })).toBeInTheDocument();
+
+    await pick(user, "Requester", "bob");
+    expect(screen.getByRole("row", { name: /#4 Faster quotes/ })).toBeInTheDocument();
+    expect(screen.getByText("No reports match the filter.")).toBeInTheDocument();
+  });
+
+  it("reads the filter from the URL", async () => {
+    setUp();
+    renderApp("/apps/code-review?requester=SAM&client=Acme_Site");
+
+    expect(await screen.findByRole("row", { name: /#9 Tidy up/ })).toBeInTheDocument();
+    expect(rows(/#8 Fix the footer/)).toHaveLength(0);
+    const filters = screen.getByRole("group", { name: "Filter reviews" });
+    expect(within(filters).getByRole("combobox", { name: "Requester" })).toHaveTextContent("sam");
+    expect(within(filters).getByRole("combobox", { name: "Client" })).toHaveTextContent(
+      "Acme › Acme_Site",
+    );
+  });
+});
+
 describe("a report", () => {
   beforeEach(resetIpc);
 

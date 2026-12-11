@@ -454,27 +454,39 @@ fn pr_list(gh: &Gh, slug: &str, search: &str) -> Result<Vec<GhPull>, String> {
 
 /// The Jira key in a PR's title or branch: the repo's own project first
 /// (`DE-2961` in `feat(DE-2961-gtg-manual-setup)`), as a whole key, else any
-/// key-like `PROJ-123`. Ported from code-review's `ticketKey` (`ui/github.ts`).
+/// key-like `PROJ-123`. A number that runs on into another is a date or a
+/// version, not a key: `Wireframes-01-12-2026` names no ticket. Ported from
+/// code-review's `ticketKey` (`ui/github.ts`).
 pub fn ticket_key(title: &str, branch: &str, project: Option<&str>) -> Option<String> {
+    let first = |re: &Regex| {
+        [title, branch].into_iter().find_map(|text| {
+            re.captures_iter(text)
+                .filter_map(|c| c.get(1))
+                .find(|m| !runs_on(&text[m.end()..]))
+                .map(|m| m.as_str().to_uppercase())
+        })
+    };
     if let Some(project) = project.map(str::trim).filter(|p| !p.is_empty())
         && let Ok(own) = Regex::new(&format!(
             r"(?i)(?:^|[^A-Za-z0-9])({}-\d+)",
             regex::escape(project)
         ))
+        && let Some(key) = first(&own)
     {
-        for text in [title, branch] {
-            if let Some(c) = own.captures(text) {
-                return Some(c[1].to_uppercase());
-            }
-        }
+        return Some(key);
     }
     static ANY: OnceLock<Regex> = OnceLock::new();
-    let any = ANY.get_or_init(|| {
+    first(ANY.get_or_init(|| {
         Regex::new(r"(?:^|[^A-Za-z0-9])([A-Za-z][A-Za-z0-9]*-\d+)").expect("valid regex")
-    });
-    [title, branch]
-        .into_iter()
-        .find_map(|text| any.captures(text).map(|c| c[1].to_uppercase()))
+    }))
+}
+
+/// Whether the text after a key-like match carries its number on into
+/// another (`-12-2026`, `.2`, `/12`), as a date or a version does.
+fn runs_on(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    matches!(chars.next(), Some('-' | '.' | '/'))
+        && chars.next().is_some_and(|c| c.is_ascii_digit())
 }
 
 /// `f` over every item, `THREADS` at a time, results in the items' order.
@@ -805,6 +817,30 @@ esac
         assert_eq!(key("Fix XY-9", "ab-1", None).as_deref(), Some("XY-9"));
         assert_eq!(key("Fix it", "ab-1-x", Some("")).as_deref(), Some("AB-1"));
         assert_eq!(key("Fix it", "main", Some("DE")), None);
+        // A date or a version isn't a key, in the title or the branch.
+        assert_eq!(
+            key(
+                "Feature/Wireframes-01-12-2026",
+                "feature/trading-changes-01-12-2026",
+                Some("DE")
+            ),
+            None
+        );
+        assert_eq!(key("Bump v-1.2", "release-2026/11", None), None);
+        // But a real key after one still counts.
+        assert_eq!(
+            key(
+                "Wireframes-01-12-2026",
+                "feature/DE-77-wireframes",
+                Some("DE")
+            )
+            .as_deref(),
+            Some("DE-77")
+        );
+        assert_eq!(
+            key("Release-01-12 for XY-9", "main", None).as_deref(),
+            Some("XY-9")
+        );
         // A project with regex characters is taken literally.
         assert_eq!(key("A.B-1", "main", Some("A.B")).as_deref(), Some("A.B-1"));
         assert_eq!(key("AxB-1", "main", Some("A.B")).as_deref(), Some("AXB-1"));

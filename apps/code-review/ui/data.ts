@@ -1,11 +1,12 @@
 // What the code review App reads: the agent's reports and PR files, and its
 // own decisions and notes.
 import { useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ipc, type AppSummary, type InputValue, type Run, type WaitingPulls } from "@/lib/ipc";
 import { isActive } from "@/features/runs/queries";
 import {
   agentTool,
+  appKeys,
   useAgentOutput,
   useAgentOutputs,
   useAppFile,
@@ -23,6 +24,7 @@ import {
   reportEntries,
   statePath,
   targetNames,
+  type ReportEntry,
   type ReportName,
 } from "./names";
 import { parseReport } from "./report";
@@ -61,6 +63,27 @@ export function useReports(app: AppSummary) {
   const list = useAgentOutputs(app, AGENT_ID, "reports");
   const reports = useMemo(() => reportEntries(list.data ?? []), [list.data]);
   return { ...list, reports };
+}
+
+/**
+ * Who opened each report's PR, by report name: a login, or `null` when its `pulls/<name>.json`
+ * doesn't say. A report whose PR hasn't been read yet isn't in the map. The rows read the same
+ * files, so this asks for nothing more.
+ */
+export function useReportAuthors(app: AppSummary, reports: ReportEntry[]) {
+  const logins = useQueries({
+    queries: reports.map((r) => ({
+      queryKey: appKeys.agentFile(app, AGENT_ID, `pulls/${r.name}.json`),
+      queryFn: () => ipc.readAgentOutput(app.projectId, app.id, AGENT_ID, `pulls/${r.name}.json`),
+      select: (file: { text: string } | null) => parsePull(file?.text)?.author?.login ?? null,
+    })),
+  });
+  const authors = new Map<string, string | null>();
+  reports.forEach((r, i) => {
+    const login = logins[i]?.data;
+    if (login !== undefined) authors.set(r.name, login);
+  });
+  return authors;
 }
 
 /** One report's list row: its verdict, PR title and how far its decisions got. */

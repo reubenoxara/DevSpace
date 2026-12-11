@@ -36,6 +36,7 @@ import { Page } from "@/components/ui/page";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Markdown } from "@/features/outputs/Markdown";
+import { PreviewView } from "@/features/outputs/PreviewView";
 import { StatusDot } from "@/components/ui/status-dot";
 import { toast } from "@/components/ui/toast-store";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -251,18 +252,25 @@ function AgentRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
 }
 
 /**
- * A script's run: its output, and a Report tab once it has finished and left
- * a `report.md` in its run folder (its fields for a pipeline's later steps).
+ * A script's run: its output, a Report tab once it has finished and left a
+ * `report.md` in its run folder (its fields for a pipeline's later steps), and
+ * a Preview tab once it has finished, when its tool names a preview file.
  */
 function ScriptRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
   const finished = !isActive(run);
+  const { tool } = useTool(run.projectId, run.toolId);
   const report = useQuery({
     queryKey: [...runKeys.report(run.id), finished],
     queryFn: () => ipc.runReport(run.id),
     enabled: finished,
   });
+  const preview = useQuery({
+    queryKey: ["toolPreview", run.projectId, run.toolId, run.id],
+    queryFn: () => ipc.readToolPreview(run.projectId, run.toolId),
+    enabled: finished && !!tool?.preview,
+  });
   const [picked, setPicked] = useState<string | null>(null);
-  if (!report.data) return <>{output}</>;
+  if (!report.data && !preview.data) return <>{output}</>;
   return (
     <Tabs
       value={picked ?? "output"}
@@ -271,7 +279,10 @@ function ScriptRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
     >
       <TabsList className="shrink-0 px-6">
         <TabsTrigger value="output">Output</TabsTrigger>
-        <TabsTrigger value="report">Report</TabsTrigger>
+        {report.data && <TabsTrigger value="report">Report</TabsTrigger>}
+        {preview.data && (
+          <TabsTrigger value="preview">{preview.data.label ?? "Preview"}</TabsTrigger>
+        )}
       </TabsList>
       <TabsContent
         value="output"
@@ -280,11 +291,39 @@ function ScriptRunTabs({ run, output }: { run: Run; output: React.ReactNode }) {
       >
         {output}
       </TabsContent>
-      <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
-        <RunReportView finished={finished} report={report} />
-      </TabsContent>
+      {report.data && (
+        <TabsContent value="report" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+          <RunReportView finished={finished} report={report} />
+        </TabsContent>
+      )}
+      {preview.data && (
+        <TabsContent value="preview" className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+          <div className="mx-auto max-w-[1200px]">
+            <PreviewView
+              preview={preview.data}
+              warning={previewWarning(run, preview.data.modified)}
+              image={(path) => ipc.readToolPreviewImage(run.projectId, run.toolId, path)}
+            />
+          </div>
+        </TabsContent>
+      )}
     </Tabs>
   );
+}
+
+/**
+ * The preview file is the tool's, not the run's: say so when it was written
+ * outside this run. `modified` is in whole seconds, hence the second's slack.
+ */
+function previewWarning(run: Run, modified: number): string | undefined {
+  const written = modified * 1000;
+  if (run.endedAt && written > Date.parse(run.endedAt) + 1000) {
+    return "Written again since this run ended, so it may not be what this run saw.";
+  }
+  if (run.startedAt && written + 1000 < Date.parse(run.startedAt)) {
+    return "Written before this run started.";
+  }
+  return undefined;
 }
 
 function RunReportView({

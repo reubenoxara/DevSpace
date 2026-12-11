@@ -4891,7 +4891,9 @@ export type Tool_Deserialize = {
 	 *  A JSON file, relative to `root`, listing what this tool would publish,
 	 *  written by its own dry run (e.g. an earlier pipeline step). While the
 	 *  tool waits for Continue, the pipeline run's page shows it beside the
-	 *  earlier steps' reports. See `outputs::preview` for its layout.
+	 *  earlier steps' reports, and a finished run's page shows it in a
+	 *  Preview tab; a dry-run tool that writes the file names it too, so its
+	 *  runs show it. See `outputs::preview` for its layout.
 	 */
 	preview?: string | null,
 	/**
@@ -4956,7 +4958,9 @@ export type Tool_Serialize = {
 	 *  A JSON file, relative to `root`, listing what this tool would publish,
 	 *  written by its own dry run (e.g. an earlier pipeline step). While the
 	 *  tool waits for Continue, the pipeline run's page shows it beside the
-	 *  earlier steps' reports. See `outputs::preview` for its layout.
+	 *  earlier steps' reports, and a finished run's page shows it in a
+	 *  Preview tab; a dry-run tool that writes the file names it too, so its
+	 *  runs show it. See `outputs::preview` for its layout.
 	 */
 	preview: string | null,
 	/**

@@ -1,8 +1,10 @@
 //! A publishing tool's preview: the JSON file named by its manifest's
 //! `preview`, which its own dry run writes (an earlier pipeline step, say),
 //! listing what it would publish. The pipeline run's page shows it before
-//! Continue, beside the earlier steps' reports. Like other outputs it holds
-//! client data: shown in the app, never sent anywhere.
+//! Continue, beside the earlier steps' reports, and a finished run's page shows
+//! it in a Preview tab (the file is the tool's latest, not a copy per run).
+//! Like other outputs it holds client data: shown in the app, never sent
+//! anywhere.
 //!
 //! The file is read only through a plain path inside the tool's folder: no
 //! `..`, no symlinks on the way, no hidden, `node_modules` or `private`

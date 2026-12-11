@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { makeAgentFiles, makeProject, makeRun } from "@/test/fixtures";
+import { makeAgentFiles, makeManifest, makeProject, makeRun, makeTool } from "@/test/fixtures";
 import { emitRunEvent, ipc, resetIpc } from "@/test/ipc-mock";
 import { renderApp } from "@/test/render";
 import { typeInTerminal } from "@/test/terminal-mock";
@@ -126,6 +126,81 @@ describe("Run page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "couldn't start `./agent-pickup.sh`",
     );
+  });
+
+  describe("a tool that names a preview", () => {
+    const started = "2026-12-09T10:00:00.000Z";
+    const ended = "2026-12-09T10:00:21.000Z";
+    const preview = (modified: string) => ({
+      label: "Tickets",
+      title: "What push would write to Jira",
+      summary: "1 created",
+      also: [],
+      items: [
+        {
+          id: "a",
+          key: null,
+          title: "Atom - Button",
+          action: "Create",
+          tags: [],
+          reason: null,
+          body: "The button.",
+          comment: null,
+          image: null,
+          skipped: false,
+        },
+      ],
+      modified: Date.parse(modified) / 1000,
+    });
+
+    beforeEach(() => {
+      ipc.listProjects.mockResolvedValue([
+        makeProject({
+          manifest: makeManifest({
+            tools: [makeTool({ kind: "script", preview: "out/preview.json" })],
+          }),
+        }),
+      ]);
+      ipc.getRun.mockResolvedValue(
+        makeRun({ status: "succeeded", exitCode: 0, startedAt: started, endedAt: ended }),
+      );
+    });
+
+    it("shows the preview once the run has finished", async () => {
+      const user = userEvent.setup();
+      ipc.readToolPreview.mockResolvedValue(preview("2026-12-09T10:00:20.000Z"));
+      renderApp(`/runs/${RUN_ID}`);
+
+      await user.click(await screen.findByRole("tab", { name: "Tickets" }));
+
+      expect(ipc.readToolPreview).toHaveBeenCalledWith("jira-pickup", "pickup");
+      expect(
+        screen.getByRole("heading", { name: "What push would write to Jira" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("article", { name: "Atom - Button" })).toHaveTextContent(
+        "The button.",
+      );
+      expect(screen.queryByText(/Written again since this run ended/)).not.toBeInTheDocument();
+    });
+
+    it("warns when a later run has written it again", async () => {
+      const user = userEvent.setup();
+      ipc.readToolPreview.mockResolvedValue(preview("2026-12-09T11:00:00.000Z"));
+      renderApp(`/runs/${RUN_ID}`);
+
+      await user.click(await screen.findByRole("tab", { name: "Tickets" }));
+
+      expect(screen.getByText(/Written again since this run ended/)).toBeInTheDocument();
+    });
+
+    it("doesn't read it while the run is going", async () => {
+      ipc.getRun.mockResolvedValue(makeRun({ startedAt: started }));
+      renderApp(`/runs/${RUN_ID}`);
+      await screen.findByRole("button", { name: "Stop" });
+
+      expect(ipc.readToolPreview).not.toHaveBeenCalled();
+      expect(screen.queryByRole("tab", { name: "Tickets" })).not.toBeInTheDocument();
+    });
   });
 });
 

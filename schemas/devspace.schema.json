@@ -478,7 +478,7 @@
           }
         },
         "preview": {
-          "description": "A JSON file, relative to `root`, listing what this tool would publish,\nwritten by its own dry run (e.g. an earlier pipeline step). While the\ntool waits for Continue, the pipeline run's page shows it beside the\nearlier steps' reports. See `outputs::preview` for its layout.",
+          "description": "A JSON file, relative to `root`, listing what this tool would publish,\nwritten by its own dry run (e.g. an earlier pipeline step). While the\ntool waits for Continue, the pipeline run's page shows it beside the\nearlier steps' reports, and a finished run's page shows it in a\nPreview tab; a dry-run tool that writes the file names it too, so its\nruns show it. See `outputs::preview` for its layout.",
           "type": [
             "string",
             "null"

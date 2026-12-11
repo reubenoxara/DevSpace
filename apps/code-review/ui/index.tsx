@@ -3,6 +3,8 @@
  *
  * - Reviews (`ReviewsPage`): start a review, the runs going, the reports, and the PRs waiting on
  *   the user's review in each client repo (read by DevSpace with `gh`, `apps::github`).
+ *   The waiting PRs and the reports filter by requester (the PR's author) and by client repo
+ *   (`filter.ts`), kept in the URL.
  * - A report (`ReportPage`, `/apps/code-review/r/<name>`): its suggested comments on the PR's
  *   diff (approve, edit, skip), suggested replies in open threads shown under the whole
  *   conversation, questions answered into discussed notes, Revise (folds the notes into the

@@ -19,6 +19,11 @@
       "required": false
     }
   ],
+  "for": {
+    "repos": [
+      "FP_BAU"
+    ]
+  },
   "steps": [
     {
       "id": "fix",
@@ -27,8 +32,8 @@
       "after": [],
       "inputs": {
         "client": "{inputs.client}",
-        "target": "{inputs.pr}",
-        "in_note": "{inputs.note}"
+        "in_note": "{inputs.note}",
+        "target": "{inputs.pr}"
       },
       "gate": {
         "manual": false,
@@ -44,10 +49,10 @@
         "fix"
       ],
       "inputs": {
-        "worktree": "{fix.worktree}",
         "key": "{fix.key}",
         "pr": "{fix.pr}",
-        "sshKey": "{fix.gitSshKey}"
+        "sshKey": "{fix.gitSshKey}",
+        "worktree": "{fix.worktree}"
       },
       "gate": {
         "manual": false,
@@ -68,10 +73,10 @@
         "preview"
       ],
       "inputs": {
-        "worktree": "{fix.worktree}",
         "key": "{fix.key}",
         "pr": "{fix.pr}",
-        "sshKey": "{fix.gitSshKey}"
+        "sshKey": "{fix.gitSshKey}",
+        "worktree": "{fix.worktree}"
       },
       "gate": {
         "manual": true,

@@ -46,12 +46,21 @@ import {
 import { RunLine } from "@/apps/kit/RunLine";
 import {
   runClient,
+  useReportAuthors,
   useReports,
   useReportSummary,
   useStartReview,
   useWaitingPulls,
   type StartReview,
 } from "./data";
+import { ReviewFilters } from "./ReviewFilters";
+import {
+  filterReports,
+  filterWaiting,
+  isFiltering,
+  useReviewFilter,
+  type ReviewFilter,
+} from "./filter";
 import {
   AGENT_ID,
   pullName,
@@ -68,6 +77,7 @@ import {
 export function ReviewsPage() {
   const app = useCurrentApp();
   const tool = agentTool(app, AGENT_ID);
+  const [filter, setFilter] = useReviewFilter();
   if (!tool) {
     return (
       <Page title={app.name}>
@@ -89,8 +99,7 @@ export function ReviewsPage() {
       <div className="flex flex-col gap-10">
         <StartReview app={app} tool={tool} />
         <Going app={app} tool={tool} />
-        <Waiting app={app} tool={tool} />
-        <Reports app={app} />
+        <Filtered app={app} tool={tool} filter={filter} onFilter={setFilter} />
       </div>
     </Page>
   );
@@ -320,7 +329,31 @@ function Going({ app, tool }: { app: AppSummary; tool: ToolRef }) {
   );
 }
 
-function Waiting({ app, tool }: { app: AppSummary; tool: ToolRef }) {
+/** The waiting PRs and the reports, under the filter that narrows both. */
+function Filtered({
+  app,
+  tool,
+  filter,
+  onFilter,
+}: {
+  app: AppSummary;
+  tool: ToolRef;
+  filter: ReviewFilter;
+  onFilter: (patch: Partial<ReviewFilter>) => void;
+}) {
+  const repos = useWaitingPulls().data?.repos ?? [];
+  const { reports } = useReports(app);
+  const authors = useReportAuthors(app, reports);
+  return (
+    <>
+      <ReviewFilters filter={filter} onChange={onFilter} repos={repos} authors={authors} />
+      <Waiting app={app} tool={tool} filter={filter} />
+      <Reports app={app} filter={filter} shown={filterReports(reports, filter, repos, authors)} />
+    </>
+  );
+}
+
+function Waiting({ app, tool, filter }: { app: AppSummary; tool: ToolRef; filter: ReviewFilter }) {
   const id = useId();
   const waiting = useWaitingPulls();
   const { reports } = useReports(app);
@@ -329,8 +362,9 @@ function Waiting({ app, tool }: { app: AppSummary; tool: ToolRef }) {
   const now = useNow(going.length > 0);
   const { startReview } = useStartReview(app);
   const data = waiting.data;
-  const count = data?.repos.reduce((n, r) => n + r.pulls.length, 0) ?? 0;
-  const shown = data?.repos.filter((r) => r.pulls.length > 0 || r.error) ?? [];
+  const kept = filterWaiting(data?.repos ?? [], filter);
+  const count = kept.reduce((n, r) => n + r.pulls.length, 0);
+  const shown = kept.filter((r) => r.pulls.length > 0 || r.error);
 
   const refresh = () =>
     waiting.refresh.mutate(undefined, {
@@ -380,7 +414,11 @@ function Waiting({ app, tool }: { app: AppSummary; tool: ToolRef }) {
         <div className="flex flex-col gap-6">
           {count === 0 && (
             <Card>
-              <p className="px-4 py-4 text-sm text-fg-muted">Nothing waiting on your review.</p>
+              <p className="px-4 py-4 text-sm text-fg-muted">
+                {isFiltering(filter)
+                  ? "Nothing waiting on your review matches the filter."
+                  : "Nothing waiting on your review."}
+              </p>
             </Card>
           )}
           {shown.map((repo) => (
@@ -626,18 +664,29 @@ function ReportAction({
   );
 }
 
-function Reports({ app }: { app: AppSummary }) {
+function Reports({
+  app,
+  filter,
+  shown,
+}: {
+  app: AppSummary;
+  filter: ReviewFilter;
+  /** The reports the filter keeps. */
+  shown: ReportEntry[];
+}) {
   const id = useId();
   const { reports, isPending, error } = useReports(app);
   const groups = new Map<string, ReportEntry[]>();
-  for (const r of reports) groups.set(r.slug, [...(groups.get(r.slug) ?? []), r]);
+  for (const r of shown) groups.set(r.slug, [...(groups.get(r.slug) ?? []), r]);
   return (
     <Section
       id={`${id}-reports`}
       title="Reports"
       aside={
         reports.length > 0 && (
-          <span className="font-mono text-xs text-fg-muted">{reports.length}</span>
+          <span className="font-mono text-xs text-fg-muted">
+            {isFiltering(filter) ? `${shown.length} of ${reports.length}` : reports.length}
+          </span>
         )
       }
     >
@@ -651,6 +700,10 @@ function Reports({ app }: { app: AppSummary }) {
           title="No reports yet"
           description="Start a review above. Its report shows here once the agent has written it."
         />
+      ) : shown.length === 0 ? (
+        <Card>
+          <p className="px-4 py-4 text-sm text-fg-muted">No reports match the filter.</p>
+        </Card>
       ) : (
         <div className="flex flex-col gap-6">
           {[...groups].map(([slug, entries]) => (

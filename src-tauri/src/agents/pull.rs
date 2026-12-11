@@ -374,12 +374,18 @@ impl Review<'_> {
 
         // pull/<n>/head works for branches from forks too.
         repo.git(setup, client, &["fetch", "--quiet", "origin", &base])?;
-        repo.git(
-            setup,
-            client,
-            &["fetch", "--quiet", "origin", &format!("pull/{n}/head")],
-        )?;
-        let sha = repo.git_out(setup, client, &["rev-parse", "FETCH_HEAD"])?;
+        // The head is asked for by name and fetched by commit, never read back
+        // from FETCH_HEAD: reviews of one repository run side by side, and
+        // each fetch rewrites that file.
+        let head_ref = format!("refs/pull/{n}/head");
+        let listed = repo.git_out(setup, client, &["ls-remote", "origin", &head_ref])?;
+        let sha = listed
+            .split_whitespace()
+            .next()
+            .filter(|s| s.len() >= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| format!("GitHub has no head for PR #{n} ({head_ref})."))?
+            .to_string();
+        repo.git(setup, client, &["fetch", "--quiet", "origin", &sha])?;
         if let Some(head) = pr["headRefOid"]
             .as_str()
             .filter(|h| !h.is_empty() && *h != sha)

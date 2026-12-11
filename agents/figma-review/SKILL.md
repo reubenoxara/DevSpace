@@ -79,7 +79,7 @@ For `create`, `update` and `criteria` tickets (not Cancelled ones, and not when 
   - what content comes from the CMS (blocks are CMS components: say which text, images and links an editor sets),
   - the atoms or blocks it's built from, by name, where that matters for the build,
   - behaviour the annotations describe (hover, open and close, links, carousels, breakpoints),
-  - for pages, which blocks appear and in what order, as the description lists them.
+  - for pages, which blocks appear and in what order, as the description lists them. A page with more than about eight blocks gets its order over two or three criteria ("The top of the page shows …", "Below that come …"), so no one criterion runs long.
   Only what the design, annotations and notes show. Never invent behaviour, copy, breakpoints or validation that isn't there; if something a developer needs is missing, ask it as a question instead.
 - `questions` (optional): what a developer would have to ask the designer before building it. Leave it out when there's nothing.
 
@@ -115,7 +115,7 @@ Write them with the Write tool to the `report` path with `.md` replaced by `.dec
 }
 ```
 
-`level`, `status`, `overview`, `criteria` and `questions` are optional; leave out any you don't set. Text is plain: no headings (`h1.` to `h6.`), no horizontal rules (`----`), no leading bullets, and no line on its own reading "What to build", "Acceptance criteria" or "Questions for design" (the push step adds those headings). `*bold*` and `{{monospace}}` are fine. Limits: overview 1500 characters, 15 criteria, 8 questions, 400 characters each. The push step refuses a ticket whose entry breaks these rules, so check the file reads back as valid JSON.
+`level`, `status`, `overview`, `criteria` and `questions` are optional; leave out any you don't set. Text is plain: no headings (`h1.` to `h6.`), no horizontal rules (`----`), no leading bullets, and no line on its own reading "What to build", "Acceptance criteria" or "Questions for design" (the push step adds those headings). `*bold*` and `{{monospace}}` are fine. Limits: overview 1500 characters, 15 criteria, 8 questions, 400 characters each. Keep each criterion and question under 300 characters so it is clearly inside the limit. A single entry that breaks these rules fails the whole preview step, and the pipeline with it, so check the file reads back as valid JSON and no item is near 400 characters.
 
 ### The report
 

@@ -125,7 +125,8 @@
       "id": "preview",
       "name": "Pipeline 3: preview the push",
       "kind": "script",
-      "description": "A dry run of push that writes every ticket as it would go to Jira, and the ones it would leave alone, to pipelines/out/preview.json. Shown on the pipeline run's page before push's Continue. Writes nothing to Jira.",
+      "description": "A dry run of push that writes every ticket as it would go to Jira, and the ones it would leave alone, to pipelines/out/preview.json. Shown on the pipeline run's page before push's Continue, and on this run's page. Writes nothing to Jira.",
+      "preview": "pipelines/out/preview.json",
       "command": ["node", "pipelines/push.js", "--preview", ["--batch", "{batch}"]],
       "envFromClients": ["JIRA_EMAIL", "JIRA_API_TOKEN", "FIGMA_TOKEN"],
       "params": [
