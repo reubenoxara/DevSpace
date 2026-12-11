@@ -32,6 +32,8 @@ Keep the heading exactly `### Whats changed`, including the spelling.
 
 ## Voice
 
+Load `devspace-agent:tone` first: it's the user's voice. A PR description follows it, with these differences for its format:
+
 - Short and plain. A dev talking to other devs on the team, not a write-up.
 - Lowercase bullets are fine, and so are fragments ("pass country id header").
 - No intro, no sign-off, no "This PR…".

@@ -12,8 +12,11 @@
 //! `SKILL.md`, `subagents/<name>.md` (named sub-agents) and `skills/<name>.md`
 //! (extra skills); its `out/` holds client data (tickets, reports, pulls,
 //! inputs, logs) and is git-ignored. Beside the agents are the custom tool
-//! library (`tools/`, `tools.rs`) and the plugin library (`plugins.json`,
-//! `plugins.rs`). Runner agents are DevSpace's own, so DevSpace creates and
+//! library (`tools/`, `tools.rs`), the shared skills (`skills/<name>.md`,
+//! which every agent's run gets as `devspace-agent:<name>` unless it has its
+//! own of that name, e.g. `tone`, the user's voice) and the plugin library
+//! (`plugins.json`, `plugins.rs`). No agent may take either folder's name
+//! ([`is_reserved_folder`]). Runner agents are DevSpace's own, so DevSpace creates and
 //! edits them (`edit.rs`); jira-pickup and code-review's hand-written scripts
 //! stay in their own repos.
 
@@ -239,6 +242,15 @@ pub enum InputKind {
 }
 
 /// Names the agent's own params already use.
+/// The shared skills' folder beside the agents.
+pub const SHARED_SKILLS_DIR: &str = "skills";
+
+/// A folder beside the agents that isn't an agent: the tool library or the
+/// shared skills.
+pub fn is_reserved_folder(id: &str) -> bool {
+    id == tools::TOOLS_DIR || id == SHARED_SKILLS_DIR
+}
+
 const RESERVED_INPUTS: &[&str] = &["client", "target", "dry_run"];
 
 impl AgentInput {

@@ -1,6 +1,6 @@
 //! Versions of an agent: everything that decides how it behaves (its own
-//! files, the library tools it ticks and the commits its plugins are pinned
-//! to), hashed, with a snapshot kept in DevSpace's data folder
+//! files, the shared skills it gets, the library tools it ticks and the
+//! commits its plugins are pinned to), hashed, with a snapshot kept in DevSpace's data folder
 //! (`agent-versions/<agent>/<hash>/`). Every save and every run makes one if
 //! it's new, and each run keeps the hash it ran as `version.txt` in its run
 //! folder, so results can be compared version by version.
@@ -71,6 +71,18 @@ pub fn contents(agent: &Found, root: &Path) -> Vec<(String, String)> {
         for rel in md_files(&agent.dir, sub) {
             let text = read(&agent.dir.join(&rel));
             out.push((rel, text));
+        }
+    }
+    // The shared skills its runs get: those it has none of its own of.
+    for rel in md_files(root, super::SHARED_SKILLS_DIR) {
+        let name = rel.rsplit('/').next().unwrap_or_default();
+        let stem = name.trim_end_matches(".md");
+        if super::is_slug(stem)
+            && stem != agent.id
+            && !agent.dir.join("skills").join(name).is_file()
+        {
+            let text = read(&root.join(&rel));
+            out.push((format!("shared-{rel}"), text));
         }
     }
     let mut tools = agent.def.tools.clone();
@@ -253,8 +265,23 @@ mod tests {
         let second = snapshot(&store, &a, &root).unwrap();
         assert_ne!(second, first);
 
+        // So is a shared skill it gets changing; a README beside them isn't one.
+        fs::create_dir_all(root.join("skills")).unwrap();
+        fs::write(root.join("skills/README.md"), "how to").unwrap();
+        assert_eq!(snapshot(&store, &a, &root).unwrap(), second);
+        fs::write(root.join("skills/tone.md"), "short\n").unwrap();
+        let third = snapshot(&store, &a, &root).unwrap();
+        assert_ne!(third, second);
+        assert!(
+            files(&store, "triage", &third)
+                .unwrap()
+                .iter()
+                .any(|f| f.path == "shared-skills/tone.md")
+        );
+        fs::remove_dir_all(root.join("skills")).unwrap();
+
         let all = list(&store, "triage");
-        assert_eq!(all.len(), 2);
+        assert_eq!(all.len(), 3);
         let old = files(&store, "triage", &first).unwrap();
         let tool = old.iter().find(|f| f.path == "tools/routes.sh").unwrap();
         assert!(tool.text.contains("echo one"));

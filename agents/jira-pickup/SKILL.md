@@ -50,7 +50,7 @@ Your working directory is a worktree of the repository on your own branch, made 
    - `outcome`: `ready-for-pr` (commits and a PR description, ready to publish), `needs-info` (questions, no code changed), `nothing-to-do` (the ticket needs no change) or `failed` (you couldn't do it; say why).
    - `remoteBranch`: the branch the PR should go out as: `bug/<KEY>` for a Bug or Defect issue type, `feature/<KEY>` for anything else.
    - `commits`: how many commits you made (`git log origin/<default branch>..HEAD --oneline`).
-   - `prTitle`: the ticket's summary, tidied into a short title in the user's voice. The publish step titles the PR `<remoteBranch> - <prTitle>`.
+   - `prTitle`: the ticket's summary, tidied into a short title in the user's voice (`devspace-agent:tone`). The publish step titles the PR `<remoteBranch> - <prTitle>`.
 
    The publish step takes the PR description from the PR file in step 7 and nowhere else, and pushes only to `remoteBranch` as named here.
 

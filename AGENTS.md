@@ -20,7 +20,7 @@ The scripts it wraps live in their own repos in a workspace folder of their own,
 
 DevSpace also has agents of its own:
 
-- **Runner agents**: a folder in `agents/` (`agent.json`, `SKILL.md`, sub-agents), run by `DevSpace __agent` with every guardrail. DevSpace creates, edits and deletes them. Claude Code is always started through `agents::guard`, which App chats use too, so **a new guardrail goes there once**. A run keeps `report.md`, `refusals.json`, `reads.json` and `fields.json` in its run folder. A `pullRequest` agent reviews a PR from files the runner fetched with `gh`; one with `edit` permissions (`pr-fix`) fixes it, committing on its own branch at the PR's head for jira-pickup's `publish-pr.sh --pr` to push after Continue (the **Fix a PR** pipeline). Details: `agents` (mod.rs), `agents::run`, `agents::guard`, `agents::pull`, `agents::allow`.
+- **Runner agents**: a folder in `agents/` (`agent.json`, `SKILL.md`, sub-agents), run by `DevSpace __agent` with every guardrail. DevSpace creates, edits and deletes them. Claude Code is always started through `agents::guard`, which App chats use too, so **a new guardrail goes there once**. A run keeps `report.md`, `refusals.json`, `reads.json` and `fields.json` in its run folder. Every agent gets the shared skills in `agents/skills/` (an agent's own skill of the same name wins); `tone` is the user's voice, which every agent drafting text that goes out under their name loads. A `pullRequest` agent reviews a PR from files the runner fetched with `gh`; one with `edit` permissions (`pr-fix`) fixes it, committing on its own branch at the PR's head for jira-pickup's `publish-pr.sh --pr` to push after Continue (the **Fix a PR** pipeline). Details: `agents` (mod.rs), `agents::run`, `agents::guard`, `agents::pull`, `agents::allow`.
 - **Apps**: agents with pages of their own, built into DevSpace: `apps/<id>/app.json` and React pages in `apps/<id>/ui/`, registered in `src/apps/registry.ts`, using the App kit (`src/apps/kit/`, `src-tauri/src/apps/`). An App's runs are ordinary runs; its data folder `apps/<id>/out/` is client data, reached only by safe relative paths. The first App is **Code review** (`apps/code-review`): it publishes only through code-review's own `post-review.ts` and `submit-review.ts`, and its Ask chat only reads (`apps::chat`). Details: `apps`, `apps::github`, `apps::chat`, `apps/code-review/ui/index.tsx`.
 
 ## Stack
@@ -91,7 +91,8 @@ src-tauri/src/
 schemas/                  JSON Schemas for manifests and pipeline files (generated, don't edit)
 manifests/                agents.devspace.json, DevSpace's own agents (the wrapped tools' are in DevSpaceWorkspace)
 agents/                   runner agents, one folder each (out/ is client data, git-ignored),
-                          the tools/ library and plugins.json
+                          the tools/ library, shared skills/ (tone.md: the user's voice) and
+                          plugins.json
 apps/                     Apps: app.json, ui/, out/ (client data, git-ignored)
 pipelines/                one <id>.json per pipeline (serde's layout, so Prettier skips them);
                           each file's `description` says what it does

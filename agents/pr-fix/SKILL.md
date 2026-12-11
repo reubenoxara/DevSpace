@@ -73,7 +73,7 @@ When an earlier run fixed this PR you also get `since` (what changed on the PR s
    - `**Check in review:**` anything the user should look at closely, including what you couldn't test and how you applied their note.
    - `**Left:**` each item you didn't fix, with why.
    - `## Fixes`: for each item, where it came from (`thread by <user> on path:line`, `review by <user>`, or `check <name>`), what you changed (`path:line`) and the commit's subject.
-   - `## Replies`: for each thread or review you dealt with, a short reply the user can paste on the PR under their own name, in their voice ("Done, moved the check into `useBasket`." not "I have addressed this feedback."). Mark each with the thread's `id` or the reviewer's name.
+   - `## Replies`: for each thread or review you dealt with, a short reply the user can paste on the PR under their own name, in their voice (load `devspace-agent:tone` first; "Done, moved the check into `useBasket`." not "I have addressed this feedback."). Mark each with the thread's `id` or the reviewer's name.
    - `## Evidence`: tests, lint and typecheck before and after.
 
 ## When the user asks for changes

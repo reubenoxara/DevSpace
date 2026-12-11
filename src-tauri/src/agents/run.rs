@@ -2036,21 +2036,28 @@ fn write_plugin(agent: &Found, dir: &Path) -> Result<(), String> {
         )
     };
     fs::write(skill_dir.join("SKILL.md"), skill).map_err(io)?;
-    // Extra skills, `skills/<name>.md`, as skills of the plugin the agent may use.
-    if let Ok(entries) = fs::read_dir(agent.dir.join("skills")) {
+    // Extra skills, `skills/<name>.md`, as skills of the plugin the agent may
+    // use: the agent's own, then the shared ones beside the agents
+    // (`super::SHARED_SKILLS_DIR`) it doesn't have one of the same name of.
+    let shared = agent.dir.parent().map(|p| p.join(super::SHARED_SKILLS_DIR));
+    for from in std::iter::once(agent.dir.join("skills")).chain(shared) {
+        let Ok(entries) = fs::read_dir(&from) else {
+            continue;
+        };
         for e in entries.flatten() {
             let p = e.path();
             let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
+            let to = dir.join("skills").join(stem);
             if p.extension().is_some_and(|x| x == "md")
                 && e.file_type().is_ok_and(|t| t.is_file())
                 && super::is_slug(stem)
                 && stem != agent.id
+                && !to.exists()
             {
-                let dir = dir.join("skills").join(stem);
-                fs::create_dir_all(&dir).map_err(io)?;
-                fs::copy(&p, dir.join("SKILL.md")).map_err(io)?;
+                fs::create_dir_all(&to).map_err(io)?;
+                fs::copy(&p, to.join("SKILL.md")).map_err(io)?;
             }
         }
     }
@@ -3206,6 +3213,13 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
         fs::write(a.join("skills/house-style.md"), "# Style\n").unwrap();
         fs::write(a.join("skills/Not Slug.md"), "x").unwrap();
         fs::write(a.join("skills/triage.md"), "would replace the main skill").unwrap();
+        // Shared skills beside the agents: each agent gets them, its own
+        // skill of the same name winning.
+        let shared = tmp.path().join("agents/skills");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("tone.md"), "# Tone\n").unwrap();
+        fs::write(shared.join("house-style.md"), "# Shared style\n").unwrap();
+        fs::write(shared.join("README.md"), "how to write your own").unwrap();
         let (found, _) = find(&tmp.path().join("agents"), "*/agent.json");
         let plugin = tmp.path().join("plugin");
         write_plugin(&found[0], &plugin).unwrap();
@@ -3217,12 +3231,17 @@ echo '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.
             fs::read_to_string(plugin.join("skills/house-style/SKILL.md")).unwrap(),
             "# Style\n"
         );
-        let skills: Vec<_> = fs::read_dir(plugin.join("skills"))
+        assert_eq!(
+            fs::read_to_string(plugin.join("skills/tone/SKILL.md")).unwrap(),
+            "# Tone\n"
+        );
+        let mut skills: Vec<_> = fs::read_dir(plugin.join("skills"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(skills.len(), 2, "{skills:?}");
+        skills.sort();
+        assert_eq!(skills, ["house-style", "tone", "triage"]);
     }
 
     #[test]

@@ -337,10 +337,10 @@ pub fn create(
             "Use lowercase letters, digits and dashes for the id, e.g. `release-notes`.".into(),
         ));
     }
-    if id == super::tools::TOOLS_DIR {
-        return Err(EditError::Invalid(
-            "`tools` is the tool library's folder: pick another id.".into(),
-        ));
+    if super::is_reserved_folder(id) {
+        return Err(EditError::Invalid(format!(
+            "`{id}` is the folder of the tool library or the shared skills: pick another id."
+        )));
     }
     let name = name.trim();
     if name.is_empty() || name.contains('\n') {
@@ -373,9 +373,10 @@ fn new_agent_dir(
             project.name
         )));
     }
-    if !is_slug(id) || id == super::tools::TOOLS_DIR {
+    if !is_slug(id) || super::is_reserved_folder(id) {
         return Err(EditError::Invalid(
-            "Use lowercase letters, digits and dashes for the id (and not `tools`).".into(),
+            "Use lowercase letters, digits and dashes for the id (and not `tools` or `skills`)."
+                .into(),
         ));
     }
     let name = name.trim();
@@ -871,5 +872,6 @@ mod tests {
         assert_eq!(w.def.unwrap().variant_of.as_deref(), Some("triage"));
         assert!(duplicate(&project, &manifest, "triage", "triage-opus", "X").is_err());
         assert!(duplicate(&project, &manifest, "triage", "tools", "X").is_err());
+        assert!(duplicate(&project, &manifest, "triage", "skills", "X").is_err());
     }
 }
